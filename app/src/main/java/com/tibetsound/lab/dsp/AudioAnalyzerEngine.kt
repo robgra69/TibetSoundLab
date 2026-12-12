@@ -109,62 +109,6 @@ data class AcousticAnalysisResult(
     val optimalSnapshot: LiveVisualTelemetry
 )
 
-private object FftMath {
-    fun fftInPlace(real: DoubleArray, imag: DoubleArray) {
-        val n = real.size
-        if (n <= 1) return
-
-        var j = 0
-        for (i in 1 until n) {
-            var bit = n shr 1
-            while (j and bit != 0) {
-                j = j xor bit
-                bit = bit shr 1
-            }
-            j = j xor bit
-            if (i < j) {
-                val tempR = real[i]
-                real[i] = real[j]
-                real[j] = tempR
-
-                val tempI = imag[i]
-                imag[i] = imag[j]
-                imag[j] = tempI
-            }
-        }
-
-        var len = 2
-        while (len <= n) {
-            val ang = -2.0 * PI / len
-            val wlenR = cos(ang)
-            val wlenI = sin(ang)
-            var i = 0
-            while (i < n) {
-                var wR = 1.0
-                var wI = 0.0
-                val half = len shr 1
-                for (k in 0 until half) {
-                    val uR = real[i + k]
-                    val uI = imag[i + k]
-                    val vR = real[i + k + half] * wR - imag[i + k + half] * wI
-                    val vI = real[i + k + half] * wI + imag[i + k + half] * wR
-
-                    real[i + k] = uR + vR
-                    imag[i + k] = uI + vI
-                    real[i + k + half] = uR - vR
-                    imag[i + k + half] = uI - vI
-
-                    val nextWR = wR * wlenR - wI * wlenI
-                    wI = wR * wlenI + wI * wlenR
-                    wR = nextWR
-                }
-                i += len
-            }
-            len = len shl 1
-        }
-    }
-}
-
 class AudioAnalyzerEngine {
 
     companion object {
@@ -539,7 +483,7 @@ class AudioAnalyzerEngine {
             val hann = 0.5 * (1.0 - cos(2.0 * PI * i / (n - 1)))
             real[i] = samples[i] * hann
         }
-        FftMath.fftInPlace(real, imag)
+        FftMath.fft(real, imag)
 
         val half = n / 2
         val mag = DoubleArray(half)
@@ -996,7 +940,7 @@ class AudioAnalyzerEngine {
             val hann = 0.5 * (1.0 - cos(2.0 * PI * i / maxOf(1, copyCount - 1)))
             real[i] = (envelope[envelope.size - copyCount + i] - mean) * hann
         }
-        FftMath.fftInPlace(real, imag)
+        FftMath.fft(real, imag)
 
         val binHz = envSampleRate / n
         val minBin = maxOf(1, (0.25 / binHz).toInt())
