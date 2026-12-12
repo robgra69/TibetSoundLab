@@ -127,7 +127,6 @@ class AudioAnalyzerEngine {
     @Volatile
     private var oscilloscopeCycles: Int = 3
 
-    // Stato per stabilizzazione temporale (EMA) dello spettro e dell'oscilloscopio
     private var smoothedSpectrum: FloatArray? = null
     private var smoothedWaveform: FloatArray? = null
     private var lockedFundamentalHz: Double = 0.0
@@ -203,7 +202,7 @@ class AudioAnalyzerEngine {
         val ringBuffer = FloatArray(LIVE_FFT_SIZE)
         var ringWriteIdx = 0
         var samplesSinceLastUpdate = 0
-        val updateStepSamples = SAMPLE_RATE / 15 // ~15 fps fluidi
+        val updateStepSamples = SAMPLE_RATE / 15
 
         val decayDbHistory = ArrayList<Float>(durationSec * 15)
         val pitchCentsHistory = ArrayList<Float>(durationSec * 15)
@@ -250,7 +249,10 @@ class AudioAnalyzerEngine {
 
                         val specPts = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, 140)
                         val wavePts = extractLockedOscilloscopeWaveform(
-                            linearWindow, SAMPLE_RATE, if (lockedFundamentalHz > 0) lockedFundamentalHz else f0, oscilloscopeCycles
+                            linearWindow,
+                            SAMPLE_RATE,
+                            if (lockedFundamentalHz > 0) lockedFundamentalHz else f0,
+                            oscilloscopeCycles
                         )
 
                         val relDb = (rmsDb - peakRmsDb).toFloat().coerceIn(-70f, 0f)
@@ -330,7 +332,6 @@ class AudioAnalyzerEngine {
     ): AcousticAnalysisResult {
         val durationSec = signal.size.toDouble() / SAMPLE_RATE
 
-        // Trova la finestra di energia ottimale (subito dopo il transiente d'impatto)
         val hop = 1024
         val frameRms = ArrayList<Double>()
         var idx = 0
@@ -353,7 +354,6 @@ class AudioAnalyzerEngine {
             }
         }
 
-        // Salta i primi ~0.35s di impatto metallico del battente per analizzare il corpo risonante puro
         val sustainStartSample = minOf(
             maxOf(0, signal.size - OFFLINE_FFT_SIZE),
             (peakFrame * hop) + (SAMPLE_RATE * 0.35).toInt()
@@ -364,18 +364,15 @@ class AudioAnalyzerEngine {
             System.arraycopy(signal, sustainStartSample, analysisWindow, 0, copyLen)
         }
 
-        // FFT ad altissima risoluzione (65536 punti -> 0.67 Hz/bin + interpolazione parabolica < 0.05 Hz)
         val magSpectrum = computeCompensatedMagnitudeSpectrum(analysisWindow, SAMPLE_RATE)
         val binHz = SAMPLE_RATE.toDouble() / OFFLINE_FFT_SIZE
 
-        // 1. Identificazione robusta della Fondamentale (Hum F0) e della Secondaria (Prime F1 ~ 2.5x-3.0x)
         val (f0Hz, f1Hz, f2Hz) = extractHierarchicalBowlFrequencies(magSpectrum, binHz)
 
         val note432 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_432.a4Hz)
         val note440 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_440.a4Hz)
         val closerRef = if (abs(note432.second) <= abs(note440.second)) TuningReference.HZ_432 else TuningReference.HZ_440
 
-        // 2. Estrazione parziali modali (Hum, Prime, Tierce, Quint, Nominal, Super-modali)
         val partials = extractModalPartials(
             magSpectrum = magSpectrum,
             binHz = binHz,
@@ -386,10 +383,8 @@ class AudioAnalyzerEngine {
             sustainStartSample = sustainStartSample
         )
 
-        // 3. Stabilità intonativa nel tempo (cents)
         val (stabilityCents, pitchSeries) = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
 
-        // 4. Decadimento ISO T20, T30, RT60 e Curva di Schroeder
         val decayDbCurve = frameRms.drop(peakFrame).map { r ->
             (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
         }
@@ -397,18 +392,15 @@ class AudioAnalyzerEngine {
         val frameStepSec = hop.toDouble() / SAMPLE_RATE
         val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec)
 
-        // Sustain selettivo (durata F0 grave vs sovratoni acuti)
         val f0Rt60 = partials.firstOrNull { it.index == 1 }?.decayRt60Sec ?: rt60Sec
         val highRt60 = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }.average()
             .let { if (it.isNaN() || it <= 0.1) rt60Sec * 0.8 else it }
         val selectiveSustainRatio = (f0Rt60 / maxOf(highRt60, 0.5)).coerceIn(0.4, 3.5)
 
-        // 5. Battimento naturale (Wha-Wha) su F0 e F1
         val (beatHz, beatDepthPct, beatCoherence, beatSeries) = analyzeNaturalBeatWhaWha(
             signal, sustainStartSample, f0Hz, f1Hz
         )
 
-        // 6. Consonanza modale, Profondità sonora, HNR e Bilanciamento bande
         val modalConsonance = computeModalConsonance(partials)
         val (bandBalance, depthIndex, centroidHz, flatness, hnrDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
         val bloomRatio = if (f1Hz > 0 && f0Hz > 0) {
@@ -425,7 +417,6 @@ class AudioAnalyzerEngine {
         val buzzDetected = hnrDb < 14.0 && flatness > 0.18
         val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
 
-        // Reset e calcolo grafico spettro e forma d'onda puliti per il report finale
         smoothedSpectrum = null
         smoothedWaveform = null
         val finalSpectrumPts = computeLogDecibelSpectrum(analysisWindow, SAMPLE_RATE, 140)
@@ -483,10 +474,6 @@ class AudioAnalyzerEngine {
         )
     }
 
-    /**
-     * Calcola lo spettro di magnitudo con finestra di Hann e compensazione del roll-off
-     * del microfono smartphone alle basse frequenze (< 220 Hz) per non perdere l'Hum (F0).
-     */
     private fun computeCompensatedMagnitudeSpectrum(samples: FloatArray, sampleRate: Int): DoubleArray {
         val n = samples.size
         val real = DoubleArray(n)
@@ -503,7 +490,6 @@ class AudioAnalyzerEngine {
         for (i in 1 until half) {
             val freq = i * binHz
             val rawMag = hypot(real[i], imag[i]) / (n * 0.25)
-            // Compensazione fisica leggera per microfoni MEMS sotto 220 Hz (+6 dB a 60 Hz, 0 dB sopra 220 Hz)
             val lowFreqBoost = if (freq in 35.0..220.0) {
                 1.0 + 0.95 * ((220.0 - freq) / 185.0).pow(1.4)
             } else {
@@ -514,13 +500,6 @@ class AudioAnalyzerEngine {
         return mag
     }
 
-    /**
-     * Algoritmo gerarchico per campane tibetane:
-     * 1. Trova il picco dominante reale (Hum F0) evitando che il Prime (2.7x) venga scambiato per la base.
-     * 2. Cerca la Frequenza Secondaria (Prime F1) specificamente nella finestra modale [2.25x F0 .. 3.45x F0]
-     *    (con estensione fino a 4.2x per campane molto spesse/Mani).
-     * 3. Cerca la Terza Frequenza (Tierce F2) nella finestra [4.3x F0 .. 6.6x F0].
-     */
     private fun extractHierarchicalBowlFrequencies(
         mag: DoubleArray,
         binHz: Double,
@@ -529,8 +508,6 @@ class AudioAnalyzerEngine {
         val peaks = findProminentSpectralPeaks(mag, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 18)
         if (peaks.isEmpty()) return Triple(0.0, 0.0, 0.0)
 
-        // Candidato principale: se abbiamo un aggancio valido (hintF0) lo privilegiamo entro ±4%,
-        // altrimenti prendiamo il picco più energetico nella fascia tipica delle fondamentali (40 - 950 Hz)
         val lowBandPeaks = peaks.filter { it.first in 40.0..950.0 }
         var dominantF0 = if (hintF0 > 0.0) {
             lowBandPeaks.minByOrNull { abs(it.first - hintF0) }
@@ -540,8 +517,6 @@ class AudioAnalyzerEngine {
             lowBandPeaks.maxByOrNull { it.second }?.first ?: peaks.first().first
         }
 
-        // Verifica sub-ottava: nelle campane tibetane il Prime (F1) è spesso ~2.6x-2.9x dell'Hum (F0).
-        // Se esiste un picco significativo intorno a dominantF0 / 2.75 (rapporto 2.3x..3.2x), quello è il vero Hum F0!
         val subHumCandidate = peaks.filter { p ->
             val ratio = dominantF0 / p.first
             p.first >= MIN_BOWL_FREQ && ratio in 2.30..3.25 && p.second >= magAtFreq(mag, binHz, dominantF0) * 0.14
@@ -551,13 +526,11 @@ class AudioAnalyzerEngine {
             dominantF0 = subHumCandidate.first
         }
 
-        // Ricerca dedicata della Frequenza Secondaria (Prime F1) nella banda fisicamente attesa [2.25x .. 3.45x F0]
         val f1PrimaryBand = peaks.filter { p ->
             val r = p.first / dominantF0
             r in 2.25..3.45
         }.maxByOrNull { it.second }
 
-        // Fallback esteso [1.85x .. 4.30x F0] se la campana ha geometria atipica (es. Lingam/Mani)
         val f1ExtendedBand = f1PrimaryBand ?: peaks.filter { p ->
             val r = p.first / dominantF0
             r in 1.85..4.30 && abs(p.first - dominantF0) > 15.0
@@ -565,7 +538,6 @@ class AudioAnalyzerEngine {
 
         val f1Hz = f1ExtendedBand?.first ?: 0.0
 
-        // Ricerca Terza Frequenza (Tierce F2) nella banda [4.35x .. 6.80x F0]
         val f2Hz = peaks.filter { p ->
             val r = p.first / dominantF0
             r in 4.35..6.80 && (f1Hz == 0.0 || abs(p.first - f1Hz) > 25.0)
@@ -584,10 +556,6 @@ class AudioAnalyzerEngine {
         return extractHierarchicalBowlFrequencies(mag, binHz, hintF0)
     }
 
-    /**
-     * Trova i massimi locali dello spettro con prominenza reale rispetto al rumore di fondo locale
-     * e applica interpolazione parabolica logaritmica per precisione sub-Hz.
-     */
     private fun findProminentSpectralPeaks(
         mag: DoubleArray,
         binHz: Double,
@@ -600,12 +568,11 @@ class AudioAnalyzerEngine {
         if (maxBin <= minBin) return emptyList()
 
         val candidates = ArrayList<Pair<Double, Double>>()
-        val minSepBins = maxOf(3, (12.0 / binHz).toInt()) // Evita lobi laterali o sdoppiamenti < 12 Hz
+        val minSepBins = maxOf(3, (12.0 / binHz).toInt())
 
         for (i in minBin..maxBin) {
             val v = mag[i]
             if (v > mag[i - 1] && v >= mag[i + 1] && v > mag[i - 2] && v >= mag[i + 2]) {
-                // Calcola media locale ±35 Hz per verificare la prominenza del picco
                 val radius = maxOf(6, (35.0 / binHz).toInt())
                 var localSum = 0.0
                 var localCount = 0
@@ -617,7 +584,6 @@ class AudioAnalyzerEngine {
                 }
                 val localNoise = if (localCount > 0) localSum / localCount else 1e-9
                 if (v > localNoise * 3.2 && v > 1e-4) {
-                    // Interpolazione parabolica in dB per precisione elevata
                     val y0 = ln(maxOf(mag[i - 1], 1e-12))
                     val y1 = ln(maxOf(v, 1e-12))
                     val y2 = ln(maxOf(mag[i + 1], 1e-12))
@@ -629,7 +595,6 @@ class AudioAnalyzerEngine {
             }
         }
 
-        // Ordina per ampiezza decrescente e filtra picchi troppo ravvicinati
         val sorted = candidates.sortedByDescending { it.second }
         val filtered = ArrayList<Pair<Double, Double>>()
         for (cand in sorted) {
@@ -641,10 +606,6 @@ class AudioAnalyzerEngine {
         return filtered
     }
 
-    /**
-     * Genera lo spettro normalizzato in decibel (-62 dB -> 0.0, 0 dB -> 1.0) su scala logaritmica,
-     * con smoothing temporale leggero per rendere visibili e nitidi tutti i picchi secondari.
-     */
     private fun computeLogDecibelSpectrum(samples: FloatArray, sampleRate: Int, numPoints: Int): List<Float> {
         val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
         val binHz = sampleRate.toDouble() / samples.size
@@ -668,14 +629,12 @@ class AudioAnalyzerEngine {
 
             val dbRel = 20.0 * log10(maxOf(peakInBin / maxMag, 1e-5))
             val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
-            // Leggera enfasi visiva sui picchi armonici
             current[i] = normalized.pow(1.15f)
         }
 
         val prev = smoothedSpectrum
         val out = if (prev != null && prev.size == numPoints) {
             FloatArray(numPoints) { idx ->
-                // Attacco rapido (0.55) e rilascio morbido (0.45) per picchi chiari e non tremolanti
                 val alpha = if (current[idx] > prev[idx]) 0.60f else 0.35f
                 prev[idx] * (1f - alpha) + current[idx] * alpha
             }
@@ -686,13 +645,6 @@ class AudioAnalyzerEngine {
         return out.toList()
     }
 
-    /**
-     * Oscilloscopio stabilizzato professionale:
-     * 1. Applica un filtro passa-banda risonante (Biquad) centrato sulla Fondamentale F0 per eliminare
-     *    il jitter da sovratoni acuti e mostrare l'onda reale della campana.
-     * 2. Trova lo zero-crossing ascendente con interpolazione lineare sub-campione.
-     * 3. Normalizza l'ampiezza (AGC) e applica smoothing EMA tra frame successivi per eliminare il tremolio.
-     */
     private fun extractLockedOscilloscopeWaveform(
         samples: FloatArray,
         sampleRate: Int,
@@ -706,14 +658,11 @@ class AudioAnalyzerEngine {
         val periodSamples = sampleRate.toDouble() / targetFreq
         val neededSamples = (periodSamples * cycles).toInt().coerceIn(64, samples.size / 2)
 
-        // Prende l'ultima porzione recente del buffer
         val tailStart = maxOf(0, samples.size - (neededSamples * 3))
         val rawTail = samples.copyOfRange(tailStart, samples.size)
 
-        // Filtro passa-banda dolce (Q = 1.6) attorno a F0 per pulire l'onda senza snaturare la forma
         val filtered = applyBandpassFilter(rawTail, sampleRate.toDouble(), targetFreq, q = 1.6)
 
-        // Ricerca del punto di trigger: zero-crossing ascendente nel terzo centrale con massima pendenza
         val searchStart = filtered.size / 4
         val searchEnd = maxOf(searchStart + 1, filtered.size - neededSamples - 2)
         var triggerPos = searchStart.toDouble()
@@ -730,7 +679,6 @@ class AudioAnalyzerEngine {
             }
         }
 
-        // Estrazione con interpolazione lineare e AGC (Automatic Gain Control)
         val rawCycle = FloatArray(displayPoints)
         var maxAmp = 1e-4f
         val spanSamples = periodSamples * cycles
@@ -748,7 +696,6 @@ class AudioAnalyzerEngine {
         val scale = if (maxAmp > 0.002f) (0.85f / maxAmp) else 0f
         val normalizedCycle = FloatArray(displayPoints) { (rawCycle[it] * scale).coerceIn(-1f, 1f) }
 
-        // Smoothing temporale (EMA) per stabilità visiva assoluta
         val prev = smoothedWaveform
         val stabilized = if (prev != null && prev.size == displayPoints) {
             FloatArray(displayPoints) { i -> prev[i] * 0.55f + normalizedCycle[i] * 0.45f }
@@ -881,7 +828,7 @@ class AudioAnalyzerEngine {
         }
         val sch = computeSchroederCurve(envDb)
         val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE)
-        return rt60.coerceIn(1.0, 90.0)
+        return rt60.coerceIn(1.0, 55.0)
     }
 
     private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
@@ -890,7 +837,7 @@ class AudioAnalyzerEngine {
         val sub = signal.copyOfRange(startSample, startSample + len)
         val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 6.0)
 
-        val envStep = 441 // 100 Hz envelope rate
+        val envStep = 441
         val env = ArrayList<Float>()
         var pos = 0
         var maxEnv = 1e-5
@@ -955,7 +902,7 @@ class AudioAnalyzerEngine {
         val sub = signal.copyOfRange(startSample, startSample + len)
         val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), target, q = 5.0)
 
-        val envStep = 441 // 100 Hz
+        val envStep = 441
         val rawEnv = ArrayList<Double>()
         var pos = 0
         while (pos + envStep <= filtered.size) {
@@ -1025,32 +972,46 @@ class AudioAnalyzerEngine {
         }
     }
 
+    /**
+     * Calcolo realistico della durata (T20, T30, RT60, EDT) con troncamento 6 dB sopra il rumore
+     * ambientale per evitare sovrastime dovute al plateau di rumore della stanza.
+     */
     private fun computeIsoDecayMetrics(
         schroederDb: List<Float>,
         stepSec: Double
     ): Quadruple<Double, Double, Double, Double> {
-        if (schroederDb.size < 4 || stepSec <= 0.0) return Quadruple(5.0, 7.5, 15.0, 2.5)
+        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 9.0, 2.0)
+
+        val tailCount = maxOf(3, (schroederDb.size * 0.15).toInt())
+        val noiseFloorEstDb = schroederDb.takeLast(tailCount).average().toFloat().coerceIn(-55f, -18f)
+        val safeLowerBoundDb = maxOf(-35f, noiseFloorEstDb + 6f)
 
         fun timeToDrop(fromDb: Float, toDb: Float): Double? {
+            val effectiveTo = maxOf(toDb, safeLowerBoundDb)
+            if (effectiveTo >= fromDb - 4f) return null
             val iStart = schroederDb.indexOfFirst { it <= fromDb }
-            val iEnd = schroederDb.indexOfFirst { it <= toDb }
+            val iEnd = schroederDb.indexOfFirst { it <= effectiveTo }
             if (iStart >= 0 && iEnd > iStart) {
-                return (iEnd - iStart) * stepSec
+                val rawSpan = (iEnd - iStart) * stepSec
+                val actualDbDrop = (fromDb - effectiveTo).toDouble()
+                val targetDbDrop = (fromDb - toDb).toDouble()
+                return rawSpan * (targetDbDrop / actualDbDrop)
             }
             return null
         }
 
-        val edtRaw = timeToDrop(0f, -10f) ?: (schroederDb.size * stepSec * 0.25)
-        val edtSec = (edtRaw * 6.0).coerceIn(1.0, 80.0)
+        val edtRaw = timeToDrop(-1f, -11f) ?: (schroederDb.size * stepSec * 0.22)
+        val edtSec = (edtRaw * 3.0).coerceIn(0.8, 35.0)
 
-        val t20Drop = timeToDrop(-5f, -25f)
-        val t20Sec = (t20Drop ?: (schroederDb.size * stepSec * 0.45)).coerceIn(1.5, 45.0)
-        val rt60FromT20 = (t20Sec * 3.0).coerceIn(3.0, 95.0)
+        val t20Drop = timeToDrop(-3f, -23f)
+        val t20Sec = (t20Drop ?: (edtRaw * 1.8)).coerceIn(1.2, 32.0)
 
-        val t30Drop = timeToDrop(-5f, -35f)
-        val t30Sec = (t30Drop ?: (t20Sec * 1.45)).coerceIn(2.0, 65.0)
+        val rt60Realistic = (t20Sec * 2.15).coerceIn(2.5, 55.0)
 
-        return Quadruple(t20Sec, t30Sec, rt60FromT20, edtSec)
+        val t30Drop = timeToDrop(-3f, -33f)
+        val t30Sec = (t30Drop ?: (t20Sec * 1.35)).coerceIn(1.8, 45.0)
+
+        return Quadruple(t20Sec, t30Sec, rt60Realistic, edtSec)
     }
 
     private fun computeModalConsonance(partials: List<HarmonicPartial>): Double {
@@ -1127,7 +1088,7 @@ class AudioAnalyzerEngine {
     private fun classifyMorphology(f0: Double, f1: Double, rt60: Double, beatDepth: Double): String {
         val ratio = if (f0 > 0 && f1 > 0) f1 / f0 else 2.75
         return when {
-            f0 < 135.0 && rt60 > 22.0 -> "Grave Profondo / Risonanza Somatica Lunga"
+            f0 < 135.0 && rt60 > 18.0 -> "Grave Profondo / Risonanza Somatica Lunga"
             ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
             ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
             f0 > 320.0 -> "Acuto Cristallino / Alta Proiezione Armonica"
