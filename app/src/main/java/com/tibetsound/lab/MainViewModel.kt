@@ -17,6 +17,7 @@ import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
@@ -51,6 +52,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _preferredTuning = MutableStateFlow(TuningReference.HZ_432)
     val preferredTuning: StateFlow<TuningReference> = _preferredTuning
+
+    private val _evaluationStrictness = MutableStateFlow(EvaluationStrictness.PROFESSIONAL)
+    val evaluationStrictness: StateFlow<EvaluationStrictness> = _evaluationStrictness
 
     private val _testDurationSec = MutableStateFlow(30)
     val testDurationSec: StateFlow<Int> = _testDurationSec
@@ -112,6 +116,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _preferredTuning.value = ref
     }
 
+    fun setEvaluationStrictness(strictness: EvaluationStrictness) {
+        _evaluationStrictness.value = strictness
+        recalculateCurrentReportsWithStrictness(strictness)
+    }
+
+    private fun recalculateCurrentReportsWithStrictness(strictness: EvaluationStrictness) {
+        val bowl = _selectedBowlForReport.value
+        val diam = bowl?.diameterMm ?: 210.0
+        val weight = bowl?.weightGrams ?: 1100.0
+        val craft = bowl?.craftsmanshipType ?: CraftsmanshipType.HAND_HAMMERED
+        val alloy = bowl?.alloyType ?: AlloyType.SEVEN_METALS_BRONZE
+        val height = bowl?.heightMm ?: (diam * 0.45)
+        val rim = bowl?.rimThicknessMm ?: 3.5
+
+        val pAc = _percussionSessionResult.value?.first
+        val rAc = _rimmingSessionResult.value?.first
+
+        val newP = pAc?.let {
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = diam,
+                weightGrams = weight,
+                craftsmanship = craft,
+                alloy = alloy,
+                heightMm = height,
+                rimThicknessMm = rim,
+                strictness = strictness
+            )
+        }
+        val newR = rAc?.let {
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = diam,
+                weightGrams = weight,
+                craftsmanship = craft,
+                alloy = alloy,
+                heightMm = height,
+                rimThicknessMm = rim,
+                strictness = strictness
+            )
+        }
+        _percussionSessionResult.value = newP
+        _rimmingSessionResult.value = newR
+
+        if (newP != null && newR != null) {
+            updateCombinedEvaluationIfReady()
+        } else {
+            _combinedEvaluation.value = null
+        }
+
+        _latestAnalysis.value?.let { currentAc ->
+            val matchingReport = when {
+                currentAc.detectedExcitationMode == ExcitationMode.PERCUSSION && newP != null -> newP.second
+                currentAc.detectedExcitationMode == ExcitationMode.RIMMING && newR != null -> newR.second
+                else -> QualityScorer.evaluate(
+                    acoustic = currentAc,
+                    diameterMm = diam,
+                    weightGrams = weight,
+                    craftsmanship = craft,
+                    alloy = alloy,
+                    heightMm = height,
+                    rimThicknessMm = rim,
+                    strictness = strictness
+                )
+            }
+            _latestQualityReport.value = matchingReport
+        }
+    }
+
     fun setTestDurationSec(sec: Int) {
         _testDurationSec.value = sec.coerceIn(5, 120)
     }
@@ -156,6 +229,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val mode = _selectedExcitationMode.value
             val tuning = _preferredTuning.value
             val duration = _testDurationSec.value
+            val strictness = _evaluationStrictness.value
 
             try {
                 val audioDir = File(getApplication<Application>().filesDir, "audio").apply { mkdirs() }
@@ -172,7 +246,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     diameterMm = 210.0,
                     weightGrams = 1100.0,
                     craftsmanship = CraftsmanshipType.HAND_HAMMERED,
-                    alloy = AlloyType.SEVEN_METALS_BRONZE
+                    alloy = AlloyType.SEVEN_METALS_BRONZE,
+                    strictness = strictness
                 )
 
                 _latestAnalysis.value = result
@@ -185,7 +260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 updateCombinedEvaluationIfReady()
-                _statusMessage.value = "Rilevazione ${mode.label} completata. Microfono spento."
+                _statusMessage.value = "Rilevazione ${mode.label} completata (${strictness.shortLabel}). Microfono spento."
                 onCompleted()
             } catch (e: Exception) {
                 _statusMessage.value = "Acquisizione interrotta: ${e.message}"
@@ -235,6 +310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
         val primary = perc ?: rim ?: _latestAnalysis.value ?: return
+        val strictness = _evaluationStrictness.value
 
         viewModelScope.launch(Dispatchers.IO) {
             val report = QualityScorer.evaluate(
@@ -244,9 +320,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 craftsmanship = craftsmanship,
                 alloy = alloy,
                 heightMm = heightMm,
-                rimThicknessMm = rimThicknessMm
+                rimThicknessMm = rimThicknessMm,
+                strictness = strictness
             )
             _latestQualityReport.value = report
+
+            val pRep = perc?.let {
+                QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness)
+            }
+            val rRep = rim?.let {
+                QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness)
+            }
+            if (perc != null && pRep != null) _percussionSessionResult.value = perc to pRep
+            if (rim != null && rRep != null) _rimmingSessionResult.value = rim to rRep
+            updateCombinedEvaluationIfReady()
 
             val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
             val count = dao.getAllBowlsSnapshot().size + 1
@@ -291,6 +378,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tuning = _preferredTuning.value
+                val strictness = _evaluationStrictness.value
                 val newPercussion = bowl.percussionWavPath
                     ?.let { File(it) }
                     ?.takeIf { it.exists() }
@@ -320,14 +408,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     craftsmanship = bowl.craftsmanshipType,
                     alloy = bowl.alloyType,
                     heightMm = bowl.heightMm,
-                    rimThicknessMm = bowl.rimThicknessMm
+                    rimThicknessMm = bowl.rimThicknessMm,
+                    strictness = strictness
                 )
 
                 val pRep = newPercussion?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
                 }
                 val rRep = newRimming?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
                 }
                 if (newPercussion != null && pRep != null) _percussionSessionResult.value = newPercussion to pRep
                 if (newRimming != null && rRep != null) _rimmingSessionResult.value = newRimming to rRep
@@ -343,7 +432,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedBowlForReport.value = updatedBowl
                 _latestAnalysis.value = primaryAnalysis
                 _latestQualityReport.value = updatedReport
-                _statusMessage.value = "Rianalisi DSP 64K completata per ${bowl.name}"
+                _statusMessage.value = "Rianalisi DSP (${strictness.shortLabel}) completata per ${bowl.name}"
             } catch (e: Exception) {
                 _statusMessage.value = "Errore rianalisi: ${e.message}"
             }
@@ -402,21 +491,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectBowl(bowl: SingingBowlEntity) {
         _selectedBowlForReport.value = bowl
+        val strictness = _evaluationStrictness.value
         val pAc = bowl.percussionAnalysis
         val rAc = bowl.rimmingAnalysis
         _percussionSessionResult.value = pAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
         }
         _rimmingSessionResult.value = rAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
         }
         if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
             updateCombinedEvaluationIfReady()
         } else {
             _combinedEvaluation.value = null
         }
-        _latestAnalysis.value = pAc ?: rAc
-        _latestQualityReport.value = bowl.qualityReport
+        val primary = pAc ?: rAc
+        _latestAnalysis.value = primary
+        _latestQualityReport.value = primary?.let {
+            QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
+        } ?: bowl.qualityReport
     }
 
     fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
