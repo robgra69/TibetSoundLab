@@ -117,6 +117,9 @@ class AudioAnalyzerEngine {
         const val OFFLINE_FFT_SIZE = 65536
         const val MIN_BOWL_FREQ = 38.0
         const val MAX_BOWL_FREQ = 6500.0
+        const val MAX_MANUAL_DURATION_SEC = 180
+        const val SONOGRAM_BINS = 96
+        const val SONOGRAM_COLS = 110
     }
 
     private val _liveTelemetry = MutableStateFlow(LiveVisualTelemetry())
@@ -128,12 +131,30 @@ class AudioAnalyzerEngine {
     @Volatile
     private var oscilloscopeCycles: Int = 3
 
+    @Volatile
+    private var manualStopRequested: Boolean = false
+
+    @Volatile
+    private var calibratedNoiseFloorDb: Double = -68.0
+
     private var smoothedSpectrum: FloatArray? = null
     private var smoothedWaveform: FloatArray? = null
     private var lockedFundamentalHz: Double = 0.0
 
     fun setOscilloscopeCycles(cycles: Int) {
         oscilloscopeCycles = cycles.coerceIn(1, 12)
+    }
+
+    fun setNoiseFloorDb(db: Double) {
+        calibratedNoiseFloorDb = db.coerceIn(-90.0, -25.0)
+    }
+
+    fun resetManualStopFlag() {
+        manualStopRequested = false
+    }
+
+    fun requestManualStop() {
+        manualStopRequested = true
     }
 
     @SuppressLint("MissingPermission")
@@ -170,7 +191,9 @@ class AudioAnalyzerEngine {
             recorder.release()
         }
         val rms = if (count > 0) sqrt(sumSq / count) else 1e-5
-        20.0 * log10(maxOf(rms, 1e-6))
+        val db = 20.0 * log10(maxOf(rms, 1e-6))
+        calibratedNoiseFloorDb = db
+        db
     }
 
     @SuppressLint("MissingPermission")
@@ -180,10 +203,13 @@ class AudioAnalyzerEngine {
         requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
         preferredTuning: TuningReference = TuningReference.HZ_432
     ): AcousticAnalysisResult = withContext(Dispatchers.IO) {
-        val totalSamplesTarget = SAMPLE_RATE * durationSec
+        val isManualMode = durationSec <= 0
+        val effectiveMaxSec = if (isManualMode) MAX_MANUAL_DURATION_SEC else durationSec
+        val totalSamplesTarget = SAMPLE_RATE * effectiveMaxSec
         val allSamples = FloatArray(totalSamplesTarget)
         var writePos = 0
 
+        manualStopRequested = false
         smoothedSpectrum = null
         smoothedWaveform = null
         lockedFundamentalHz = 0.0
@@ -205,10 +231,10 @@ class AudioAnalyzerEngine {
         var samplesSinceLastUpdate = 0
         val updateStepSamples = SAMPLE_RATE / 15
 
-        val decayDbHistory = ArrayList<Float>(durationSec * 15)
-        val pitchCentsHistory = ArrayList<Float>(durationSec * 15)
-        val beatEnvHistory = ArrayList<Float>(durationSec * 15)
-        val sonogramHistory = ArrayList<List<Float>>(90)
+        val decayDbHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val pitchCentsHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val beatEnvHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val sonogramHistory = ArrayList<List<Float>>(SONOGRAM_COLS)
 
         var peakRmsDb = -90.0
         var refF0 = 0.0
@@ -217,7 +243,7 @@ class AudioAnalyzerEngine {
 
         recorder.startRecording()
         try {
-            while (isActive && writePos < totalSamplesTarget) {
+            while (isActive && !manualStopRequested && writePos < totalSamplesTarget) {
                 val toRead = minOf(readBuf.size, totalSamplesTarget - writePos)
                 val read = recorder.read(readBuf, 0, toRead)
                 if (read > 0) {
@@ -243,7 +269,7 @@ class AudioAnalyzerEngine {
                         }
 
                         val (f0, f1, f2) = detectBowlModalFrequencies(linearWindow, SAMPLE_RATE, lockedFundamentalHz)
-                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > -65.0) {
+                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 4.0)) {
                             lockedFundamentalHz = if (lockedFundamentalHz == 0.0) f0
                             else (lockedFundamentalHz * 0.75 + f0 * 0.25)
                         }
@@ -259,7 +285,7 @@ class AudioAnalyzerEngine {
                         val relDb = (rmsDb - peakRmsDb).toFloat().coerceIn(-70f, 0f)
                         decayDbHistory.add(relDb)
 
-                        if (f0 > 0.0 && rmsDb > -62.0) {
+                        if (f0 > 0.0 && rmsDb > (calibratedNoiseFloorDb + 6.0)) {
                             if (refF0 == 0.0) refF0 = f0
                             val centsDiff = (1200.0 * ln(f0 / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
                             pitchCentsHistory.add(centsDiff)
@@ -270,15 +296,21 @@ class AudioAnalyzerEngine {
                         val normEnv = ((rmsDb + 65.0) / 55.0).toFloat().coerceIn(0f, 1f)
                         beatEnvHistory.add(normEnv)
 
-                        val sonoSlice = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, 48)
-                        if (sonogramHistory.size >= 85) sonogramHistory.removeAt(0)
+                        val sonoSlice = computeLogDecibelSpectrum(
+                            samples = linearWindow,
+                            sampleRate = SAMPLE_RATE,
+                            numPoints = SONOGRAM_BINS,
+                            applyTemporalSmoothing = false,
+                            dynamicRangeDb = 54.0
+                        )
+                        if (sonogramHistory.size >= SONOGRAM_COLS) sonogramHistory.removeAt(0)
                         sonogramHistory.add(sonoSlice)
 
-                        val schroederLive = computeSchroederCurve(decayDbHistory)
+                        val schroederLive = computeSchroederCurve(decayDbHistory, peakRmsDb)
                         val liveBeat = estimateLiveBeatHz(beatEnvHistory, 15.0)
 
                         val elapsed = writePos / SAMPLE_RATE.toFloat()
-                        val remaining = maxOf(0f, durationSec - elapsed)
+                        val remaining = if (isManualMode) 0f else maxOf(0f, durationSec - elapsed)
 
                         val telemetry = LiveVisualTelemetry(
                             elapsedSec = elapsed,
@@ -298,7 +330,7 @@ class AudioAnalyzerEngine {
                         _liveTelemetry.value = telemetry
 
                         val snapQuality = (rmsDb + 70.0) + (if (f0 > 0.0) 25.0 else 0.0) + (if (f1 > 0.0) 15.0 else 0.0)
-                        if (elapsed >= 1.2f && snapQuality > bestSnapshotScore) {
+                        if (elapsed >= 0.8f && snapQuality > bestSnapshotScore) {
                             bestSnapshotScore = snapQuality
                             bestSnapshot = telemetry
                         }
@@ -354,6 +386,7 @@ class AudioAnalyzerEngine {
                 peakFrame = i
             }
         }
+        val peakAbsDb = 20.0 * log10(maxOf(maxRms, 1e-6))
 
         val sustainStartSample = minOf(
             maxOf(0, signal.size - OFFLINE_FFT_SIZE),
@@ -381,7 +414,8 @@ class AudioAnalyzerEngine {
             f1Hz = f1Hz,
             f2Hz = f2Hz,
             signal = signal,
-            sustainStartSample = sustainStartSample
+            sustainStartSample = sustainStartSample,
+            peakAbsDb = peakAbsDb
         )
 
         val (stabilityCents, pitchSeries) = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
@@ -389,9 +423,9 @@ class AudioAnalyzerEngine {
         val decayDbCurve = frameRms.drop(peakFrame).map { r ->
             (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
         }
-        val schroederCurve = computeSchroederCurve(decayDbCurve)
+        val schroederCurve = computeSchroederCurve(decayDbCurve, peakAbsDb)
         val frameStepSec = hop.toDouble() / SAMPLE_RATE
-        val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec)
+        val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
 
         val f0Rt60 = partials.firstOrNull { it.index == 1 }?.decayRt60Sec ?: rt60Sec
         val highRt60 = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }.average()
@@ -423,6 +457,8 @@ class AudioAnalyzerEngine {
         val finalSpectrumPts = computeLogDecibelSpectrum(analysisWindow, SAMPLE_RATE, 140)
         val finalWaveformPts = extractLockedOscilloscopeWaveform(analysisWindow, SAMPLE_RATE, f0Hz, oscilloscopeCycles)
 
+        val offlineSonogram = buildOfflineSonogram(signal, SAMPLE_RATE, SONOGRAM_COLS, SONOGRAM_BINS)
+
         val finalSnapshot = (capturedSnapshot ?: LiveVisualTelemetry()).copy(
             f0Hz = f0Hz,
             f1Hz = f1Hz,
@@ -433,7 +469,8 @@ class AudioAnalyzerEngine {
             decayCurveDb = if (decayDbCurve.size >= 2) decayDbCurve else (capturedSnapshot?.decayCurveDb ?: emptyList()),
             schroederCurveDb = if (schroederCurve.size >= 2) schroederCurve else (capturedSnapshot?.schroederCurveDb ?: emptyList()),
             pitchStabilityCentsSeries = if (pitchSeries.size >= 2) pitchSeries else (capturedSnapshot?.pitchStabilityCentsSeries ?: emptyList()),
-            beatEnvelopeSeries = if (beatSeries.size >= 2) beatSeries else (capturedSnapshot?.beatEnvelopeSeries ?: emptyList())
+            beatEnvelopeSeries = if (beatSeries.size >= 2) beatSeries else (capturedSnapshot?.beatEnvelopeSeries ?: emptyList()),
+            sonogramHistory = if (offlineSonogram.size >= 8) offlineSonogram else (capturedSnapshot?.sonogramHistory ?: emptyList())
         )
 
         return AcousticAnalysisResult(
@@ -473,6 +510,34 @@ class AudioAnalyzerEngine {
             spectrumDisplayPoints = finalSpectrumPts,
             optimalSnapshot = finalSnapshot
         )
+    }
+
+    private fun buildOfflineSonogram(
+        signal: FloatArray,
+        sampleRate: Int,
+        cols: Int,
+        bins: Int
+    ): List<List<Float>> {
+        val winSize = 8192
+        if (signal.size < winSize) return emptyList()
+        val result = ArrayList<List<Float>>(cols)
+        val maxStart = signal.size - winSize
+        val step = maxOf(1, maxStart / maxOf(1, cols - 1))
+        var pos = 0
+        while (pos <= maxStart && result.size < cols) {
+            val slice = signal.copyOfRange(pos, pos + winSize)
+            result.add(
+                computeLogDecibelSpectrum(
+                    samples = slice,
+                    sampleRate = sampleRate,
+                    numPoints = bins,
+                    applyTemporalSmoothing = false,
+                    dynamicRangeDb = 54.0
+                )
+            )
+            pos += step
+        }
+        return result
     }
 
     private fun computeCompensatedMagnitudeSpectrum(samples: FloatArray, sampleRate: Int): DoubleArray {
@@ -607,11 +672,16 @@ class AudioAnalyzerEngine {
         return filtered
     }
 
-    private fun computeLogDecibelSpectrum(samples: FloatArray, sampleRate: Int, numPoints: Int): List<Float> {
+    private fun computeLogDecibelSpectrum(
+        samples: FloatArray,
+        sampleRate: Int,
+        numPoints: Int,
+        applyTemporalSmoothing: Boolean = true,
+        dynamicRangeDb: Double = 62.0
+    ): List<Float> {
         val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
         val binHz = sampleRate.toDouble() / samples.size
         val maxMag = mag.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
-        val dynamicRangeDb = 62.0
 
         val logMin = ln(35.0)
         val logMax = ln(6500.0)
@@ -632,6 +702,8 @@ class AudioAnalyzerEngine {
             val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
             current[i] = normalized.pow(1.15f)
         }
+
+        if (!applyTemporalSmoothing) return current.toList()
 
         val prev = smoothedSpectrum
         val out = if (prev != null && prev.size == numPoints) {
@@ -750,7 +822,8 @@ class AudioAnalyzerEngine {
         f1Hz: Double,
         f2Hz: Double,
         signal: FloatArray,
-        sustainStartSample: Int
+        sustainStartSample: Int,
+        peakAbsDb: Double
     ): List<HarmonicPartial> {
         if (f0Hz <= 0.0) return emptyList()
         val allPeaks = findProminentSpectralPeaks(magSpectrum, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 16)
@@ -783,7 +856,7 @@ class AudioAnalyzerEngine {
             val relDb = 20.0 * log10(maxOf(mag / maxMag, 1e-5))
             val n432 = frequencyToNoteAndCents(freq, TuningReference.HZ_432.a4Hz)
             val n440 = frequencyToNoteAndCents(freq, TuningReference.HZ_440.a4Hz)
-            val partialRt60 = estimatePartialDecayRt60(signal, sustainStartSample, freq)
+            val partialRt60 = estimatePartialDecayRt60(signal, sustainStartSample, freq, peakAbsDb)
             val (pBeatHz, pBeatDepth) = estimatePartialBeat(signal, sustainStartSample, freq)
 
             HarmonicPartial(
@@ -804,7 +877,12 @@ class AudioAnalyzerEngine {
         }
     }
 
-    private fun estimatePartialDecayRt60(signal: FloatArray, startSample: Int, freqHz: Double): Double? {
+    private fun estimatePartialDecayRt60(
+        signal: FloatArray,
+        startSample: Int,
+        freqHz: Double,
+        peakAbsDb: Double
+    ): Double? {
         if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) return null
         val sub = signal.copyOfRange(startSample, signal.size)
         val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 8.0)
@@ -828,9 +906,9 @@ class AudioAnalyzerEngine {
         for (r in rmsList) {
             envDb.add((20.0 * log10(maxOf(r / peak, 1e-5))).toFloat().coerceIn(-70f, 0f))
         }
-        val sch = computeSchroederCurve(envDb)
-        val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE)
-        return rt60.coerceIn(1.0, 55.0)
+        val sch = computeSchroederCurve(envDb, peakAbsDb)
+        val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb)
+        return rt60.coerceIn(1.0, 65.0)
     }
 
     private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
@@ -957,15 +1035,24 @@ class AudioAnalyzerEngine {
         return if (bestBin > 0) bestBin * binHz else 0.0
     }
 
-    private fun computeSchroederCurve(decayDb: List<Float>): List<Float> {
+    private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> {
         if (decayDb.size < 2) return decayDb
-        val linearEnergy = DoubleArray(decayDb.size) { i ->
-            10.0.pow(decayDb[i] / 10.0)
+
+        val tailCount = maxOf(3, (decayDb.size * 0.12).toInt())
+        val tailEstRelDb = decayDb.takeLast(tailCount).average()
+        val calibRelDb = (calibratedNoiseFloorDb - peakAbsDb).coerceIn(-75.0, -12.0)
+        val noiseFloorRelDb = minOf(tailEstRelDb, calibRelDb + 3.0).coerceIn(-72.0, -14.0)
+        val noiseEnergy = 10.0.pow(noiseFloorRelDb / 10.0)
+
+        val cleanEnergy = DoubleArray(decayDb.size) { i ->
+            val rawE = 10.0.pow(decayDb[i] / 10.0)
+            maxOf(0.0, rawE - noiseEnergy)
         }
-        val reverseCum = DoubleArray(linearEnergy.size)
+
+        val reverseCum = DoubleArray(cleanEnergy.size)
         var acc = 0.0
-        for (i in linearEnergy.indices.reversed()) {
-            acc += linearEnergy[i]
+        for (i in cleanEnergy.indices.reversed()) {
+            acc += cleanEnergy[i]
             reverseCum[i] = acc
         }
         val total = maxOf(reverseCum[0], 1e-12)
@@ -976,40 +1063,66 @@ class AudioAnalyzerEngine {
 
     private fun computeIsoDecayMetrics(
         schroederDb: List<Float>,
-        stepSec: Double
+        stepSec: Double,
+        peakAbsDb: Double = -12.0
     ): Quadruple<Double, Double, Double, Double> {
         if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 9.0, 2.0)
 
-        val tailCount = maxOf(3, (schroederDb.size * 0.15).toInt())
-        val noiseFloorEstDb = schroederDb.takeLast(tailCount).average().toFloat().coerceIn(-55f, -18f)
-        val safeLowerBoundDb = maxOf(-35f, noiseFloorEstDb + 6f)
+        val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
+        val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
 
-        fun timeToDrop(fromDb: Float, toDb: Float): Double? {
-            val effectiveTo = maxOf(toDb, safeLowerBoundDb)
-            if (effectiveTo >= fromDb - 4f) return null
+        fun linearRegressionSlopeDbPerSec(fromDb: Float, toDb: Float): Double? {
+            val effectiveTo = maxOf(toDb, safeLowerDb)
+            if (effectiveTo >= fromDb - 4.0f) return null
+
             val iStart = schroederDb.indexOfFirst { it <= fromDb }
             val iEnd = schroederDb.indexOfFirst { it <= effectiveTo }
-            if (iStart >= 0 && iEnd > iStart) {
-                val rawSpan = (iEnd - iStart) * stepSec
-                val actualDbDrop = (fromDb - effectiveTo).toDouble()
-                val targetDbDrop = (fromDb - toDb).toDouble()
-                return rawSpan * (targetDbDrop / actualDbDrop)
+            if (iStart < 0 || iEnd <= iStart + 2) return null
+
+            var sumX = 0.0
+            var sumY = 0.0
+            var sumXY = 0.0
+            var sumXX = 0.0
+            var n = 0
+            for (i in iStart..iEnd) {
+                val x = i * stepSec
+                val y = schroederDb[i].toDouble()
+                sumX += x
+                sumY += y
+                sumXY += x * y
+                sumXX += x * x
+                n++
             }
-            return null
+            val denom = n * sumXX - sumX * sumX
+            if (abs(denom) < 1e-12) return null
+            val slope = (n * sumXY - sumX * sumY) / denom
+            return if (slope < -0.15) slope else null
         }
 
-        val edtRaw = timeToDrop(-1f, -11f) ?: (schroederDb.size * stepSec * 0.22)
-        val edtSec = (edtRaw * 3.0).coerceIn(0.8, 35.0)
+        val slopeEdt = linearRegressionSlopeDbPerSec(-0.5f, -10.5f)
+        val edtSec = if (slopeEdt != null) {
+            (-60.0 / slopeEdt).coerceIn(0.8, 45.0)
+        } else {
+            (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 35.0)
+        }
 
-        val t20Drop = timeToDrop(-3f, -23f)
-        val t20Sec = (t20Drop ?: (edtRaw * 1.8)).coerceIn(1.2, 32.0)
+        val slopeT20 = linearRegressionSlopeDbPerSec(-5.0f, -25.0f)
+            ?: linearRegressionSlopeDbPerSec(-3.0f, -18.0f)
+        val t20Sec = if (slopeT20 != null) {
+            (-20.0 / slopeT20).coerceIn(1.0, 42.0)
+        } else {
+            (edtSec * 0.36).coerceIn(1.2, 35.0)
+        }
 
-        val rt60Realistic = (t20Sec * 2.15).coerceIn(2.5, 55.0)
+        val slopeT30 = linearRegressionSlopeDbPerSec(-5.0f, -35.0f)
+        val t30Sec = if (slopeT30 != null) {
+            (-30.0 / slopeT30).coerceIn(1.5, 58.0)
+        } else {
+            (t20Sec * 1.48).coerceIn(1.8, 55.0)
+        }
 
-        val t30Drop = timeToDrop(-3f, -33f)
-        val t30Sec = (t30Drop ?: (t20Sec * 1.35)).coerceIn(1.8, 45.0)
-
-        return Quadruple(t20Sec, t30Sec, rt60Realistic, edtSec)
+        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 70.0)
+        return Quadruple(t20Sec, t30Sec, rt60Sec, edtSec)
     }
 
     private fun computeModalConsonance(partials: List<HarmonicPartial>): Double {
@@ -1127,44 +1240,4 @@ class AudioAnalyzerEngine {
     private fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
         if (freqHz <= 0.0) return "--" to 0.0
         val noteNames = arrayOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
-        val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
-        val midiRounded = midiExact.roundToInt()
-        val cents = (midiExact - midiRounded) * 100.0
-        val noteIndex = ((midiRounded % 12) + 12) % 12
-        val octave = (midiRounded / 12) - 1
-        return "${noteNames[noteIndex]}$octave" to cents
-    }
-
-    private fun writeWavFile(file: File, samples: FloatArray, sampleRate: Int) {
-        val byteData = ByteArray(samples.size * 2)
-        val buf = ByteBuffer.wrap(byteData).order(ByteOrder.LITTLE_ENDIAN)
-        for (s in samples) {
-            val pcm = (s.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-            buf.putShort(pcm)
-        }
-        RandomAccessFile(file, "rw").use { raf ->
-            raf.setLength(0)
-            val totalAudioLen = byteData.size.toLong()
-            val totalDataLen = totalAudioLen + 36
-            val byteRate = (sampleRate * 2).toLong()
-
-            raf.writeBytes("RIFF")
-            raf.writeInt(Integer.reverseBytes(totalDataLen.toInt()))
-            raf.writeBytes("WAVE")
-            raf.writeBytes("fmt ")
-            raf.writeInt(Integer.reverseBytes(16))
-            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
-            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
-            raf.writeInt(Integer.reverseBytes(sampleRate))
-            raf.writeInt(Integer.reverseBytes(byteRate.toInt()))
-            raf.writeShort(java.lang.Short.reverseBytes(2).toInt())
-            raf.writeShort(java.lang.Short.reverseBytes(16).toInt())
-            raf.writeBytes("data")
-            raf.writeInt(Integer.reverseBytes(totalAudioLen.toInt()))
-            raf.write(byteData)
-        }
-    }
-
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
-}
+        val midiExact = 69.0 + 12
