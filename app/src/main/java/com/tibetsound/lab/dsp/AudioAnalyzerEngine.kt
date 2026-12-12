@@ -14,6 +14,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import kotlin.math.*
 
 @Serializable
@@ -107,6 +108,62 @@ data class AcousticAnalysisResult(
     val spectrumDisplayPoints: List<Float>,
     val optimalSnapshot: LiveVisualTelemetry
 )
+
+private object FftMath {
+    fun fftInPlace(real: DoubleArray, imag: DoubleArray) {
+        val n = real.size
+        if (n <= 1) return
+
+        var j = 0
+        for (i in 1 until n) {
+            var bit = n shr 1
+            while (j and bit != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                val tempR = real[i]
+                real[i] = real[j]
+                real[j] = tempR
+
+                val tempI = imag[i]
+                imag[i] = imag[j]
+                imag[j] = tempI
+            }
+        }
+
+        var len = 2
+        while (len <= n) {
+            val ang = -2.0 * PI / len
+            val wlenR = cos(ang)
+            val wlenI = sin(ang)
+            var i = 0
+            while (i < n) {
+                var wR = 1.0
+                var wI = 0.0
+                val half = len shr 1
+                for (k in 0 until half) {
+                    val uR = real[i + k]
+                    val uI = imag[i + k]
+                    val vR = real[i + k + half] * wR - imag[i + k + half] * wI
+                    val vI = real[i + k + half] * wI + imag[i + k + half] * wR
+
+                    real[i + k] = uR + vR
+                    imag[i + k] = uI + vI
+                    real[i + k + half] = uR - vR
+                    imag[i + k + half] = uI - vI
+
+                    val nextWR = wR * wlenR - wI * wlenI
+                    wI = wR * wlenI + wI * wlenR
+                    wR = nextWR
+                }
+                i += len
+            }
+            len = len shl 1
+        }
+    }
+}
 
 class AudioAnalyzerEngine {
 
@@ -764,12 +821,13 @@ class AudioAnalyzerEngine {
             if (orderedFreqs.size >= 8) break
             if (orderedFreqs.keys.none { abs(it - freq) < 18.0 } && freq > f0Hz * 1.3) {
                 val ratio = freq / f0Hz
+                val ratioText = String.format(Locale.US, "%.2f", ratio)
                 val label = when {
                     ratio in 1.90..2.12 -> "Ottava (2:1)"
                     ratio in 2.25..3.45 -> "Prime (Modo 2)"
                     ratio in 4.35..6.80 -> "Tierce (Modo 3)"
                     ratio in 7.00..10.5 -> "Quint (Modo 4)"
-                    else -> "Sovratono (${String.format("%.2f", ratio)}x)"
+                    else -> "Sovratono (${ratioText}x)"
                 }
                 orderedFreqs[freq] = label
             }
@@ -972,10 +1030,6 @@ class AudioAnalyzerEngine {
         }
     }
 
-    /**
-     * Calcolo realistico della durata (T20, T30, RT60, EDT) con troncamento 6 dB sopra il rumore
-     * ambientale per evitare sovrastime dovute al plateau di rumore della stanza.
-     */
     private fun computeIsoDecayMetrics(
         schroederDb: List<Float>,
         stepSec: Double
