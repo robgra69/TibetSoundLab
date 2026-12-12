@@ -1240,4 +1240,44 @@ class AudioAnalyzerEngine {
     private fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
         if (freqHz <= 0.0) return "--" to 0.0
         val noteNames = arrayOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
-        val midiExact = 69.0 + 12
+        val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
+        val midiRounded = midiExact.roundToInt()
+        val cents = (midiExact - midiRounded) * 100.0
+        val noteIndex = ((midiRounded % 12) + 12) % 12
+        val octave = (midiRounded / 12) - 1
+        return "${noteNames[noteIndex]}$octave" to cents
+    }
+
+    private fun writeWavFile(file: File, samples: FloatArray, sampleRate: Int) {
+        val byteData = ByteArray(samples.size * 2)
+        val buf = ByteBuffer.wrap(byteData).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in samples) {
+            val pcm = (s.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            buf.putShort(pcm)
+        }
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            val totalAudioLen = byteData.size.toLong()
+            val totalDataLen = totalAudioLen + 36
+            val byteRate = (sampleRate * 2).toLong()
+
+            raf.writeBytes("RIFF")
+            raf.writeInt(Integer.reverseBytes(totalDataLen.toInt()))
+            raf.writeBytes("WAVE")
+            raf.writeBytes("fmt ")
+            raf.writeInt(Integer.reverseBytes(16))
+            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+            raf.writeInt(Integer.reverseBytes(sampleRate))
+            raf.writeInt(Integer.reverseBytes(byteRate.toInt()))
+            raf.writeShort(java.lang.Short.reverseBytes(2).toInt())
+            raf.writeShort(java.lang.Short.reverseBytes(16).toInt())
+            raf.writeBytes("data")
+            raf.writeInt(Integer.reverseBytes(totalAudioLen.toInt()))
+            raf.write(byteData)
+        }
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+}
