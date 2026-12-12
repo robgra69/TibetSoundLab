@@ -1,6 +1,7 @@
 package com.tibetsound.lab
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -17,6 +18,7 @@ import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
@@ -35,6 +37,7 @@ import java.nio.ByteOrder
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val prefs = application.getSharedPreferences("tibetsound_lab_prefs", Context.MODE_PRIVATE)
     private val dao = (application as TibetSoundApp).database.bowlDao()
     val analyzer = AudioAnalyzerEngine()
 
@@ -48,11 +51,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedExcitationMode = MutableStateFlow(ExcitationMode.PERCUSSION)
     val selectedExcitationMode: StateFlow<ExcitationMode> = _selectedExcitationMode
 
-    private val _preferredTuning = MutableStateFlow(TuningReference.HZ_432)
+    private val _preferredTuning = MutableStateFlow(
+        if (prefs.getString("preferred_tuning", TuningReference.HZ_432.name) == TuningReference.HZ_440.name)
+            TuningReference.HZ_440 else TuningReference.HZ_432
+    )
     val preferredTuning: StateFlow<TuningReference> = _preferredTuning
 
-    private val _testDurationSec = MutableStateFlow(30)
+    // 0 = Manuale (avvio/arresto tramite pulsante microfono); altrimenti 15, 30, 45, 60 secondi
+    private val _testDurationSec = MutableStateFlow(prefs.getInt("test_duration_sec", 30))
     val testDurationSec: StateFlow<Int> = _testDurationSec
+
+    private val _evaluationStrictness = MutableStateFlow(
+        runCatching {
+            EvaluationStrictness.valueOf(
+                prefs.getString("evaluation_strictness", EvaluationStrictness.PROFESSIONAL.name)
+                    ?: EvaluationStrictness.PROFESSIONAL.name
+            )
+        }.getOrDefault(EvaluationStrictness.PROFESSIONAL)
+    )
+    val evaluationStrictness: StateFlow<EvaluationStrictness> = _evaluationStrictness
 
     private val _oscilloscopeCycles = MutableStateFlow(3)
     val oscilloscopeCycles: StateFlow<Int> = _oscilloscopeCycles
@@ -60,7 +77,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _keepScreenOn = MutableStateFlow(true)
     val keepScreenOn: StateFlow<Boolean> = _keepScreenOn
 
-    private val _noiseFloorDb = MutableStateFlow(-68.0)
+    private val _noiseFloorDb = MutableStateFlow(prefs.getFloat("noise_floor_db", -68.0f).toDouble())
     val noiseFloorDb: StateFlow<Double> = _noiseFloorDb
 
     private val _isCalibrating = MutableStateFlow(false)
@@ -98,16 +115,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var activeRecordingJob: Job? = null
 
+    init {
+        analyzer.setNoiseFloorDb(_noiseFloorDb.value)
+    }
+
     fun setExcitationMode(mode: ExcitationMode) {
         _selectedExcitationMode.value = mode
     }
 
     fun setPreferredTuning(ref: TuningReference) {
         _preferredTuning.value = ref
+        prefs.edit().putString("preferred_tuning", ref.name).apply()
     }
 
     fun setTestDurationSec(sec: Int) {
-        _testDurationSec.value = sec.coerceIn(5, 120)
+        // Se si clicca nuovamente sulla durata già selezionata, passa a 0 (Manuale) e memorizza
+        val nextValue = if (_testDurationSec.value == sec && sec > 0) 0 else sec.coerceIn(0, 120)
+        _testDurationSec.value = nextValue
+        prefs.edit().putInt("test_duration_sec", nextValue).apply()
+    }
+
+    fun setEvaluationStrictness(strictness: EvaluationStrictness) {
+        _evaluationStrictness.value = strictness
+        prefs.edit().putString("evaluation_strictness", strictness.name).apply()
+
+        // Ricalcola immediatamente i report in memoria con la nuova severità
+        val bowl = _selectedBowlForReport.value
+        val dMm = bowl?.diameterMm ?: 210.0
+        val wGr = bowl?.weightGrams ?: 1100.0
+        val craft = bowl?.craftsmanshipType ?: CraftsmanshipType.HAND_HAMMERED
+        val alloy = bowl?.alloyType ?: AlloyType.SEVEN_METALS_BRONZE
+        val hMm = bowl?.heightMm ?: (dMm * 0.45)
+        val rMm = bowl?.rimThicknessMm ?: 3.5
+
+        _percussionSessionResult.value?.first?.let { pAc ->
+            val pRep = QualityScorer.evaluate(pAc, dMm, wGr, craft, alloy, hMm, rMm, strictness)
+            _percussionSessionResult.value = pAc to pRep
+        }
+        _rimmingSessionResult.value?.first?.let { rAc ->
+            val rRep = QualityScorer.evaluate(rAc, dMm, wGr, craft, alloy, hMm, rMm, strictness)
+            _rimmingSessionResult.value = rAc to rRep
+        }
+        _latestAnalysis.value?.let { ac ->
+            _latestQualityReport.value = QualityScorer.evaluate(ac, dMm, wGr, craft, alloy, hMm, rMm, strictness)
+        }
+        updateCombinedEvaluationIfReady()
     }
 
     fun setOscilloscopeCycles(cycles: Int) {
@@ -132,8 +184,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isCalibrating.value = true
             try {
-                _noiseFloorDb.value = analyzer.calibrateNoiseFloor(2000L)
-                _statusMessage.value = "Rumore ambientale calibrato: ${String.format("%.1f", _noiseFloorDb.value)} dBFS"
+                val measured = analyzer.calibrateNoiseFloor(2000L)
+                _noiseFloorDb.value = measured
+                analyzer.setNoiseFloorDb(measured)
+                prefs.edit().putFloat("noise_floor_db", measured.toFloat()).apply()
+                _statusMessage.value = "Rumore ambientale calibrato: ${String.format("%.1f", measured)} dBFS"
             } finally {
                 _isCalibrating.value = false
             }
@@ -142,11 +197,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRecordingAnalysis(onCompleted: () -> Unit = {}) {
         activeRecordingJob?.cancel()
+        analyzer.resetManualStopFlag()
+
         activeRecordingJob = viewModelScope.launch {
             _isRecording.value = true
             val mode = _selectedExcitationMode.value
             val tuning = _preferredTuning.value
             val duration = _testDurationSec.value
+            val strictness = _evaluationStrictness.value
 
             try {
                 val audioDir = File(getApplication<Application>().filesDir, "audio").apply { mkdirs() }
@@ -163,7 +221,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     diameterMm = 210.0,
                     weightGrams = 1100.0,
                     craftsmanship = CraftsmanshipType.HAND_HAMMERED,
-                    alloy = AlloyType.SEVEN_METALS_BRONZE
+                    alloy = AlloyType.SEVEN_METALS_BRONZE,
+                    strictness = strictness
                 )
 
                 _latestAnalysis.value = result
@@ -176,7 +235,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 updateCombinedEvaluationIfReady()
-                _statusMessage.value = "Rilevazione ${mode.label} completata ($duration s). Microfono spento."
+                val actualSecStr = String.format("%.1f", result.durationSec)
+                _statusMessage.value = "Rilevazione ${mode.label} completata (${actualSecStr}s). Microfono spento."
                 onCompleted()
             } catch (e: Exception) {
                 _statusMessage.value = "Acquisizione interrotta: ${e.message}"
@@ -187,8 +247,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopRecordingEarly() {
-        activeRecordingJob?.cancel()
-        _isRecording.value = false
+        // Segnala all'engine di fermare la cattura e analizzare immediatamente l'audio acquisito finora
+        analyzer.requestManualStop()
     }
 
     private fun updateCombinedEvaluationIfReady() {
@@ -224,6 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
         val primary = perc ?: rim ?: _latestAnalysis.value ?: return
+        val strictness = _evaluationStrictness.value
 
         viewModelScope.launch(Dispatchers.IO) {
             val report = QualityScorer.evaluate(
@@ -233,7 +294,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 craftsmanship = craftsmanship,
                 alloy = alloy,
                 heightMm = heightMm,
-                rimThicknessMm = rimThicknessMm
+                rimThicknessMm = rimThicknessMm,
+                strictness = strictness
             )
             _latestQualityReport.value = report
 
@@ -280,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tuning = _preferredTuning.value
+                val strictness = _evaluationStrictness.value
                 val newPercussion = bowl.percussionWavPath
                     ?.let { File(it) }
                     ?.takeIf { it.exists() }
@@ -309,14 +372,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     craftsmanship = bowl.craftsmanshipType,
                     alloy = bowl.alloyType,
                     heightMm = bowl.heightMm,
-                    rimThicknessMm = bowl.rimThicknessMm
+                    rimThicknessMm = bowl.rimThicknessMm,
+                    strictness = strictness
                 )
 
                 val pRep = newPercussion?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
                 }
                 val rRep = newRimming?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
                 }
                 if (newPercussion != null && pRep != null) _percussionSessionResult.value = newPercussion to pRep
                 if (newRimming != null && rRep != null) _rimmingSessionResult.value = newRimming to rRep
@@ -391,13 +455,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectBowl(bowl: SingingBowlEntity) {
         _selectedBowlForReport.value = bowl
+        val strictness = _evaluationStrictness.value
         val pAc = bowl.percussionAnalysis
         val rAc = bowl.rimmingAnalysis
         _percussionSessionResult.value = pAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
         }
         _rimmingSessionResult.value = rAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
         }
         if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
             updateCombinedEvaluationIfReady()
@@ -405,7 +470,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _combinedEvaluation.value = null
         }
         _latestAnalysis.value = pAc ?: rAc
-        _latestQualityReport.value = bowl.qualityReport
+        _latestQualityReport.value = (pAc ?: rAc)?.let {
+            QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness)
+        } ?: bowl.qualityReport
     }
 
     fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
