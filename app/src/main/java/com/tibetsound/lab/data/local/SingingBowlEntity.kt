@@ -1,6 +1,8 @@
 package com.tibetsound.lab.data.local
 
-import androidx.room.*
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import androidx.room.TypeConverter
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.domain.scoring.QualityReport
@@ -11,15 +13,37 @@ import kotlinx.serialization.json.Json
 
 @Serializable
 enum class BowlUsageCategory(val label: String) {
-    COLLECTION("Collezione Privata"),
     SOUND_HEALING("Sound Healing / Terapia"),
-    INVENTORY("Magazzino / Vendita")
+    MEDITATION("Meditazione / Mindfulness"),
+    COLLECTION("Collezione / Antiquariato"),
+    CONCERT("Uso Concertistico / Bagno Sonoro")
+}
+
+@Serializable
+enum class BowlTypology(val label: String, val acousticTrait: String) {
+    JAMBATI("Jambati", "Fondo piatto e pareti alte: suono profondo, ricco di sub-armonici e lungo sustain."),
+    THADOBATI("Thadobati", "Pareti verticali e fondo piatto: timbro equilibrato, fondamentale netta e grande versatilità."),
+    MANI("Mani", "Pareti spesse e bordo rientrante: acuta, squillante e grande proiezione nello sfregamento."),
+    JHUMKA("Jhumka", "Profilo svasato e lavorazione finissima: armonici cristallini e rapida risposta."),
+    MANIPURI("Manipuri", "Bassa e svasata con bordo sottile: brillante, luminosa e ricchissima di sovratoni."),
+    RIMUNA("Rimuna", "Pareti robuste e profilo raccolto: suono caldo, avvolgente e ottima tenuta modale."),
+    LINGAM("Lingam", "Cono centrale sul fondo: risonanza focalizzata, alta stabilità e canto continuo."),
+    NAGA("Naga", "Con piedistallo integrato: timbro complesso con battimenti modulati molto espressivi."),
+    ULTABATI("Ultabati", "Bordo incurvato verso l'interno: grande riserva di energia nelle frequenze gravi."),
+    GOALBATI("Goalbati", "Forma semisferica arrotondata: morbida, calda e priva di spigoli armonici."),
+    ALTRO("Altro", "Profilo artigianale speciale o ibrido.")
+}
+
+@Serializable
+enum class BowlAgeCategory(val label: String) {
+    ANTICA("Antica"),
+    NUOVA("Nuova")
 }
 
 @Serializable
 @Entity(tableName = "singing_bowls")
 data class SingingBowlEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val catalogCode: String,
     val name: String,
     val createdAtTimestamp: Long,
@@ -27,6 +51,8 @@ data class SingingBowlEntity(
     val heightMm: Double,
     val weightGrams: Double,
     val rimThicknessMm: Double,
+    val bowlTypology: BowlTypology = BowlTypology.THADOBATI,
+    val ageCategory: BowlAgeCategory = BowlAgeCategory.NUOVA,
     val alloyType: AlloyType,
     val craftsmanshipType: CraftsmanshipType,
     val originRegion: String,
@@ -45,23 +71,64 @@ data class SingingBowlEntity(
 )
 
 class BowlTypeConverters {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
 
     @TypeConverter
     fun fromStringList(list: List<String>): String = json.encodeToString(list)
 
     @TypeConverter
-    fun toStringList(raw: String): List<String> = json.decodeFromString(raw)
+    fun toStringList(raw: String): List<String> =
+        if (raw.isBlank()) emptyList() else json.decodeFromString(raw)
 
     @TypeConverter
-    fun fromAcoustic(res: AcousticAnalysisResult?): String? = res?.let { json.encodeToString(it) }
+    fun fromAcousticResult(res: AcousticAnalysisResult?): String =
+        res?.let { json.encodeToString(it) } ?: ""
 
     @TypeConverter
-    fun toAcoustic(raw: String?): AcousticAnalysisResult? = raw?.let { json.decodeFromString(it) }
+    fun toAcousticResult(raw: String): AcousticAnalysisResult? =
+        if (raw.isBlank()) null else json.decodeFromString(raw)
 
     @TypeConverter
-    fun fromQuality(rep: QualityReport): String = json.encodeToString(rep)
+    fun fromQualityReport(report: QualityReport): String = json.encodeToString(report)
 
     @TypeConverter
-    fun toQuality(raw: String): QualityReport = json.decodeFromString(raw)
+    fun toQualityReport(raw: String): QualityReport = json.decodeFromString(raw)
+
+    @TypeConverter
+    fun fromAlloy(v: AlloyType): String = v.name
+
+    @TypeConverter
+    fun toAlloy(raw: String): AlloyType =
+        runCatching { AlloyType.valueOf(raw) }.getOrDefault(AlloyType.OTHER)
+
+    @TypeConverter
+    fun fromCraftsmanship(v: CraftsmanshipType): String = v.name
+
+    @TypeConverter
+    fun toCraftsmanship(raw: String): CraftsmanshipType =
+        runCatching { CraftsmanshipType.valueOf(raw) }.getOrDefault(CraftsmanshipType.HAND_HAMMERED)
+
+    @TypeConverter
+    fun fromCategory(v: BowlUsageCategory): String = v.name
+
+    @TypeConverter
+    fun toCategory(raw: String): BowlUsageCategory =
+        runCatching { BowlUsageCategory.valueOf(raw) }.getOrDefault(BowlUsageCategory.SOUND_HEALING)
+
+    @TypeConverter
+    fun fromTypology(v: BowlTypology): String = v.name
+
+    @TypeConverter
+    fun toTypology(raw: String): BowlTypology =
+        runCatching { BowlTypology.valueOf(raw) }.getOrDefault(BowlTypology.THADOBATI)
+
+    @TypeConverter
+    fun fromAgeCategory(v: BowlAgeCategory): String = v.name
+
+    @TypeConverter
+    fun toAgeCategory(raw: String): BowlAgeCategory =
+        runCatching { BowlAgeCategory.valueOf(raw) }.getOrDefault(BowlAgeCategory.NUOVA)
 }
