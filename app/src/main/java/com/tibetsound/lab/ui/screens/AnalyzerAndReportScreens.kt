@@ -20,13 +20,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tibetsound.lab.domain.scoring.AspectEvaluation
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.dsp.*
+import kotlin.math.exp
 import kotlin.math.ln
 
 private val ObsidianCardBg = Color(0xFF141B22)
@@ -44,6 +48,7 @@ fun AnalyzerScreen(
     selectedMode: ExcitationMode,
     preferredTuning: TuningReference,
     testDurationSec: Int,
+    evaluationStrictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL,
     oscilloscopeCycles: Int,
     keepScreenOn: Boolean,
     hasPercussionDone: Boolean,
@@ -54,6 +59,7 @@ fun AnalyzerScreen(
     onModeChange: (ExcitationMode) -> Unit,
     onTuningChange: (TuningReference) -> Unit,
     onDurationChange: (Int) -> Unit,
+    onStrictnessChange: (EvaluationStrictness) -> Unit = {},
     onCyclesChange: (Int) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
     onCalibrateClick: () -> Unit,
@@ -61,6 +67,8 @@ fun AnalyzerScreen(
     onStopEarlyClick: () -> Unit,
     onResetSessionClick: () -> Unit
 ) {
+    val isManualDuration = testDurationSec <= 0
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -123,7 +131,7 @@ fun AnalyzerScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "1. Tecnica di Eccitazione",
+                    text = "1. Tecnica di Attivazione",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -134,7 +142,9 @@ fun AnalyzerScreen(
                         label = {
                             Text(
                                 text = if (hasPercussionDone) "A) Percussione ✓" else "A) Percussione",
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         modifier = Modifier.weight(1f)
@@ -145,66 +155,138 @@ fun AnalyzerScreen(
                         label = {
                             Text(
                                 text = if (hasRimmingDone) "B) Sfregamento ✓" else "B) Sfregamento",
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         },
                         modifier = Modifier.weight(1f)
                     )
                 }
 
+                // Riga Diapason Riferimento + Durata Rilevazione (con deselezione per modalità manuale)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Diapason Riferimento", style = MaterialTheme.typography.labelMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(modifier = Modifier.weight(0.95f)) {
+                        Text(
+                            text = "Diapason Riferimento",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             FilterChip(
                                 selected = preferredTuning == TuningReference.HZ_432,
                                 onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_432) },
-                                label = { Text("432 Hz") }
+                                label = {
+                                    Text(
+                                        text = "432 Hz",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             )
                             FilterChip(
                                 selected = preferredTuning == TuningReference.HZ_440,
                                 onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_440) },
-                                label = { Text("440 Hz") }
+                                label = {
+                                    Text(
+                                        text = "440 Hz",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             )
                         }
                     }
 
-                    Column(modifier = Modifier.weight(1.2f)) {
-                        Text("Durata Rilevazione", style = MaterialTheme.typography.labelMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(modifier = Modifier.weight(1.25f)) {
+                        Text(
+                            text = if (isManualDuration) "Durata: Manuale (Start/Stop)" else "Durata Rilevazione",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             listOf(15, 30, 45, 60).forEach { sec ->
                                 FilterChip(
                                     selected = testDurationSec == sec,
                                     onClick = { if (!isRecording) onDurationChange(sec) },
-                                    label = { Text("${sec}s", style = MaterialTheme.typography.labelSmall) }
+                                    label = {
+                                        Text(
+                                            text = "${sec}s",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 )
                             }
                         }
                     }
                 }
 
+                // Selettore Livello di Severità del Giudizio
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Severità Giudizio Qualitativo",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EvaluationStrictness.entries.forEach { level ->
+                            FilterChip(
+                                selected = evaluationStrictness == level,
+                                onClick = { if (!isRecording) onStrictnessChange(level) },
+                                label = {
+                                    Text(
+                                        text = level.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (evaluationStrictness == level) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
                 HorizontalDivider()
 
+                // Sezione Soglia Rumore compatta (senza espansione verticale del pulsante Calibra)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Soglia Rumore: ${String.format("%.1f", noiseFloorDb)} dB  •  Live: ${String.format("%.1f", liveRmsDb)} dB",
+                        text = "Rumore: ${String.format("%.1f", noiseFloorDb)} dB • Live: ${String.format("%.1f", liveRmsDb)} dB",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (hasPercussionDone || hasRimmingDone) {
                             TextButton(
                                 onClick = onResetSessionClick,
                                 enabled = !isRecording,
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                modifier = Modifier.height(32.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
                                 Text("Azzera", style = MaterialTheme.typography.labelSmall)
                             }
@@ -212,38 +294,60 @@ fun AnalyzerScreen(
                         OutlinedButton(
                             onClick = onCalibrateClick,
                             enabled = !isCalibrating && !isRecording,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                         ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(if (isCalibrating) "Calibro..." else "Calibra", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                text = if (isCalibrating) "Calibro..." else "Calibra",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
             }
         }
 
+        // Pulsante Avvio / Arresto Microfono (supporta sia timer fisso che Start/Stop manuale)
         if (isRecording) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val progress = (telemetry.elapsedSec / testDurationSec.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = BronzeGold,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
+                if (!isManualDuration) {
+                    val progress = (telemetry.elapsedSec / testDurationSec.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
                 Button(
                     onClick = onStopEarlyClick,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Default.Stop, contentDescription = null)
+                    Icon(Icons.Default.MicOff, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
+                    val labelStop = if (isManualDuration) {
+                        "Spegni Microfono e Analizza (${String.format("%.1f", telemetry.elapsedSec)}s)"
+                    } else {
+                        "Spegni Microfono e Analizza (-${String.format("%.0f", telemetry.remainingSec)}s)"
+                    }
                     Text(
-                        text = "Spegni Microfono e Fissa Risultati (-${String.format("%.0f", telemetry.remainingSec)}s)",
+                        text = labelStop,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -258,9 +362,15 @@ fun AnalyzerScreen(
             ) {
                 Icon(Icons.Default.Mic, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
+                val labelStart = if (isManualDuration) {
+                    "Attiva Microfono • ${selectedMode.label} (Manuale)"
+                } else {
+                    "Avvia Rilevazione ${selectedMode.label} (${testDurationSec}s)"
+                }
                 Text(
-                    text = "Avvia Rilevazione ${selectedMode.label} (${testDurationSec}s)",
-                    style = MaterialTheme.typography.titleMedium
+                    text = labelStart,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }
@@ -466,7 +576,7 @@ fun RealTimeChartsDashboard(
             }
         }
 
-        // GRAFICO 5: Sonogramma Spettrale
+        // GRAFICO 5: Sonogramma Spettrale ad alta definizione
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
@@ -477,15 +587,28 @@ fun RealTimeChartsDashboard(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "5. SONOGRAMMA SPETTRALE NEL TEMPO (WATERFALL)",
-                    color = Color(0xFFB0BEC5),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "5. SONOGRAMMA SPETTRALE NEL TEMPO",
+                        color = Color(0xFFB0BEC5),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Asse Y: Hz (Log) • Colore: Intensità dB",
+                        color = Color(0xFF90A4AE),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
                 SonogramCanvas(
                     frames = telemetry.sonogramHistory,
-                    modifier = Modifier.fillMaxWidth().height(140.dp)
+                    f0Hz = telemetry.f0Hz,
+                    f1Hz = telemetry.f1Hz,
+                    modifier = Modifier.fillMaxWidth().height(175.dp)
                 )
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildSonogramComment(analysisForComments))
@@ -751,34 +874,120 @@ private fun StabilityAndBeatCanvas(
 }
 
 @Composable
-private fun SonogramCanvas(frames: List<List<Float>>, modifier: Modifier = Modifier) {
+private fun SonogramCanvas(
+    frames: List<List<Float>>,
+    f0Hz: Double = 0.0,
+    f1Hz: Double = 0.0,
+    modifier: Modifier = Modifier
+) {
     Canvas(modifier = modifier) {
-        if (frames.isEmpty()) return@Canvas
         val w = size.width
         val h = size.height
-        val cols = frames.size
-        val rows = frames.first().size
-        if (rows == 0) return@Canvas
+        val leftMargin = 38.dp.toPx()
+        val plotW = (w - leftMargin).coerceAtLeast(10f)
 
-        val cellW = w / cols.toFloat()
-        val cellH = h / rows.toFloat()
+        // Sfondo scuro ad alto contrasto
+        drawRect(color = Color(0xFF0A0F14), topLeft = Offset(leftMargin, 0f), size = Size(plotW, h))
 
-        for (c in 0 until cols) {
-            val colData = frames[c]
-            val x = c * cellW
-            for (r in 0 until colData.size) {
-                val v = colData[r].coerceIn(0f, 1f)
-                if (v > 0.08f) {
-                    val color = when {
-                        v > 0.78f -> Color(0xFFFFF59D)
-                        v > 0.55f -> Color(0xFFFFB300)
-                        v > 0.32f -> Color(0xFFD84315)
-                        else -> Color(0xFF1E88E5).copy(alpha = v * 1.8f)
+        val logMin = ln(35.0)
+        val logMax = ln(6500.0)
+
+        if (frames.isNotEmpty()) {
+            val cols = frames.size
+            val rows = frames.first().size
+            if (rows > 0) {
+                val cellW = plotW / cols.toFloat()
+                val cellH = h / rows.toFloat()
+
+                for (c in 0 until cols) {
+                    val colData = frames[c]
+                    val x = leftMargin + c * cellW
+                    for (r in 0 until colData.size) {
+                        val v = colData[r].coerceIn(0f, 1f)
+                        if (v > 0.06f) {
+                            val color = scientificHeatmapColor(v)
+                            val y = h - (r + 1) * cellH
+                            drawRect(
+                                color = color,
+                                topLeft = Offset(x, y),
+                                size = Size(cellW + 0.6f, cellH + 0.6f)
+                            )
+                        }
                     }
-                    val y = h - (r + 1) * cellH
-                    drawRect(color = color, topLeft = Offset(x, y), size = Size(cellW + 0.5f, cellH + 0.5f))
                 }
             }
+        }
+
+        // Griglia logaritmica delle frequenze e label asse Y
+        val textPaint = android.graphics.Paint().apply {
+            color = android.graphics.Color.parseColor("#B0BEC5")
+            textSize = 9.5.dp.toPx()
+            isAntiAlias = true
+            textAlign = android.graphics.Paint.Align.RIGHT
+        }
+
+        val refFreqs = listOf(
+            60.0 to "60Hz",
+            150.0 to "150",
+            400.0 to "400",
+            1000.0 to "1kHz",
+            3000.0 to "3kHz"
+        )
+        for ((freq, label) in refFreqs) {
+            val normY = ((ln(freq) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
+            val y = h - normY * h
+            drawLine(
+                color = Color.White.copy(alpha = 0.14f),
+                start = Offset(leftMargin, y),
+                end = Offset(w, y),
+                strokeWidth = 1f
+            )
+            drawContext.canvas.nativeCanvas.drawText(
+                label,
+                leftMargin - 4.dp.toPx(),
+                y + 3.dp.toPx(),
+                textPaint
+            )
+        }
+
+        // Tacche orizzontali sottili per F0 (Oro) e F1 (Ciano)
+        if (f0Hz in 35.0..6500.0) {
+            val y0 = h - (((ln(f0Hz) - logMin) / (logMax - logMin)).toFloat() * h)
+            drawLine(WarmAmber.copy(alpha = 0.70f), Offset(leftMargin, y0), Offset(w, y0), 1.2.dp.toPx())
+        }
+        if (f1Hz in 35.0..6500.0) {
+            val y1 = h - (((ln(f1Hz) - logMin) / (logMax - logMin)).toFloat() * h)
+            drawLine(TealCyan.copy(alpha = 0.55f), Offset(leftMargin, y1), Offset(w, y1), 1.0.dp.toPx())
+        }
+
+        // Bordo area sonogramma
+        drawRect(
+            color = Color.White.copy(alpha = 0.18f),
+            topLeft = Offset(leftMargin, 0f),
+            size = Size(plotW, h),
+            style = Stroke(width = 1f)
+        )
+    }
+}
+
+private fun scientificHeatmapColor(v: Float): Color {
+    val t = v.coerceIn(0f, 1f)
+    return when {
+        t < 0.25f -> {
+            val k = t / 0.25f
+            Color(red = 0.04f, green = 0.10f + 0.25f * k, blue = 0.28f + 0.45f * k, alpha = 0.45f + 0.55f * k)
+        }
+        t < 0.50f -> {
+            val k = (t - 0.25f) / 0.25f
+            Color(red = 0.04f + 0.12f * k, green = 0.35f + 0.45f * k, blue = 0.73f - 0.25f * k)
+        }
+        t < 0.75f -> {
+            val k = (t - 0.50f) / 0.25f
+            Color(red = 0.16f + 0.80f * k, green = 0.80f - 0.10f * k, blue = 0.48f - 0.42f * k)
+        }
+        else -> {
+            val k = (t - 0.75f) / 0.25f
+            Color(red = 0.96f + 0.04f * k, green = 0.70f + 0.28f * k, blue = 0.06f + 0.65f * k)
         }
     }
 }
@@ -793,6 +1002,7 @@ fun AcousticReportScreen(
     oscilloscopeCycles: Int,
     onCyclesChange: (Int) -> Unit,
     onSelectModeReport: (ExcitationMode) -> Unit,
+    onStrictnessChange: ((EvaluationStrictness) -> Unit)? = null,
     onExportPdfClick: () -> Unit
 ) {
     Column(
@@ -802,6 +1012,35 @@ fun AcousticReportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (onStrictnessChange != null) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Scala di Severità Valutazione",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EvaluationStrictness.entries.forEach { level ->
+                            FilterChip(
+                                selected = qualityReport.strictnessLevel == level,
+                                onClick = { onStrictnessChange(level) },
+                                label = {
+                                    Text(
+                                        text = level.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         FinalExecutiveSummaryCard(
             analysis = analysis,
             qualityReport = qualityReport,
@@ -848,13 +1087,13 @@ fun AcousticReportScreen(
                 FilterChip(
                     selected = analysis.detectedExcitationMode == ExcitationMode.PERCUSSION,
                     onClick = { onSelectModeReport(ExcitationMode.PERCUSSION) },
-                    label = { Text("A) Percussione (${percussionResult.second.totalScore}/100)") },
+                    label = { Text("A) Percussione (${percussionResult.second.totalScore}/100)", maxLines = 1, softWrap = false) },
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
                     selected = analysis.detectedExcitationMode == ExcitationMode.RIMMING,
                     onClick = { onSelectModeReport(ExcitationMode.RIMMING) },
-                    label = { Text("B) Sfregamento (${rimmingResult.second.totalScore}/100)") },
+                    label = { Text("B) Sfregamento (${rimmingResult.second.totalScore}/100)", maxLines = 1, softWrap = false) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1004,7 +1243,7 @@ fun FinalExecutiveSummaryCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Riferimento: ${analysis.preferredReference.label}",
+                        text = "Riferimento: ${analysis.preferredReference.label} • Scala: ${qualityReport.strictnessLevel.shortLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB0BEC5)
                     )
@@ -1049,7 +1288,9 @@ fun FinalExecutiveSummaryCard(
                             text = "PERCUSSIONE (A)",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFB0BEC5),
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = if (percScore != null) "$percScore / 100" else "Non rilevata",
@@ -1071,7 +1312,9 @@ fun FinalExecutiveSummaryCard(
                             text = "SFREGAMENTO (B)",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFB0BEC5),
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = if (rimScore != null) "$rimScore / 100" else "Non rilevato",
@@ -1083,6 +1326,7 @@ fun FinalExecutiveSummaryCard(
                 }
             }
 
+            // Riquadri Frequenza Base e Secondaria simmetrici (titoli su 1 riga)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1098,18 +1342,25 @@ fun FinalExecutiveSummaryCard(
                             text = "FREQUENZA BASE (F0)",
                             style = MaterialTheme.typography.labelSmall,
                             color = WarmAmber,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${String.format("%.2f", analysis.fundamentalHz)} Hz",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = "Nota: $baseNote",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCFD8DC)
+                            color = Color(0xFFCFD8DC),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1122,10 +1373,13 @@ fun FinalExecutiveSummaryCard(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "FREQUENZA SECONDARIA (F1)",
+                            text = "SECONDARIA (F1)",
                             style = MaterialTheme.typography.labelSmall,
                             color = TealCyan,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (analysis.secondaryHz > 0.0) {
@@ -1135,12 +1389,16 @@ fun FinalExecutiveSummaryCard(
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = if (secNote != null) "Nota: $secNote" else "Sovratono Prime",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCFD8DC)
+                            color = Color(0xFFCFD8DC),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1246,7 +1504,7 @@ fun ParametricGuideScreen() {
         }
 
         GuideSectionCard(
-            title = "1. Tecniche di Eccitazione: Percussione vs. Sfregamento",
+            title = "1. Tecniche di Attivazione: Percussione vs. Sfregamento",
             items = listOf(
                 "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
                 "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha).",
