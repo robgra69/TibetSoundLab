@@ -14,6 +14,8 @@ class TibetSoundApp : Application() {
             applicationContext,
             AppDatabase::class.java,
             "tibetsound_catalog.db"
-        ).build()
+        )
+            .fallbackToDestructiveMigration()
+            .build()
     }
 }
