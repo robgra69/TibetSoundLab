@@ -16,6 +16,7 @@ interface BowlDao {
         WHERE name LIKE '%' || :query || '%' 
            OR catalogCode LIKE '%' || :query || '%' 
            OR originRegion LIKE '%' || :query || '%'
+           OR bowlTypology LIKE '%' || :query || '%'
         ORDER BY createdAtTimestamp DESC
     """)
     fun searchBowls(query: String): Flow<List<SingingBowlEntity>>
@@ -33,7 +34,7 @@ interface BowlDao {
     suspend fun deleteBowl(bowl: SingingBowlEntity)
 }
 
-@Database(entities = [SingingBowlEntity::class], version = 1, exportSchema = false)
+@Database(entities = [SingingBowlEntity::class], version = 2, exportSchema = false)
 @TypeConverters(BowlTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bowlDao(): BowlDao
