@@ -511,3 +511,46 @@ private fun SonogramCanvas(slices: List<List<Float>>, modifier: Modifier = Modif
         }
     }
 }
+@Composable
+fun ParametricGuideScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Guida Parametrica & Acustica",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("1. Modi Vibrazionali delle Campane Tibetane", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("• Hum (F0): frequenza fondamentale grave, responsabile della risonanza somatica e del radicamento.", style = MaterialTheme.typography.bodySmall)
+                Text("• Prime (F1): primo sovratono (tipicamente tra 2.5x e 3.1x di F0), definisce la voce cantabile allo sfregamento.", style = MaterialTheme.typography.bodySmall)
+                Text("• Tierce / Quint (F2–F3): armonici superiori che conferiscono brillantezza e proiezione spaziale.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("2. Battimento (Wha-Wha) & Onde Cerebrali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                Text("• 0.5 – 4.0 Hz (Delta): rilassamento fisico profondo, rigenerazione e contatto sul corpo.", style = MaterialTheme.typography.bodySmall)
+                Text("• 4.0 – 8.0 Hz (Theta): stato meditativo, visualizzazione onirica e calma mentale.", style = MaterialTheme.typography.bodySmall)
+                Text("• 8.0 – 12.0 Hz (Alpha): distensione vigile e armonizzazione dell'ambiente.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("3. Sustain RT60 & Protocollo A + B", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+                Text("• Test A (Percussione): misura l'attacco, il decadimento naturale (RT60) e la stabilità del battimento.", style = MaterialTheme.typography.bodySmall)
+                Text("• Test B (Sfregamento): misura la purezza armonica continua (HNR) e la risposta del bordo.", style = MaterialTheme.typography.bodySmall)
+                Text("• Consigliato calibrare il rumore ambientale prima della sessione mantenendo il microfono a 20–30 cm dal bordo.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
