@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tibetsound.lab.domain.scoring.AspectEvaluation
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.dsp.*
 import kotlin.math.ln
@@ -43,6 +44,7 @@ fun AnalyzerScreen(
     noiseFloorDb: Double,
     selectedMode: ExcitationMode,
     preferredTuning: TuningReference,
+    strictness: EvaluationStrictness,
     testDurationSec: Int,
     oscilloscopeCycles: Int,
     keepScreenOn: Boolean,
@@ -53,6 +55,7 @@ fun AnalyzerScreen(
     latestAnalysis: AcousticAnalysisResult?,
     onModeChange: (ExcitationMode) -> Unit,
     onTuningChange: (TuningReference) -> Unit,
+    onStrictnessChange: (EvaluationStrictness) -> Unit,
     onDurationChange: (Int) -> Unit,
     onCyclesChange: (Int) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
@@ -185,6 +188,31 @@ fun AnalyzerScreen(
                             }
                         }
                     }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Severità Valutazione Sustain", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EvaluationStrictness.entries.forEach { level ->
+                            FilterChip(
+                                selected = strictness == level,
+                                onClick = { onStrictnessChange(level) },
+                                label = {
+                                    Text(
+                                        text = level.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = strictness.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 HorizontalDivider()
@@ -787,6 +815,8 @@ private fun SonogramCanvas(frames: List<List<Float>>, modifier: Modifier = Modif
 fun AcousticReportScreen(
     analysis: AcousticAnalysisResult,
     qualityReport: QualityReport,
+    strictness: EvaluationStrictness,
+    onStrictnessChange: (EvaluationStrictness) -> Unit,
     percussionResult: Pair<AcousticAnalysisResult, QualityReport>?,
     rimmingResult: Pair<AcousticAnalysisResult, QualityReport>?,
     combinedEvaluation: CombinedModeEvaluation?,
@@ -802,6 +832,38 @@ fun AcousticReportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Selettore rapido del livello di severità del Sustain anche dentro il Report
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Livello Taratura Sustain & Valutazione",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EvaluationStrictness.entries.forEach { level ->
+                        FilterChip(
+                            selected = strictness == level,
+                            onClick = { onStrictnessChange(level) },
+                            label = {
+                                Text(
+                                    text = level.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = strictness.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
         FinalExecutiveSummaryCard(
             analysis = analysis,
             qualityReport = qualityReport,
@@ -992,7 +1054,7 @@ fun FinalExecutiveSummaryCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SCHEDA SINTETICA RISULTATI",
+                        text = "SCHEDA SINTETICA RISULTATI (${qualityReport.strictnessLevel.shortLabel.uppercase()})",
                         style = MaterialTheme.typography.labelSmall,
                         color = BronzeGold,
                         fontWeight = FontWeight.Bold
