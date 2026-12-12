@@ -6,44 +6,40 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.tibetsound.lab.data.model.BowlEntity
-import com.tibetsound.lab.data.model.BowlMeasurementProfile
-import com.tibetsound.lab.data.model.BowlPhysicalSpecs
-import com.tibetsound.lab.data.repository.BowlRepository
-import com.tibetsound.lab.domain.harmonic.BowlCompatibilityReport
-import com.tibetsound.lab.domain.harmonic.HarmonicEngine
-import com.tibetsound.lab.domain.harmonic.HarmonicSetDesign
+import com.tibetsound.lab.data.local.AppDatabase
+import com.tibetsound.lab.data.local.BowlAgeCategory
+import com.tibetsound.lab.data.local.BowlTypology
+import com.tibetsound.lab.data.local.BowlUsageCategory
+import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
+import com.tibetsound.lab.domain.comparator.HarmonicComparatorEngine
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
+import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
+import com.tibetsound.lab.domain.export.ReportAndArchiveExporter
+import com.tibetsound.lab.domain.scoring.AlloyType
+import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
+import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.domain.scoring.QualityReport
-import com.tibetsound.lab.domain.scoring.QualityScorer
+import com.tibetsound.lab.domain.scoring.QualityScoringEngine
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.AudioAnalyzerEngine
 import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.dsp.TuningReference
-import com.tibetsound.lab.export.ExportManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.UUID
-
-data class CombinedBowlEvaluation(
-    val percussionAnalysis: AcousticAnalysisResult? = null,
-    val percussionQuality: QualityReport? = null,
-    val rimmingAnalysis: AcousticAnalysisResult? = null,
-    val rimmingQuality: QualityReport? = null,
-    val globalCombinedScore: Double = 0.0,
-    val globalQualityTier: String = "In attesa",
-    val synthesisJudgment: String = ""
-)
+import java.util.Locale
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = BowlRepository(application)
+    private val database = AppDatabase.getDatabase(application)
+    private val dao = database.singingBowlDao()
     val analyzer = AudioAnalyzerEngine()
-    private val scorer = QualityScorer()
-    private val harmonicEngine = HarmonicEngine()
-    private val exportManager = ExportManager(application)
+    private val scoringEngine = QualityScoringEngine()
+    private val comparatorEngine = HarmonicComparatorEngine()
+    private val exporter = ReportAndArchiveExporter(application)
 
     private val _selectedExcitationMode = MutableStateFlow(ExcitationMode.PERCUSSION)
     val selectedExcitationMode: StateFlow<ExcitationMode> = _selectedExcitationMode.asStateFlow()
@@ -81,31 +77,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _latestQualityReport = MutableStateFlow<QualityReport?>(null)
     val latestQualityReport: StateFlow<QualityReport?> = _latestQualityReport.asStateFlow()
 
-    val combinedEvaluation: StateFlow<CombinedBowlEvaluation?> = combine(
+    val combinedEvaluation: StateFlow<CombinedModeEvaluation?> = combine(
         _percussionSessionResult,
         _rimmingSessionResult
     ) { perc, rim ->
         if (perc == null && rim == null) {
             null
         } else {
-            buildCombinedEvaluation(perc, rim)
+            scoringEngine.evaluateCombinedModes(perc?.first, rim?.first)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val catalogBowls: StateFlow<List<BowlEntity>> = repository.allBowlsFlow
+    val catalogBowls: StateFlow<List<SingingBowlEntity>> = dao.getAllBowls()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _selectedBowlForReport = MutableStateFlow<BowlEntity?>(null)
-    val selectedBowlForReport: StateFlow<BowlEntity?> = _selectedBowlForReport.asStateFlow()
+    private val _selectedBowlForReport = MutableStateFlow<SingingBowlEntity?>(null)
+    val selectedBowlForReport: StateFlow<SingingBowlEntity?> = _selectedBowlForReport.asStateFlow()
 
-    private val _pairComparison = MutableStateFlow<BowlCompatibilityReport?>(null)
-    val pairComparison: StateFlow<BowlCompatibilityReport?> = _pairComparison.asStateFlow()
+    private val _pairComparison = MutableStateFlow<PairCompatibilityResult?>(null)
+    val pairComparison: StateFlow<PairCompatibilityResult?> = _pairComparison.asStateFlow()
 
-    private val _fullCompatibilityMatrix = MutableStateFlow<List<BowlCompatibilityReport>>(emptyList())
-    val fullCompatibilityMatrix: StateFlow<List<BowlCompatibilityReport>> = _fullCompatibilityMatrix.asStateFlow()
+    private val _fullCompatibilityMatrix = MutableStateFlow<CompatibilityMatrixReport?>(null)
+    val fullCompatibilityMatrix: StateFlow<CompatibilityMatrixReport?> = _fullCompatibilityMatrix.asStateFlow()
 
-    private val _designedSet = MutableStateFlow<HarmonicSetDesign?>(null)
-    val designedSet: StateFlow<HarmonicSetDesign?> = _designedSet.asStateFlow()
+    private val _designedSet = MutableStateFlow<HarmonicSetDesignResult?>(null)
+    val designedSet: StateFlow<HarmonicSetDesignResult?> = _designedSet.asStateFlow()
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -115,10 +111,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         analyzer.setNoiseFloorDb(_noiseFloorDb.value)
         viewModelScope.launch {
             catalogBowls.collect { bowls ->
-                if (bowls.size >= 2) {
-                    _fullCompatibilityMatrix.value = harmonicEngine.computeFullMatrix(bowls)
+                _fullCompatibilityMatrix.value = if (bowls.size >= 2) {
+                    comparatorEngine.generateCompatibilityMatrix(bowls)
                 } else {
-                    _fullCompatibilityMatrix.value = emptyList()
+                    null
                 }
             }
         }
@@ -142,8 +138,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _preferredTuning.value = tuning
         _latestAnalysis.value?.let { current ->
             val updated = current.copy(preferredReference = tuning)
+            val report = scoringEngine.evaluateBowl(updated)
             _latestAnalysis.value = updated
-            val report = scorer.evaluateQuality(updated)
             _latestQualityReport.value = report
             if (updated.detectedExcitationMode == ExcitationMode.PERCUSSION) {
                 _percussionSessionResult.value = updated to report
@@ -183,7 +179,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val db = analyzer.calibrateNoiseFloor(2000L)
                 _noiseFloorDb.value = db
                 analyzer.setNoiseFloorDb(db)
-                _statusMessage.value = "Rumore ambientale calibrato: ${String.format("%.1f", db)} dBFS"
+                _statusMessage.value = "Rumore ambientale calibrato: ${String.format(Locale.US, "%.1f", db)} dBFS"
             } catch (e: Exception) {
                 _statusMessage.value = "Errore calibrazione: ${e.message}"
             } finally {
@@ -209,22 +205,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     requestedMode = modeToRecord,
                     preferredTuning = tuningToUse
                 )
-                val quality = scorer.evaluateQuality(analysis)
+                val report = scoringEngine.evaluateBowl(analysis)
 
                 _latestAnalysis.value = analysis
-                _latestQualityReport.value = quality
+                _latestQualityReport.value = report
 
                 if (modeToRecord == ExcitationMode.PERCUSSION) {
-                    _percussionSessionResult.value = analysis to quality
+                    _percussionSessionResult.value = analysis to report
                     _statusMessage.value = if (_rimmingSessionResult.value == null) {
-                        "Percussione completata (${String.format("%.1f", analysis.fundamentalHz)} Hz). Ora puoi passare a B) Sfregamento."
+                        "Percussione completata (${String.format(Locale.US, "%.1f", analysis.fundamentalHz)} Hz). Ora puoi testare B) Sfregamento."
                     } else {
                         "Profilo completo A + B aggiornato."
                     }
                 } else {
-                    _rimmingSessionResult.value = analysis to quality
+                    _rimmingSessionResult.value = analysis to report
                     _statusMessage.value = if (_percussionSessionResult.value == null) {
-                        "Sfregamento completato (${String.format("%.1f", analysis.fundamentalHz)} Hz). Ora puoi eseguire A) Percussione."
+                        "Sfregamento completato (${String.format(Locale.US, "%.1f", analysis.fundamentalHz)} Hz). Ora puoi testare A) Percussione."
                     } else {
                         "Profilo completo A + B aggiornato."
                     }
@@ -240,21 +236,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun stopRecordingEarly() {
         if (_isRecording.value) {
             analyzer.requestManualStop()
-            _statusMessage.value = "Arresto manuale richiesto, elaborazione FFT in corso..."
+            _statusMessage.value = "Arresto manuale richiesto, elaborazione spettro in corso..."
         }
     }
 
     fun saveBowlToCatalog(
-        customName: String,
-        diameterCm: Double,
-        heightCm: Double,
+        name: String,
+        diameterMm: Double,
+        heightMm: Double,
         weightGrams: Double,
-        wallThicknessMm: Double,
-        alloyType: String,
-        craftsmanship: String,
-        intendedRole: String,
-        notes: String,
-        overwriteExistingId: String? = null
+        rimThicknessMm: Double,
+        typology: BowlTypology,
+        ageCategory: BowlAgeCategory,
+        alloy: AlloyType,
+        craftsmanship: CraftsmanshipType,
+        origin: String,
+        era: String,
+        purchasePrice: Double,
+        estimatedValue: Double,
+        category: BowlUsageCategory,
+        notes: String
     ) {
         val perc = _percussionSessionResult.value
         val rim = _rimmingSessionResult.value
@@ -262,187 +263,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val combined = combinedEvaluation.value
 
         viewModelScope.launch {
-            val id = overwriteExistingId ?: UUID.randomUUID().toString()
-            val primaryAnalysis = primary.first
-            val primaryQuality = primary.second
-
-            val entity = BowlEntity(
-                id = id,
-                customName = customName.ifBlank { "Campana ${primaryAnalysis.noteName432}" },
-                createdAtMillis = System.currentTimeMillis(),
-                physicalSpecs = BowlPhysicalSpecs(
-                    diameterCm = diameterCm,
-                    heightCm = heightCm,
-                    weightGrams = weightGrams,
-                    wallThicknessMm = wallThicknessMm,
-                    alloyType = alloyType,
-                    craftsmanship = craftsmanship,
-                    intendedRole = intendedRole,
-                    notes = notes
-                ),
-                percussionProfile = perc?.let {
-                    BowlMeasurementProfile(
-                        wavFilePath = it.first.wavFilePath,
-                        analysis = it.first,
-                        quality = it.second
-                    )
-                },
-                rimmingProfile = rim?.let {
-                    BowlMeasurementProfile(
-                        wavFilePath = it.first.wavFilePath,
-                        analysis = it.first,
-                        quality = it.second
-                    )
-                },
-                primaryAnalysis = primaryAnalysis,
-                primaryQuality = primaryQuality,
-                globalCombinedScore = combined?.globalCombinedScore ?: primaryQuality.totalScore,
-                globalQualityTier = combined?.globalQualityTier ?: primaryQuality.qualityTier,
-                synthesisJudgment = combined?.synthesisJudgment ?: primaryQuality.expertVerdict
+            val count = catalogBowls.value.size + 1
+            val code = String.format(Locale.US, "TSL-%03d", count)
+            val entity = SingingBowlEntity(
+                catalogCode = code,
+                name = name.ifBlank { "${typology.label} ${primary.first.noteName432}" },
+                createdAtTimestamp = System.currentTimeMillis(),
+                diameterMm = diameterMm,
+                heightMm = heightMm,
+                weightGrams = weightGrams,
+                rimThicknessMm = rimThicknessMm,
+                bowlTypology = typology,
+                ageCategory = ageCategory,
+                alloyType = alloy,
+                craftsmanshipType = craftsmanship,
+                originRegion = origin,
+                estimatedEra = era,
+                purchasePriceEur = purchasePrice,
+                estimatedValueEur = estimatedValue,
+                usageCategory = category,
+                conditionNotes = notes,
+                photoPaths = emptyList(),
+                percussionWavPath = perc?.first?.wavFilePath,
+                rimmingWavPath = rim?.first?.wavFilePath,
+                percussionAnalysis = perc?.first,
+                rimmingAnalysis = rim?.first,
+                qualityReport = primary.second,
+                totalQualityScore = combined?.combinedTotalScore ?: primary.second.totalScore
             )
-
-            repository.saveOrUpdateBowl(entity)
+            dao.upsertBowl(entity)
             _selectedBowlForReport.value = entity
-            _statusMessage.value = "Campana '${entity.customName}' salvata nel catalogo."
+            _statusMessage.value = "Campana '${entity.name}' catalogata ($code)."
         }
     }
 
-    fun deleteBowl(bowl: BowlEntity) {
-        viewModelScope.launch {
-            repository.deleteBowl(bowl)
-            if (_selectedBowlForReport.value?.id == bowl.id) {
-                _selectedBowlForReport.value = null
-            }
-            _statusMessage.value = "Campana '${bowl.customName}' rimossa dal catalogo."
-        }
-    }
-
-    fun selectBowl(bowl: BowlEntity) {
+    fun selectBowl(bowl: SingingBowlEntity) {
         _selectedBowlForReport.value = bowl
-        bowl.percussionProfile?.let {
-            _percussionSessionResult.value = it.analysis to it.quality
-        } ?: run { _percussionSessionResult.value = null }
+        val pAnal = bowl.percussionAnalysis
+        val rAnal = bowl.rimmingAnalysis
 
-        bowl.rimmingProfile?.let {
-            _rimmingSessionResult.value = it.analysis to it.quality
-        } ?: run { _rimmingSessionResult.value = null }
+        _percussionSessionResult.value = pAnal?.let { it to scoringEngine.evaluateBowl(it) }
+        _rimmingSessionResult.value = rAnal?.let { it to scoringEngine.evaluateBowl(it) }
 
-        _latestAnalysis.value = bowl.primaryAnalysis
-        _latestQualityReport.value = bowl.primaryQuality
+        val activeAnal = pAnal ?: rAnal
+        if (activeAnal != null) {
+            _latestAnalysis.value = activeAnal
+            _latestQualityReport.value = bowl.qualityReport
+        }
     }
 
-    fun reanalyzeExistingBowl(bowl: BowlEntity) {
+    fun reanalyzeExistingBowl(bowl: SingingBowlEntity) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                val updatedPerc = bowl.percussionProfile?.let { prof ->
-                    val f = File(prof.wavFilePath)
+                val newPerc = bowl.percussionAnalysis?.let { old ->
+                    val path = bowl.percussionWavPath ?: old.wavFilePath
+                    val f = File(path)
                     if (f.exists()) {
-                        val samples = readWavSamples(f)
-                        val reAnal = analyzer.analyzeSignal(
-                            signal = samples,
-                            wavFilePath = prof.wavFilePath,
+                        analyzer.analyzeSignal(
+                            signal = readWavSamples(f),
+                            wavFilePath = path,
                             requestedMode = ExcitationMode.PERCUSSION,
                             preferredTuning = _preferredTuning.value
                         )
-                        val reQual = scorer.evaluateQuality(reAnal)
-                        BowlMeasurementProfile(prof.wavFilePath, reAnal, reQual)
-                    } else prof
+                    } else old
                 }
 
-                val updatedRim = bowl.rimmingProfile?.let { prof ->
-                    val f = File(prof.wavFilePath)
+                val newRim = bowl.rimmingAnalysis?.let { old ->
+                    val path = bowl.rimmingWavPath ?: old.wavFilePath
+                    val f = File(path)
                     if (f.exists()) {
-                        val samples = readWavSamples(f)
-                        val reAnal = analyzer.analyzeSignal(
-                            signal = samples,
-                            wavFilePath = prof.wavFilePath,
+                        analyzer.analyzeSignal(
+                            signal = readWavSamples(f),
+                            wavFilePath = path,
                             requestedMode = ExcitationMode.RIMMING,
                             preferredTuning = _preferredTuning.value
                         )
-                        val reQual = scorer.evaluateQuality(reAnal)
-                        BowlMeasurementProfile(prof.wavFilePath, reAnal, reQual)
-                    } else prof
+                    } else old
                 }
 
-                val mainProf = updatedPerc ?: updatedRim
-                if (mainProf != null) {
-                    val comb = buildCombinedEvaluation(
-                        updatedPerc?.let { it.analysis to it.quality },
-                        updatedRim?.let { it.analysis to it.quality }
+                val mainAnal = newPerc ?: newRim
+                if (mainAnal != null) {
+                    val newReport = scoringEngine.evaluateBowl(mainAnal)
+                    val newComb = scoringEngine.evaluateCombinedModes(newPerc, newRim)
+                    val updated = bowl.copy(
+                        percussionAnalysis = newPerc,
+                        rimmingAnalysis = newRim,
+                        qualityReport = newReport,
+                        totalQualityScore = newComb.combinedTotalScore
                     )
-                    val updatedBowl = bowl.copy(
-                        percussionProfile = updatedPerc,
-                        rimmingProfile = updatedRim,
-                        primaryAnalysis = mainProf.analysis,
-                        primaryQuality = mainProf.quality,
-                        globalCombinedScore = comb.globalCombinedScore,
-                        globalQualityTier = comb.globalQualityTier,
-                        synthesisJudgment = comb.synthesisJudgment
-                    )
-                    repository.saveOrUpdateBowl(updatedBowl)
-                    _selectedBowlForReport.value = updatedBowl
+                    dao.upsertBowl(updated)
+                    _selectedBowlForReport.value = updated
                 }
             }
-            _statusMessage.value = "Ricalcolo DSP completato per '${bowl.customName}'."
+            _statusMessage.value = "Rianalisi DSP completata per '${bowl.name}'."
         }
     }
 
-    fun compareTwoBowls(bowlA: BowlEntity, bowlB: BowlEntity) {
-        _pairComparison.value = harmonicEngine.evaluatePairCompatibility(bowlA, bowlB)
+    fun compareTwoBowls(bowlA: SingingBowlEntity, bowlB: SingingBowlEntity) {
+        _pairComparison.value = comparatorEngine.comparePair(bowlA, bowlB)
     }
 
-    fun generateHarmonicSet(targetSize: Int, intention: String) {
+    fun generateHarmonicSet(targetCount: Int, tuningPreference: TuningReference?) {
         val bowls = catalogBowls.value
-        if (bowls.isEmpty()) {
-            _statusMessage.value = "Aggiungi prima almeno una campana al catalogo."
+        if (bowls.size < 3) {
+            _statusMessage.value = "Servono almeno 3 campane in catalogo."
             return
         }
-        _designedSet.value = harmonicEngine.designOptimalHarmonicSet(bowls, targetSize, intention)
+        _designedSet.value = comparatorEngine.designOptimalHarmonicSet(bowls, targetCount, tuningPreference)
     }
 
-    fun sharePdfCertificate(bowl: BowlEntity) {
+    fun sharePdfCertificate(bowl: SingingBowlEntity) {
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { exportManager.generateBowlPdfCertificate(bowl) }
-            shareFile(file, "application/pdf", "Certificato Acustico - ${bowl.customName}")
+            val file = withContext(Dispatchers.IO) { exporter.exportSingleBowlPdf(bowl) }
+            shareFile(file, "application/pdf", "Certificato Acustico - ${bowl.name}")
         }
     }
 
     fun shareCsvCatalog() {
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { exportManager.exportCatalogCsv(catalogBowls.value) }
-            shareFile(file, "text/csv", "Catalogo Campane Tibetane CSV")
-        }
-    }
-
-    fun shareMatrixCsv() {
-        viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) {
-                exportManager.exportCompatibilityMatrixCsv(_fullCompatibilityMatrix.value)
-            }
-            shareFile(file, "text/csv", "Matrice Compatibilità Armonica CSV")
-        }
-    }
-
-    fun shareHarmonicSetPdf() {
-        val set = _designedSet.value ?: return
-        viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { exportManager.exportHarmonicSetPdf(set) }
-            shareFile(file, "application/pdf", "Set Armonico Progettato PDF")
-        }
-    }
-
-    fun shareDesignedSetJson() {
-        val set = _designedSet.value ?: return
-        viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { exportManager.exportDesignedSetJson(set) }
-            shareFile(file, "application/json", "Set Armonico JSON")
+            val file = withContext(Dispatchers.IO) { exporter.exportCatalogCsv(catalogBowls.value) }
+            shareFile(file, "text/csv", "Catalogo TibetSoundLab CSV")
         }
     }
 
     fun shareZipBackup() {
         viewModelScope.launch {
-            val file = withContext(Dispatchers.IO) { exportManager.exportFullArchiveZip(catalogBowls.value) }
-            shareFile(file, "application/zip", "Archivio Completo TibetSoundLab ZIP")
+            val file = withContext(Dispatchers.IO) { exporter.exportFullBackupZip(catalogBowls.value) }
+            shareFile(file, "application/zip", "Backup Completo TibetSoundLab ZIP")
+        }
+    }
+
+    fun shareMatrixCsv(matrix: CompatibilityMatrixReport) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) { exporter.exportCompatibilityMatrixCsv(matrix) }
+            shareFile(file, "text/csv", "Matrice Compatibilità CSV")
+        }
+    }
+
+    fun shareDesignedSetJson(set: HarmonicSetDesignResult) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) { exporter.exportHarmonicSetJson(set) }
+            shareFile(file, "application/json", "Set Armonico JSON")
+        }
+    }
+
+    fun shareHarmonicSetPdf(set: HarmonicSetDesignResult) {
+        viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) { exporter.exportHarmonicSetPdf(set) }
+            shareFile(file, "application/pdf", "Set Armonico PDF")
         }
     }
 
@@ -450,69 +418,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val importedCount = withContext(Dispatchers.IO) {
-                    val text = getApplication<Application>().contentResolver.openInputStream(uri)
+                    val json = getApplication<Application>().contentResolver.openInputStream(uri)
                         ?.bufferedReader()?.use { it.readText() } ?: ""
-                    repository.importFromJsonString(text)
+                    val bowls = exporter.importBowlsFromJson(json)
+                    bowls.forEach { dao.upsertBowl(it) }
+                    bowls.size
                 }
                 _statusMessage.value = "Importate $importedCount campane nel catalogo."
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione: ${e.message}"
+                _statusMessage.value = "Errore importazione JSON: ${e.message}"
             }
         }
     }
 
     fun clearMessage() {
         _statusMessage.value = null
-    }
-
-    private fun buildCombinedEvaluation(
-        perc: Pair<AcousticAnalysisResult, QualityReport>?,
-        rim: Pair<AcousticAnalysisResult, QualityReport>?
-    ): CombinedBowlEvaluation {
-        val pScore = perc?.second?.totalScore
-        val rScore = rim?.second?.totalScore
-
-        val globalScore = when {
-            pScore != null && rScore != null -> (pScore * 0.58 + rScore * 0.42)
-            pScore != null -> pScore
-            rScore != null -> rScore
-            else -> 0.0
-        }
-
-        val tier = when {
-            globalScore >= 88.0 -> "Eccellenza Terapeutica / Maestro"
-            globalScore >= 76.0 -> "Alta Qualità Professionale"
-            globalScore >= 62.0 -> "Buona Qualità Armonica"
-            else -> "Standard / Uso Base"
-        }
-
-        val judgment = when {
-            perc != null && rim != null -> {
-                "Profilo completo A+B verificato. Percussione: ${String.format("%.1f", pScore)}/100 " +
-                    "(RT60 ${String.format("%.1f", perc.first.sustainRt60Sec)}s); " +
-                    "Sfregamento: ${String.format("%.1f", rScore)}/100 " +
-                    "(HNR ${String.format("%.1f", rim.first.harmonicToNoiseRatioDb)} dB)."
-            }
-            perc != null -> {
-                "Analisi A (Percussione) completata: ${String.format("%.1f", pScore)}/100. " +
-                    "Esegui anche il test B (Sfregamento) per la valutazione globale."
-            }
-            rim != null -> {
-                "Analisi B (Sfregamento) completata: ${String.format("%.1f", rScore)}/100. " +
-                    "Esegui anche il test A (Percussione) per misurare il decadimento naturale."
-            }
-            else -> ""
-        }
-
-        return CombinedBowlEvaluation(
-            percussionAnalysis = perc?.first,
-            percussionQuality = perc?.second,
-            rimmingAnalysis = rim?.first,
-            rimmingQuality = rim?.second,
-            globalCombinedScore = globalScore,
-            globalQualityTier = tier,
-            synthesisJudgment = judgment
-        )
     }
 
     private fun readWavSamples(file: File): FloatArray {
