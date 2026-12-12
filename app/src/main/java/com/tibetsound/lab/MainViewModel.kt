@@ -2,26 +2,36 @@ package com.tibetsound.lab
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.tibetsound.lab.data.local.BowlAgeCategory
+import com.tibetsound.lab.data.local.BowlTypology
 import com.tibetsound.lab.data.local.BowlUsageCategory
 import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
 import com.tibetsound.lab.domain.comparator.HarmonicComparator
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
+import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.AudioAnalyzerEngine
 import com.tibetsound.lab.dsp.ExcitationMode
+import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.export.CsvJsonExporter
 import com.tibetsound.lab.export.PdfCertificateGenerator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -30,6 +40,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val catalogBowls: StateFlow<List<SingingBowlEntity>> = dao.observeAllBowls()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val fullCompatibilityMatrix: StateFlow<CompatibilityMatrixReport?> = catalogBowls
+        .map { list -> if (list.size >= 2) HarmonicComparator.buildCompatibilityMatrix(list) else null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _selectedExcitationMode = MutableStateFlow(ExcitationMode.PERCUSSION)
+    val selectedExcitationMode: StateFlow<ExcitationMode> = _selectedExcitationMode
+
+    private val _preferredTuning = MutableStateFlow(TuningReference.HZ_432)
+    val preferredTuning: StateFlow<TuningReference> = _preferredTuning
+
+    private val _testDurationSec = MutableStateFlow(30)
+    val testDurationSec: StateFlow<Int> = _testDurationSec
+
+    private val _oscilloscopeCycles = MutableStateFlow(3)
+    val oscilloscopeCycles: StateFlow<Int> = _oscilloscopeCycles
+
+    private val _keepScreenOn = MutableStateFlow(true)
+    val keepScreenOn: StateFlow<Boolean> = _keepScreenOn
 
     private val _noiseFloorDb = MutableStateFlow(-68.0)
     val noiseFloorDb: StateFlow<Double> = _noiseFloorDb
@@ -46,46 +75,132 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _latestQualityReport = MutableStateFlow<QualityReport?>(null)
     val latestQualityReport: StateFlow<QualityReport?> = _latestQualityReport
 
+    private val _percussionSessionResult = MutableStateFlow<Pair<AcousticAnalysisResult, QualityReport>?>(null)
+    val percussionSessionResult: StateFlow<Pair<AcousticAnalysisResult, QualityReport>?> = _percussionSessionResult
+
+    private val _rimmingSessionResult = MutableStateFlow<Pair<AcousticAnalysisResult, QualityReport>?>(null)
+    val rimmingSessionResult: StateFlow<Pair<AcousticAnalysisResult, QualityReport>?> = _rimmingSessionResult
+
+    private val _combinedEvaluation = MutableStateFlow<CombinedModeEvaluation?>(null)
+    val combinedEvaluation: StateFlow<CombinedModeEvaluation?> = _combinedEvaluation
+
     private val _selectedBowlForReport = MutableStateFlow<SingingBowlEntity?>(null)
     val selectedBowlForReport: StateFlow<SingingBowlEntity?> = _selectedBowlForReport
 
     private val _pairComparison = MutableStateFlow<PairCompatibilityResult?>(null)
     val pairComparison: StateFlow<PairCompatibilityResult?> = _pairComparison
 
+    private val _designedSet = MutableStateFlow<HarmonicSetDesignResult?>(null)
+    val designedSet: StateFlow<HarmonicSetDesignResult?> = _designedSet
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage
+
+    private var activeRecordingJob: Job? = null
+
+    fun setExcitationMode(mode: ExcitationMode) {
+        _selectedExcitationMode.value = mode
+    }
+
+    fun setPreferredTuning(ref: TuningReference) {
+        _preferredTuning.value = ref
+    }
+
+    fun setTestDurationSec(sec: Int) {
+        _testDurationSec.value = sec.coerceIn(5, 120)
+    }
+
+    fun setOscilloscopeCycles(cycles: Int) {
+        val c = cycles.coerceIn(1, 12)
+        _oscilloscopeCycles.value = c
+        analyzer.setOscilloscopeCycles(c)
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        _keepScreenOn.value = enabled
+    }
+
+    fun resetSessionMeasurements() {
+        _percussionSessionResult.value = null
+        _rimmingSessionResult.value = null
+        _combinedEvaluation.value = null
+        _latestAnalysis.value = null
+        _latestQualityReport.value = null
+    }
 
     fun calibrateEnvironment() {
         viewModelScope.launch {
             _isCalibrating.value = true
             try {
                 _noiseFloorDb.value = analyzer.calibrateNoiseFloor(2000L)
+                _statusMessage.value = "Rumore ambientale calibrato: ${String.format("%.1f", _noiseFloorDb.value)} dBFS"
             } finally {
                 _isCalibrating.value = false
             }
         }
     }
 
-    fun startRecordingAnalysis() {
-        viewModelScope.launch {
+    fun startRecordingAnalysis(onCompleted: () -> Unit = {}) {
+        activeRecordingJob?.cancel()
+        activeRecordingJob = viewModelScope.launch {
             _isRecording.value = true
+            val mode = _selectedExcitationMode.value
+            val tuning = _preferredTuning.value
+            val duration = _testDurationSec.value
+
             try {
                 val audioDir = File(getApplication<Application>().filesDir, "audio").apply { mkdirs() }
-                val wavFile = File(audioDir, "bowl_${System.currentTimeMillis()}.wav")
-                val result = analyzer.recordAndAnalyze(wavFile, maxDurationSec = 14)
-                _latestAnalysis.value = result
-                _latestQualityReport.value = QualityScorer.evaluate(
+                val wavFile = File(audioDir, "bowl_${mode.name.lowercase()}_${System.currentTimeMillis()}.wav")
+
+                val result = analyzer.recordAndAnalyze(
+                    outputWavFile = wavFile,
+                    durationSec = duration,
+                    requestedMode = mode,
+                    preferredTuning = tuning
+                )
+                val report = QualityScorer.evaluate(
                     acoustic = result,
-                    diameterMm = 200.0,
-                    weightGrams = 1000.0,
+                    diameterMm = 210.0,
+                    weightGrams = 1100.0,
                     craftsmanship = CraftsmanshipType.HAND_HAMMERED,
                     alloy = AlloyType.SEVEN_METALS_BRONZE
                 )
+
+                _latestAnalysis.value = result
+                _latestQualityReport.value = report
+
+                if (mode == ExcitationMode.PERCUSSION) {
+                    _percussionSessionResult.value = result to report
+                } else {
+                    _rimmingSessionResult.value = result to report
+                }
+
+                updateCombinedEvaluationIfReady()
+                _statusMessage.value = "Rilevazione ${mode.label} completata ($duration s). Microfono spento."
+                onCompleted()
             } catch (e: Exception) {
-                _statusMessage.value = "Errore acquisizione: ${e.message}"
+                _statusMessage.value = "Acquisizione interrotta: ${e.message}"
             } finally {
                 _isRecording.value = false
             }
+        }
+    }
+
+    fun stopRecordingEarly() {
+        activeRecordingJob?.cancel()
+        _isRecording.value = false
+    }
+
+    private fun updateCombinedEvaluationIfReady() {
+        val perc = _percussionSessionResult.value
+        val rim = _rimmingSessionResult.value
+        if (perc != null && rim != null) {
+            _combinedEvaluation.value = QualityScorer.evaluateCombinedModes(
+                percussion = perc.first,
+                percussionReport = perc.second,
+                rimming = rim.first,
+                rimmingReport = rim.second
+            )
         }
     }
 
@@ -95,6 +210,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         heightMm: Double,
         weightGrams: Double,
         rimThicknessMm: Double,
+        typology: BowlTypology,
+        ageCategory: BowlAgeCategory,
         alloy: AlloyType,
         craftsmanship: CraftsmanshipType,
         origin: String,
@@ -104,53 +221,204 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         category: BowlUsageCategory,
         notes: String
     ) {
-        val analysis = _latestAnalysis.value ?: return
+        val perc = _percussionSessionResult.value?.first
+        val rim = _rimmingSessionResult.value?.first
+        val primary = perc ?: rim ?: _latestAnalysis.value ?: return
+
         viewModelScope.launch(Dispatchers.IO) {
-            val report = QualityScorer.evaluate(analysis, diameterMm, weightGrams, craftsmanship, alloy)
+            val report = QualityScorer.evaluate(
+                acoustic = primary,
+                diameterMm = diameterMm,
+                weightGrams = weightGrams,
+                craftsmanship = craftsmanship,
+                alloy = alloy,
+                heightMm = heightMm,
+                rimThicknessMm = rimThicknessMm
+            )
             _latestQualityReport.value = report
 
+            val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
             val count = dao.getAllBowlsSnapshot().size + 1
             val code = "TSL-2026-%03d".format(count)
-            val isPercussion = analysis.detectedExcitationMode == ExcitationMode.PERCUSSION
+            val resolvedEra = if (era.isBlank()) {
+                if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
+            } else era
 
             val entity = SingingBowlEntity(
                 catalogCode = code,
-                name = name.ifBlank { "Campana $code" },
+                name = name.ifBlank { "${typology.label} $code" },
                 createdAtTimestamp = System.currentTimeMillis(),
                 diameterMm = diameterMm,
                 heightMm = heightMm,
                 weightGrams = weightGrams,
                 rimThicknessMm = rimThicknessMm,
+                bowlTypology = typology,
+                ageCategory = ageCategory,
                 alloyType = alloy,
                 craftsmanshipType = craftsmanship,
                 originRegion = origin.ifBlank { "Nepal / Himalaya" },
-                estimatedEra = era.ifBlank { "Contemporanea" },
+                estimatedEra = resolvedEra,
                 purchasePriceEur = purchasePrice,
                 estimatedValueEur = estimatedValue,
                 conditionNotes = notes,
                 usageCategory = category,
                 photoPaths = emptyList(),
-                percussionWavPath = if (isPercussion) analysis.wavFilePath else null,
-                rimmingWavPath = if (!isPercussion) analysis.wavFilePath else null,
-                percussionAnalysis = if (isPercussion) analysis else null,
-                rimmingAnalysis = if (!isPercussion) analysis else null,
+                percussionWavPath = perc?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary.wavFilePath else null,
+                rimmingWavPath = rim?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary.wavFilePath else null,
+                percussionAnalysis = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else null,
+                rimmingAnalysis = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else null,
                 qualityReport = report,
-                totalQualityScore = report.totalScore
+                totalQualityScore = finalScore
             )
             val id = dao.insertOrUpdate(entity)
             _selectedBowlForReport.value = entity.copy(id = id)
-            _statusMessage.value = "Campana salvata in catalogo ($code)"
+            _statusMessage.value = "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
         }
+    }
+
+    fun reanalyzeExistingBowl(bowl: SingingBowlEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tuning = _preferredTuning.value
+                val newPercussion = bowl.percussionWavPath
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() }
+                    ?.let { file ->
+                        val signal = readWavAsFloatArray(file)
+                        if (signal.isNotEmpty()) {
+                            analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.PERCUSSION, tuning)
+                        } else null
+                    } ?: bowl.percussionAnalysis
+
+                val newRimming = bowl.rimmingWavPath
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() }
+                    ?.let { file ->
+                        val signal = readWavAsFloatArray(file)
+                        if (signal.isNotEmpty()) {
+                            analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.RIMMING, tuning)
+                        } else null
+                    } ?: bowl.rimmingAnalysis
+
+                val primaryAnalysis = newPercussion ?: newRimming ?: return@launch
+
+                val updatedReport = QualityScorer.evaluate(
+                    acoustic = primaryAnalysis,
+                    diameterMm = bowl.diameterMm,
+                    weightGrams = bowl.weightGrams,
+                    craftsmanship = bowl.craftsmanshipType,
+                    alloy = bowl.alloyType,
+                    heightMm = bowl.heightMm,
+                    rimThicknessMm = bowl.rimThicknessMm
+                )
+
+                val pRep = newPercussion?.let {
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                }
+                val rRep = newRimming?.let {
+                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+                }
+                if (newPercussion != null && pRep != null) _percussionSessionResult.value = newPercussion to pRep
+                if (newRimming != null && rRep != null) _rimmingSessionResult.value = newRimming to rRep
+                updateCombinedEvaluationIfReady()
+
+                val updatedBowl = bowl.copy(
+                    percussionAnalysis = newPercussion,
+                    rimmingAnalysis = newRimming,
+                    qualityReport = updatedReport,
+                    totalQualityScore = _combinedEvaluation.value?.combinedScore ?: updatedReport.totalScore
+                )
+                dao.insertOrUpdate(updatedBowl)
+                _selectedBowlForReport.value = updatedBowl
+                _latestAnalysis.value = primaryAnalysis
+                _latestQualityReport.value = updatedReport
+                _statusMessage.value = "Rianalisi DSP 64K completata per ${bowl.name}"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore rianalisi: ${e.message}"
+            }
+        }
+    }
+
+    fun importCatalogFromJsonUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val content = getApplication<Application>().contentResolver
+                    .openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+
+                if (content.isNullOrBlank()) {
+                    _statusMessage.value = "File JSON vuoto o non leggibile."
+                    return@launch
+                }
+
+                val importedBowls = CsvJsonExporter.parseCatalogBackupJson(content)
+                if (importedBowls.isEmpty()) {
+                    _statusMessage.value = "Nessuna campana trovata nel backup selezionato."
+                    return@launch
+                }
+
+                val existingMap = dao.getAllBowlsSnapshot().associateBy { it.catalogCode }
+                var restoredCount = 0
+
+                for (item in importedBowls) {
+                    val existing = existingMap[item.catalogCode]
+                    val sanitized = item.copy(
+                        id = existing?.id ?: 0L,
+                        photoPaths = item.photoPaths.filter { File(it).exists() },
+                        percussionWavPath = item.percussionWavPath?.takeIf { File(it).exists() },
+                        rimmingWavPath = item.rimmingWavPath?.takeIf { File(it).exists() }
+                    )
+                    dao.insertOrUpdate(sanitized)
+                    restoredCount++
+                }
+                _statusMessage.value = "Importate $restoredCount campane dal backup JSON."
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore importazione JSON: ${e.message}"
+            }
+        }
+    }
+
+    private fun readWavAsFloatArray(wavFile: File): FloatArray {
+        val bytes = wavFile.readBytes()
+        if (bytes.size <= 44) return FloatArray(0)
+        val pcmBytes = bytes.copyOfRange(44, bytes.size)
+        val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val shorts = ShortArray(shortBuf.remaining())
+        shortBuf.get(shorts)
+        return FloatArray(shorts.size) { shorts[it] / 32768f }
     }
 
     fun selectBowl(bowl: SingingBowlEntity) {
         _selectedBowlForReport.value = bowl
-        _latestAnalysis.value = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
+        val pAc = bowl.percussionAnalysis
+        val rAc = bowl.rimmingAnalysis
+        _percussionSessionResult.value = pAc?.let {
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+        }
+        _rimmingSessionResult.value = rAc?.let {
+            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm)
+        }
+        if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
+            updateCombinedEvaluationIfReady()
+        } else {
+            _combinedEvaluation.value = null
+        }
+        _latestAnalysis.value = pAc ?: rAc
         _latestQualityReport.value = bowl.qualityReport
     }
 
     fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
         _pairComparison.value = HarmonicComparator.comparePair(a, b)
+    }
+
+    fun generateHarmonicSet(count: Int, preferredTuning: TuningReference?) {
+        val bowls = catalogBowls.value
+        if (bowls.size < 3) {
+            _statusMessage.value = "Servono almeno 3 campane in catalogo per progettare un set."
+            return
+        }
+        _designedSet.value = HarmonicComparator.designHarmonicSet(bowls, count, preferredTuning)
     }
 
     fun sharePdfCertificate(bowl: SingingBowlEntity) {
@@ -162,13 +430,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun shareHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+            PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+            launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (${setDesign.targetCount} campane)")
+        }
+    }
+
     fun shareCsvCatalog() {
         viewModelScope.launch(Dispatchers.IO) {
             val bowls = dao.getAllBowlsSnapshot()
             val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val csvFile = File(exportDir, "TibetSound_Catalogo.csv")
+            val csvFile = File(exportDir, "TibetSound_Catalogo_Esteso.csv")
             CsvJsonExporter.exportToCsv(bowls, csvFile)
-            launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV")
+            launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
+        }
+    }
+
+    fun shareMatrixCsv(matrix: CompatibilityMatrixReport) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val csvFile = File(exportDir, "TibetSound_Matrice_Compatibilita.csv")
+            CsvJsonExporter.exportCompatibilityMatrixCsv(matrix, csvFile)
+            launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
+        }
+    }
+
+    fun shareDesignedSetJson(setDesign: HarmonicSetDesignResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val jsonFile = File(exportDir, "TibetSound_SetArmonico_${setDesign.targetCount}Campane.json")
+            CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
+            launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (${setDesign.targetCount} campane)")
         }
     }
 
