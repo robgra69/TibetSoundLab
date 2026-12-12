@@ -109,6 +109,7 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
     val noiseFloorDb by vm.noiseFloorDb.collectAsStateWithLifecycle()
     val selectedMode by vm.selectedExcitationMode.collectAsStateWithLifecycle()
     val preferredTuning by vm.preferredTuning.collectAsStateWithLifecycle()
+    val strictness by vm.evaluationStrictness.collectAsStateWithLifecycle()
     val testDurationSec by vm.testDurationSec.collectAsStateWithLifecycle()
     val oscilloscopeCycles by vm.oscilloscopeCycles.collectAsStateWithLifecycle()
     val keepScreenOn by vm.keepScreenOn.collectAsStateWithLifecycle()
@@ -195,6 +196,7 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                     noiseFloorDb = noiseFloorDb,
                     selectedMode = selectedMode,
                     preferredTuning = preferredTuning,
+                    strictness = strictness,
                     testDurationSec = testDurationSec,
                     oscilloscopeCycles = oscilloscopeCycles,
                     keepScreenOn = keepScreenOn,
@@ -205,6 +207,7 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                     latestAnalysis = latestAnalysis,
                     onModeChange = { vm.setExcitationMode(it) },
                     onTuningChange = { vm.setPreferredTuning(it) },
+                    onStrictnessChange = { vm.setEvaluationStrictness(it) },
                     onDurationChange = { vm.setTestDurationSec(it) },
                     onCyclesChange = { vm.setOscilloscopeCycles(it) },
                     onKeepScreenOnChange = { vm.setKeepScreenOn(it) },
@@ -244,7 +247,7 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                                     }) {
                                         Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Testa ${missingMode.label.substringAfter(") ")}", style = MaterialTheme.typography.labelSmall)
+                                        Text("Testa \${missingMode.label.substringAfter(") ")}", style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                                 FilledTonalButton(onClick = { showSaveDialog = true }) {
@@ -256,6 +259,8 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                             AcousticReportScreen(
                                 analysis = ac,
                                 qualityReport = rep,
+                                strictness = strictness,
+                                onStrictnessChange = { vm.setEvaluationStrictness(it) },
                                 percussionResult = percussionRes,
                                 rimmingResult = rimmingRes,
                                 combinedEvaluation = combinedEval,
@@ -480,7 +485,7 @@ private fun EnhancedCatalogScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${b.catalogCode} • ${b.name}",
+                                text = "${b.catalogCode} •${b.name}",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f),
@@ -489,27 +494,27 @@ private fun EnhancedCatalogScreen(
                             )
                             Badge(containerColor = MaterialTheme.colorScheme.primary) {
                                 Text(
-                                    text = "${b.totalQualityScore}/100",
+                                    text = "\${b.totalQualityScore}/100",
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
 
                         Text(
-                            text = "Tipo: ${b.bowlTypology.label}  •  Epoca: ${b.ageCategory.label}  •  ${b.alloyType.label.substringBefore(" (")}",
+                            text = "Tipo: \${b.bowlTypology.label}  •  Epoca: ${b.ageCategory.label}  •${b.alloyType.label.substringBefore(" (")}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
 
                         if (ac != null) {
                             Text(
-                                text = "Base: ${String.format("%.2f", ac.fundamentalHz)} Hz  |  432: ${ac.noteName432} (${String.format("%+.0f", ac.centsDeviation432)}c)  |  440: ${ac.noteName440} (${String.format("%+.0f", ac.centsDeviation440)}c)",
+                                text = "Base: \${String.format("%.2f", ac.fundamentalHz)} Hz  |  432: ${ac.noteName432} (${String.format("%+.0f", ac.centsDeviation432)}c)  |  440: ${ac.noteName440} (${String.format("%+.0f", ac.centsDeviation440)}c)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "RT60: ${String.format("%.1f", ac.sustainRt60Sec)}s  •  Wha-Wha: ${String.format("%.2f", ac.beatFrequencyHz)} Hz  •  Parziali: ${ac.partials.size}",
+                                text = "RT60: \${String.format("%.1f", ac.sustainRt60Sec)}s  •  Wha-Wha: ${String.format("\%.2f", ac.beatFrequencyHz)} Hz  •  Parziali: ${ac.partials.size}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -521,7 +526,7 @@ private fun EnhancedCatalogScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Ø ${b.diameterMm.toInt()} mm • ${b.weightGrams.toInt()} g • € ${b.estimatedValueEur.toInt()}",
+                                text = "Ø \${b.diameterMm.toInt()} mm • ${b.weightGrams.toInt()} g • € ${b.estimatedValueEur.toInt()}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -654,19 +659,19 @@ private fun PairAndMatrixSubView(
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${res.bowlAName} ↔ ${res.bowlBName}", fontWeight = FontWeight.Bold)
+                        Text("${res.bowlAName} ↔${res.bowlBName}", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${res.consonanceScore}/100",
+                            text = "\${res.consonanceScore}/100",
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Text("Intervallo: ${res.intervalDescription}", style = MaterialTheme.typography.bodySmall)
+                    Text("Intervallo: \${res.intervalDescription}", style = MaterialTheme.typography.bodySmall)
                     res.justIntonationMatch?.let {
-                        Text("Intonazione Pura: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        Text("Intonazione Pura: \$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     }
                     res.directBeatHz?.let {
-                        Text("Battimento diretto: ${String.format("%.2f", it)} Hz", style = MaterialTheme.typography.bodySmall)
+                        Text("Battimento diretto: \${String.format("%.2f", it)} Hz", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(res.therapeuticRecommendation, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -684,7 +689,7 @@ private fun PairAndMatrixSubView(
                         Column {
                             Text("Matrice Globale (${matrix.bowlNames.size}x${matrix.bowlNames.size})", fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Consonanza media: ${String.format("%.1f", matrix.averageConsonanceScore)}/100",
+                                text = "Consonanza media: \${String.format("%.1f", matrix.averageConsonanceScore)}/100",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -703,7 +708,7 @@ private fun PairAndMatrixSubView(
                                 }
                                 matrix.frequenciesHz.forEach { freq ->
                                     Box(modifier = Modifier.width(54.dp).padding(4.dp), contentAlignment = Alignment.Center) {
-                                        Text("${freq.toInt()}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        Text("\${freq.toInt()}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -711,7 +716,7 @@ private fun PairAndMatrixSubView(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(modifier = Modifier.width(86.dp).padding(4.dp)) {
                                         Text(
-                                            text = "${matrix.frequenciesHz[i].toInt()}Hz ${matrix.bowlNames[i].take(6)}",
+                                            text = "${matrix.frequenciesHz[i].toInt()}Hz${matrix.bowlNames[i].take(6)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -734,7 +739,7 @@ private fun PairAndMatrixSubView(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = if (i == j) "—" else "$score",
+                                                text = if (i == j) "—" else "\$score",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
                                                 textAlign = TextAlign.Center
@@ -776,7 +781,7 @@ private fun HarmonicSetBuilderSubView(
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Numero campane nel set: $targetCount (disponibili: $availableCount)",
+                    text = "Numero campane nel set: $targetCount (disponibili:$availableCount)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
