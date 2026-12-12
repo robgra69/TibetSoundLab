@@ -3,6 +3,7 @@ package com.tibetsound.lab.domain.scoring
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.ExcitationMode
 import kotlinx.serialization.Serializable
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -88,6 +89,10 @@ data class CombinedModeEvaluation(
 )
 
 object QualityScorer {
+
+    private fun fmt1(v: Double): String = String.format(Locale.US, "%.1f", v)
+    private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
+    private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
     fun evaluate(
         acoustic: AcousticAnalysisResult,
@@ -182,49 +187,56 @@ object QualityScorer {
             else -> "Livello Base / Didattico"
         }
 
+        val ratioF1 = if (acoustic.secondaryHz > 0.0) {
+            " (rapporto F1/F0 = ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)."
+        } else {
+            "."
+        }
+
+        val beatComment = if (acoustic.beatModulationDepthPercent >= 8.0) {
+            "Modulazione a ${fmt2(acoustic.beatFrequencyHz)} Hz con profondità ${fmt0(acoustic.beatModulationDepthPercent)}%."
+        } else {
+            "Emissione continua lineare con battimento minimo."
+        }
+
         val aspects = listOf(
             AspectEvaluation(
-                aspectName = "Durata e Sostenimento (\${strictness.shortLabel})",
+                aspectName = "Durata e Sostenimento (${strictness.shortLabel})",
                 score = sustainScore,
-                technicalComment = "Decadimento utile misurato: \${String.format("%.1f", measuredDuration)} s " +
-                    "(target \${strictness.shortLabel} per Ø ${diameterMm.toInt()} mm:${String.format("%.1f", baseExpectedSeconds)} s). " +
-                    "T20 = \${String.format("%.1f", acoustic.sustainT20Sec)} s, sustain selettivo = \${String.format("%.2f", acoustic.selectiveSustainRatio)}x."
+                technicalComment = "Decadimento utile misurato: ${fmt1(measuredDuration)} s " +
+                    "(target ${strictness.shortLabel} per Ø ${diameterMm.toInt()} mm: ${fmt1(baseExpectedSeconds)} s). " +
+                    "T20 = ${fmt1(acoustic.sustainT20Sec)} s, sustain selettivo = ${fmt2(acoustic.selectiveSustainRatio)}x."
             ),
             AspectEvaluation(
                 aspectName = "Struttura Modale e Armonici",
                 score = modalRichnessScore,
-                technicalComment = "Rilevati ${acoustic.partials.size} modi risonanti con consonanza${acoustic.modalConsonanceIndex.toInt()}/100" +
-                    if (acoustic.secondaryHz > 0.0) " (rapporto F1/F0 = \${String.format("%.2f", acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)." else "."
+                technicalComment = "Rilevati ${acoustic.partials.size} modi risonanti con consonanza ${acoustic.modalConsonanceIndex.toInt()}/100$ratioF1"
             ),
             AspectEvaluation(
                 aspectName = "Stabilità Intonativa",
                 score = pitchStabilityScore,
-                technicalComment = "Oscillazione media contenuta entro ±\${String.format("%.1f", stab)} cents durante il decadimento."
+                technicalComment = "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
             ),
             AspectEvaluation(
                 aspectName = "Battimento Naturale (Wha-Wha)",
                 score = beatScore,
-                technicalComment = if (acoustic.beatModulationDepthPercent >= 8.0) {
-                    "Modulazione a \${String.format("%.2f", acoustic.beatFrequencyHz)} Hz con profondità \${String.format("%.0f", acoustic.beatModulationDepthPercent)}%."
-                } else {
-                    "Emissione continua lineare con battimento minimo."
-                }
+                technicalComment = beatComment
             ),
             AspectEvaluation(
                 aspectName = "Purezza Timbrica e Lega",
                 score = purityScore,
-                technicalComment = "Rapporto segnale/rumore HNR = ${String.format("\%.1f", acoustic.harmonicToNoiseRatioDb)} dB; profilo ${acoustic.acousticMorphologyProfile}."
+                technicalComment = "Rapporto segnale/rumore HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB; profilo ${acoustic.acousticMorphologyProfile}."
             )
         )
 
         val diagnosis = buildString {
-            append("Valutazione eseguita con scala \${strictness.label}: punteggio complessivo $totalScore/100 ($tier). ")
-            append("La fondamentale (Hum) si attesta a \${String.format("%.2f", acoustic.fundamentalHz)} Hz ")
+            append("Valutazione eseguita con scala ${strictness.label}: punteggio complessivo $totalScore/100 ($tier). ")
+            append("La fondamentale (Hum) si attesta a ${fmt2(acoustic.fundamentalHz)} Hz ")
             if (acoustic.secondaryHz > 0.0) {
-                append("con sovratono principale (Prime) a \${String.format("%.2f", acoustic.secondaryHz)} Hz. ")
+                append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz. ")
             }
-            append("Il decadimento effettivo misura \${String.format("%.1f", measuredDuration)} s ")
-            append("(T20 = \${String.format("%.1f", acoustic.sustainT20Sec)} s) rispetto a un riferimento atteso di \${String.format("%.1f", baseExpectedSeconds)} s per questa dimensione e severità.")
+            append("Il decadimento effettivo misura ${fmt1(measuredDuration)} s ")
+            append("(T20 = ${fmt1(acoustic.sustainT20Sec)} s) rispetto a un riferimento atteso di ${fmt1(baseExpectedSeconds)} s per questa dimensione e severità.")
         }
 
         return QualityReport(
@@ -268,7 +280,7 @@ object QualityScorer {
             AspectEvaluation(
                 aspectName = "Coerenza Percussione ↔ Sfregamento",
                 score = (100.0 - freqDiffCents * 2.5).roundToInt().coerceIn(40, 100),
-                technicalComment = "Scarto fondamentale tra colpo e canto sul bordo: \${String.format("%.1f", freqDiffCents)} cents."
+                technicalComment = "Scarto fondamentale tra colpo e canto sul bordo: ${fmt1(freqDiffCents)} cents."
             ),
             AspectEvaluation(
                 aspectName = "Sustain Combinato (Impulso + Canto)",
@@ -283,9 +295,9 @@ object QualityScorer {
             rimmingScore = rimmingReport.totalScore,
             overallTier = tier,
             mergedAspects = mergedAspects,
-            combinedTechnicalVerdict = "Valutazione combinata (\${percussionReport.strictnessLevel.shortLabel}): " +
-                "Percussione ${percussionReport.totalScore}/100 e Sfregamento${rimmingReport.totalScore}/100 " +
-                "con scarto intonativo di \${String.format("%.1f", freqDiffCents)} cents."
+            combinedTechnicalVerdict = "Valutazione combinata (${percussionReport.strictnessLevel.shortLabel}): " +
+                "Percussione ${percussionReport.totalScore}/100 e Sfregamento ${rimmingReport.totalScore}/100 " +
+                "con scarto intonativo di ${fmt1(freqDiffCents)} cents."
         )
     }
 }
