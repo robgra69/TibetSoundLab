@@ -29,3 +29,9 @@ jobs:
         with:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Dai i permessi a Gradle
+        run: chmod +x ./TibetSoundLab/gradlew
+
+      - name: Genera APK di Debug
+        working-directory: ./TibetSoundLab
+        run: ./gradlew assembleDebug
