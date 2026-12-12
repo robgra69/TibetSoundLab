@@ -34,12 +34,20 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tibetsound.lab.data.local.BowlAgeCategory
+import com.tibetsound.lab.data.local.BowlTypology
+import com.tibetsound.lab.data.local.BowlUsageCategory
+import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
+import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
+import com.tibetsound.lab.domain.scoring.AlloyType
+import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.ui.screens.AcousticReportScreen
 import com.tibetsound.lab.ui.screens.AnalyzerScreen
 import com.tibetsound.lab.ui.screens.ParametricGuideScreen
-import java.util.Locale
 
 private val AppColorScheme = darkColorScheme(
     primary = Color(0xFFD4AF37),
@@ -205,11 +213,16 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                         else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     onRecordClick = {
-                        if (hasAudioPerm) vm.startRecordingAnalysis()
-                        else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        if (hasAudioPerm) {
+                            vm.startRecordingAnalysis()
+                        } else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
-                    onStopEarlyClick = { vm.stopRecordingEarly() },
-                    onResetSessionClick = { vm.resetSessionMeasurements() }
+                    onStopEarlyClick = {
+                        vm.stopRecordingEarly()
+                    },
+                    onResetSessionClick = {
+                        vm.resetSessionMeasurements()
+                    }
                 )
 
                 1 -> {
@@ -249,7 +262,16 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                                 oscilloscopeCycles = oscilloscopeCycles,
                                 onCyclesChange = { vm.setOscilloscopeCycles(it) },
                                 onSelectModeReport = { mode ->
-                                    vm.setExcitationMode(mode)
+                                    val target = if (mode == ExcitationMode.PERCUSSION) percussionRes else rimmingRes
+                                    if (target != null && selectedBowl != null) {
+                                        vm.selectBowl(
+                                            selectedBowl!!.copy(
+                                                percussionAnalysis = if (mode == ExcitationMode.PERCUSSION) target.first else selectedBowl?.percussionAnalysis,
+                                                rimmingAnalysis = if (mode == ExcitationMode.RIMMING) target.first else selectedBowl?.rimmingAnalysis,
+                                                qualityReport = target.second
+                                            )
+                                        )
+                                    }
                                 },
                                 onExportPdfClick = {
                                     val bowl = selectedBowl
@@ -481,13 +503,13 @@ private fun EnhancedCatalogScreen(
 
                         if (ac != null) {
                             Text(
-                                text = "Base: ${String.format(Locale.US, "%.2f", ac.fundamentalHz)} Hz  |  432: ${ac.noteName432} (${String.format(Locale.US, "%+.0f", ac.centsDeviation432)}c)  |  440: ${ac.noteName440} (${String.format(Locale.US, "%+.0f", ac.centsDeviation440)}c)",
+                                text = "Base: ${String.format("%.2f", ac.fundamentalHz)} Hz  |  432: ${ac.noteName432} (${String.format("%+.0f", ac.centsDeviation432)}c)  |  440: ${ac.noteName440} (${String.format("%+.0f", ac.centsDeviation440)}c)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "RT60: ${String.format(Locale.US, "%.1f", ac.sustainRt60Sec)}s  •  Wha-Wha: ${String.format(Locale.US, "%.2f", ac.beatFrequencyHz)} Hz  •  Parziali: ${ac.partials.size}",
+                                text = "RT60: ${String.format("%.1f", ac.sustainRt60Sec)}s  •  Wha-Wha: ${String.format("%.2f", ac.beatFrequencyHz)} Hz  •  Parziali: ${ac.partials.size}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -644,7 +666,7 @@ private fun PairAndMatrixSubView(
                         Text("Intonazione Pura: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     }
                     res.directBeatHz?.let {
-                        Text("Battimento diretto: ${String.format(Locale.US, "%.2f", it)} Hz", style = MaterialTheme.typography.bodySmall)
+                        Text("Battimento diretto: ${String.format("%.2f", it)} Hz", style = MaterialTheme.typography.bodySmall)
                     }
                     Text(res.therapeuticRecommendation, style = MaterialTheme.typography.bodyMedium)
                 }
@@ -662,7 +684,7 @@ private fun PairAndMatrixSubView(
                         Column {
                             Text("Matrice Globale (${matrix.bowlNames.size}x${matrix.bowlNames.size})", fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Consonanza media: ${String.format(Locale.US, "%.1f", matrix.averageConsonanceScore)}/100",
+                                text = "Consonanza media: ${String.format("%.1f", matrix.averageConsonanceScore)}/100",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
