@@ -6,7 +6,8 @@ data class SpectralPeak(
     val binIndex: Int,
     val frequencyHz: Double,
     val magnitudeDb: Double,
-    val linearAmplitude: Double
+    val linearAmplitude: Double,
+    val prominenceDb: Double = 0.0
 )
 
 object FftMath {
@@ -110,21 +111,74 @@ object FftMath {
         }
     }
 
+    /**
+     * Estrae l'inviluppo di Hilbert di una singola banda stretta centrata su [centerFreqHz]
+     * con larghezza [bandwidthHz] usando filtraggio ideale con raccordo cosinusoidale nel dominio FFT.
+     */
+    fun computeBandpassHilbertEnvelope(
+        signal: FloatArray,
+        sampleRate: Int,
+        centerFreqHz: Double,
+        bandwidthHz: Double = 24.0
+    ): DoubleArray {
+        var n = 1
+        while (n < signal.size) n = n shl 1
+
+        val real = DoubleArray(n) { if (it < signal.size) signal[it].toDouble() else 0.0 }
+        val imag = DoubleArray(n)
+        fft(real, imag)
+
+        val halfBw = bandwidthHz * 0.5
+        val fLow = max(10.0, centerFreqHz - halfBw)
+        val fHigh = min(sampleRate * 0.48, centerFreqHz + halfBw)
+        val taperHz = max(3.0, bandwidthHz * 0.25)
+
+        val filteredReal = DoubleArray(n)
+        val filteredImag = DoubleArray(n)
+
+        for (k in 1 until n / 2) {
+            val freq = k.toDouble() * sampleRate / n
+            val gain = when {
+                freq < fLow - taperHz || freq > fHigh + taperHz -> 0.0
+                freq < fLow -> 0.5 * (1.0 - cos(PI * (freq - (fLow - taperHz)) / taperHz))
+                freq > fHigh -> 0.5 * (1.0 + cos(PI * (freq - fHigh) / taperHz))
+                else -> 1.0
+            }
+            if (gain > 0.0) {
+                // Moltiplicazione per 2 per segnale analitico di Hilbert
+                filteredReal[k] = real[k] * gain * 2.0
+                filteredImag[k] = imag[k] * gain * 2.0
+            }
+        }
+
+        ifft(filteredReal, filteredImag)
+
+        return DoubleArray(signal.size) { i ->
+            hypot(filteredReal[i], filteredImag[i])
+        }
+    }
+
+    /**
+     * Rilevamento picchi ad alta precisione con interpolazione parabolica logaritmica
+     * e finestra di prominenza adattiva alla risoluzione FFT.
+     */
     fun findSpectralPeaks(
         magnitudesDb: DoubleArray,
         linearMagnitudes: DoubleArray,
         sampleRate: Int,
         fftSize: Int,
-        minFreqHz: Double = 55.0,
-        maxFreqHz: Double = 8000.0,
-        prominenceDb: Double = 12.0
+        minFreqHz: Double = 35.0,
+        maxFreqHz: Double = 10000.0,
+        prominenceDb: Double = 10.0
     ): List<SpectralPeak> {
         val peaks = mutableListOf<SpectralPeak>()
         val minBin = max(2, (minFreqHz * fftSize / sampleRate).toInt())
         val maxBin = min(magnitudesDb.size - 3, (maxFreqHz * fftSize / sampleRate).toInt())
+        if (minBin >= maxBin) return emptyList()
 
         val globalMaxDb = magnitudesDb.slice(minBin..maxBin).maxOrNull() ?: return emptyList()
-        val floorThreshold = globalMaxDb - 55.0
+        val floorThreshold = globalMaxDb - 62.0
+        val neighborhoodBins = max(6, (14.0 * fftSize / sampleRate).toInt())
 
         for (k in minBin..maxBin) {
             val beta = magnitudesDb[k]
@@ -134,23 +188,28 @@ object FftMath {
             val gamma = magnitudesDb[k + 1]
 
             if (beta > alpha && beta >= gamma) {
-                val localLeft = magnitudesDb.slice(max(1, k - 8) until k).minOrNull() ?: alpha
-                val localRight = magnitudesDb.slice((k + 1)..min(magnitudesDb.size - 1, k + 8)).minOrNull() ?: gamma
+                val leftStart = max(1, k - neighborhoodBins)
+                val rightEnd = min(magnitudesDb.size - 1, k + neighborhoodBins)
+                val localLeft = magnitudesDb.slice(leftStart until k).minOrNull() ?: alpha
+                val localRight = magnitudesDb.slice((k + 1)..rightEnd).minOrNull() ?: gamma
                 val prominence = beta - max(localLeft, localRight)
 
                 if (prominence >= prominenceDb) {
                     val denom = alpha - 2.0 * beta + gamma
                     val delta = if (abs(denom) > 1e-12) 0.5 * (alpha - gamma) / denom else 0.0
-                    val exactBin = k + delta.coerceIn(-0.5, 0.5)
+                    val clampedDelta = delta.coerceIn(-0.5, 0.5)
+                    val exactBin = k + clampedDelta
                     val exactFreq = exactBin * sampleRate.toDouble() / fftSize
-                    val exactDb = beta - 0.25 * (alpha - gamma) * delta
+                    val exactDb = beta - 0.25 * (alpha - gamma) * clampedDelta
+                    val exactLin = linearMagnitudes[k] * 10.0.pow((exactDb - beta) / 20.0)
 
                     peaks.add(
                         SpectralPeak(
                             binIndex = k,
                             frequencyHz = exactFreq,
                             magnitudeDb = exactDb,
-                            linearAmplitude = linearMagnitudes[k]
+                            linearAmplitude = exactLin,
+                            prominenceDb = prominence
                         )
                     )
                 }
@@ -159,11 +218,28 @@ object FftMath {
         return peaks.sortedByDescending { it.magnitudeDb }
     }
 
+    /**
+     * Interpolazione sub-bin anche sull'inviluppo dei battimenti (bassa frequenza).
+     */
+    fun interpolatePeakFrequency(magnitudes: DoubleArray, peakBin: Int, sampleRate: Double, fftSize: Int): Double {
+        if (peakBin <= 0 || peakBin >= magnitudes.size - 1) {
+            return peakBin * sampleRate / fftSize
+        }
+        val a = ln(max(magnitudes[peakBin - 1], 1e-15))
+        val b = ln(max(magnitudes[peakBin], 1e-15))
+        val c = ln(max(magnitudes[peakBin + 1], 1e-15))
+        val denom = a - 2.0 * b + c
+        val delta = if (abs(denom) > 1e-12) (0.5 * (a - c) / denom).coerceIn(-0.5, 0.5) else 0.0
+        return (peakBin + delta) * sampleRate / fftSize
+    }
+
     fun goertzelPowerDb(frame: FloatArray, targetFreqHz: Double, sampleRate: Int): Double {
         val n = frame.size
-        val k = (0.5 + (n * targetFreqHz) / sampleRate).toInt()
-        val omega = (2.0 * PI * k) / n
-        val coeff = 2.0 * cos(omega)
+        // Uso esatto di targetFreqHz (senza arrotondare all'intero k) per maggiore precisione sul decadimento
+        val omega = (2.0 * PI * targetFreqHz) / sampleRate
+        val cosW = cos(omega)
+        val sinW = sin(omega)
+        val coeff = 2.0 * cosW
         var s0 = 0.0
         var s1 = 0.0
         var s2 = 0.0
@@ -173,7 +249,9 @@ object FftMath {
             s2 = s1
             s1 = s0
         }
-        val power = (s1 * s1 + s2 * s2 - s1 * s2 * coeff) / (n * n)
+        val realPart = s1 - s2 * cosW
+        val imagPart = s2 * sinW
+        val power = (realPart * realPart + imagPart * imagPart) / (n * n)
         return 10.0 * log10(max(power, 1e-15))
     }
 }
