@@ -1,6 +1,5 @@
 package com.tibetsound.lab.export
 
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
@@ -18,6 +17,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 
@@ -26,10 +26,8 @@ object PdfCertificateGenerator {
     private val ColorObsidian = Color.rgb(20, 27, 34)
     private val ColorTealHeader = Color.rgb(15, 76, 92)
     private val ColorGold = Color.rgb(184, 134, 11)
-    private val ColorBrightGold = Color.rgb(212, 175, 55)
     private val ColorWarmAmber = Color.rgb(245, 158, 11)
     private val ColorTeal = Color.rgb(14, 116, 144)
-    private val ColorSage = Color.rgb(21, 128, 61)
     private val ColorLightGoldBg = Color.rgb(252, 248, 236)
     private val ColorSoftTealBg = Color.rgb(224, 242, 254)
     private val ColorZebraRow = Color.rgb(244, 247, 250)
@@ -63,15 +61,9 @@ object PdfCertificateGenerator {
         val paintGoldLine = Paint().apply { color = ColorGold; strokeWidth = 1.6f }
         val paintZebra = Paint().apply { color = ColorZebraRow }
         val paintGoldBg = Paint().apply { color = ColorLightGoldBg }
-        val paintSoftTeal = Paint().apply { color = ColorSoftTealBg }
         val paintBorder = Paint().apply {
             color = ColorBorder
             strokeWidth = 0.7f
-            style = Paint.Style.STROKE
-        }
-        val paintGoldBorder = Paint().apply {
-            color = ColorGold
-            strokeWidth = 1.1f
             style = Paint.Style.STROKE
         }
 
@@ -121,7 +113,6 @@ object PdfCertificateGenerator {
         val perc = bowl.percussionAnalysis
         val rim = bowl.rimmingAnalysis
         val primaryAc = perc ?: rim
-        val refHz = primaryAc?.preferredReference?.refHz ?: 432.0
         val refLabel = if (primaryAc?.preferredReference == TuningReference.HZ_440) "440 Hz" else "432 Hz"
 
         // --- 1. BANNER PRINCIPALE ---
@@ -154,29 +145,14 @@ object PdfCertificateGenerator {
         canvas.drawRect(margin, curY, pageWidth - margin, curY + bioH, paintBorder)
 
         val imgRect = RectF(margin + 5f, curY + 4f, margin + 53f, curY + bioH - 4f)
-        val photoFile = bowl.photoUri?.takeIf { it.isNotBlank() }?.let { uriStr ->
-            File(uriStr.removePrefix("file://")).takeIf { it.exists() }
+        canvas.drawRect(imgRect, Paint().apply { color = Color.rgb(226, 232, 240) })
+        val phPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 6.2f
+            textAlign = Paint.Align.CENTER
         }
-        var drewPhoto = false
-        if (photoFile != null) {
-            runCatching {
-                BitmapFactory.decodeFile(photoFile.absolutePath)?.let { bmp ->
-                    canvas.drawBitmap(bmp, null, imgRect, null)
-                    drewPhoto = true
-                    bmp.recycle()
-                }
-            }
-        }
-        if (!drewPhoto) {
-            canvas.drawRect(imgRect, Paint().apply { color = Color.rgb(226, 232, 240) })
-            val phPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ColorTextMuted
-                textSize = 6.2f
-                textAlign = Paint.Align.CENTER
-            }
-            canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
-            canvas.drawText("CAMPANA", imgRect.centerX(), imgRect.centerY() + 7f, phPaint)
-        }
+        canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
+        canvas.drawText("CAMPANA", imgRect.centerX(), imgRect.centerY() + 7f, phPaint)
         canvas.drawRect(imgRect, paintBorder)
 
         val infoX = margin + 60f
@@ -224,9 +200,7 @@ object PdfCertificateGenerator {
             ac = perc,
             paintSecTitle = paintSecTitle,
             paintGoldLine = paintGoldLine,
-            paintLabel = paintLabel,
             paintValue = paintValue,
-            paintValueBold = paintValueBold,
             paintTblHead = paintTblHead,
             paintTblCell = paintTblCell,
             paintZebra = paintZebra,
@@ -244,9 +218,7 @@ object PdfCertificateGenerator {
             ac = rim,
             paintSecTitle = paintSecTitle,
             paintGoldLine = paintGoldLine,
-            paintLabel = paintLabel,
             paintValue = paintValue,
-            paintValueBold = paintValueBold,
             paintTblHead = paintTblHead,
             paintTblCell = paintTblCell,
             paintZebra = paintZebra,
@@ -311,7 +283,7 @@ object PdfCertificateGenerator {
         val sustainScore = report?.sustainBalanceScore?.toInt() ?: 75
         val harmonicScore = report?.modalRichnessScore?.toInt() ?: 75
         val stabilityScore = report?.pitchStabilityScore?.toInt() ?: 75
-        val purityScore = report?.timbralPurityScore?.toInt() ?: 75
+        val purityScore = (((report?.modalRichnessScore ?: 75.0) + (report?.sustainBalanceScore ?: 75.0)) / 2.0).toInt()
 
         val charCols = listOf(
             QuadChar(
@@ -398,7 +370,7 @@ object PdfCertificateGenerator {
         val t20PercStr = perc?.let { fmt1(it.sustainT20Sec) + "s" } ?: "--"
         val t20RimStr = rim?.let { fmt1(it.sustainT20Sec) + "s" } ?: "--"
         val deltaF0Str = if (perc != null && rim != null) {
-            fmt1(kotlin.math.abs(perc.fundamentalHz - rim.fundamentalHz)) + " Hz"
+            fmt1(abs(perc.fundamentalHz - rim.fundamentalHz)) + " Hz"
         } else "--"
         val metricsLine = "T20 Perc/Sfr: $t20PercStr / $t20RimStr  |  Scarto F0: $deltaF0Str  |  Score: ${bowl.totalQualityScore}/100"
         canvas.drawText(truncate(metricsLine, diagW, paintLabel), diagX, curY + 20.5f, paintLabel)
@@ -444,9 +416,7 @@ object PdfCertificateGenerator {
         ac: AcousticAnalysisResult?,
         paintSecTitle: Paint,
         paintGoldLine: Paint,
-        paintLabel: Paint,
         paintValue: Paint,
-        paintValueBold: Paint,
         paintTblHead: Paint,
         paintTblCell: Paint,
         paintZebra: Paint,
@@ -466,11 +436,10 @@ object PdfCertificateGenerator {
         if (ac == null) {
             canvas.drawRect(left, curY, left + width, curY + 26f, paintZebra)
             canvas.drawRect(left, curY, left + width, curY + 26f, paintBorder)
-            canvas.drawText("Rilevazione non acquisita in questa modalità.", left + 8f, curY + 15.5f, paintLabel)
+            canvas.drawText("Rilevazione non acquisita in questa modalità.", left + 8f, curY + 15.5f, paintValue)
             return curY + 26f
         }
 
-        // Colonna sinistra/centrale: parametri (2 sotto-colonne) + tabella armonici
         val paramsH = 54f
         val subColW = dataColW / 2f
         val f0 = ac.fundamentalHz
@@ -503,7 +472,6 @@ object PdfCertificateGenerator {
             canvas.drawText(truncate(rightParamLines[r], subColW - 4f, paintValue), left + subColW + 2f, ry + 8f, paintValue)
         }
 
-        // Tabella armonici sotto i parametri
         val tblTop = curY + paramsH + 2f
         val tblHeadH = 12f
         canvas.drawRect(left, tblTop, left + dataColW, tblTop + tblHeadH, paintZebra)
@@ -540,7 +508,6 @@ object PdfCertificateGenerator {
             canvas.drawText(rtStr, left + colOffsets[8], ry + 8f, paintTblCell)
         }
 
-        // Colonna destra: 3 mini-grafici impilati
         val chartX = left + dataColW + gapW
         val miniGap = 4f
         val miniH = (blockH - (miniGap * 2f)) / 3f
@@ -820,7 +787,7 @@ object PdfCertificateGenerator {
         }
 
         val paintSubtitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorBrightGold
+            color = ColorGold
             textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -966,7 +933,7 @@ object PdfCertificateGenerator {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintSubtitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorBrightGold
+            color = ColorGold
             textSize = 9.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
