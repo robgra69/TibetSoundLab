@@ -269,7 +269,7 @@ private fun TibetSoundRootApp(
                         onStrictnessChange = { vm.setEvaluationStrictness(it) },
                         onDurationChange = { vm.setTestDurationSec(it) },
                         onManualDurationChange = { vm.setManualDurationEnabled(it) },
-                        onAutoStopOnMinThresholdChange = { vm.setAutoStopOnMinThreshold(it) },
+                        onAutoStopMinThresholdChange = { vm.setAutoStopOnMinThreshold(it) },
                         onMinThresholdConfigChange = { db, hold -> vm.setMinThresholdConfig(db, hold) },
                         onCyclesChange = { vm.setOscilloscopeCycles(it) },
                         onKeepScreenOnChange = { vm.setKeepScreenOn(it) },
@@ -289,7 +289,6 @@ private fun TibetSoundRootApp(
 
                     if (activeAnalysis != null && activeReport != null) {
                         AcousticReportScreen(
-                            bowl = selectedBowl,
                             analysis = activeAnalysis,
                             qualityReport = activeReport,
                             strictness = strictness,
@@ -316,8 +315,7 @@ private fun TibetSoundRootApp(
                                     }
                                 }
                             },
-                            onSaveBowlClick = { showSaveDialog = true },
-                            onPreviewPdfClick = {
+                            onExportPdfClick = {
                                 if (selectedBowl != null) {
                                     vm.previewCertificatePdf(selectedBowl!!)
                                 } else {
@@ -344,8 +342,8 @@ private fun TibetSoundRootApp(
                             vm.reanalyzeExistingBowl(bowl)
                             currentTab = AppTab.REPORT
                         },
-                        onPreviewPdf = { bowl -> vm.previewCertificatePdf(bowl) },
-                        onPreviewCatalogPdf = { vm.previewCatalogPdf() },
+                        onExportPdf = { bowl -> vm.previewCertificatePdf(bowl) },
+                        onExportCatalogPdf = { vm.previewCatalogPdf() },
                         onExportCsv = { vm.shareCsvCatalog() },
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
@@ -362,7 +360,7 @@ private fun TibetSoundRootApp(
                         designedSet = designedSet,
                         onComparePair = { a, b -> vm.compareTwoBowls(a, b) },
                         onDesignSet = { count, tuning -> vm.generateHarmonicSet(count, tuning) },
-                        onPreviewSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
+                        onExportSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
                         onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },
                         onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) }
                     )
