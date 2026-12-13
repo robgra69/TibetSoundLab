@@ -255,7 +255,7 @@ fun AnalyzerScreen(
                                     selected = !manualDurationEnabled && testDurationSec == sec,
                                     enabled = !isRecording && !manualDurationEnabled,
                                     onClick = { onDurationChange(sec) },
-                                    label = { Text(sec.toString() + "s", style = MaterialTheme.typography.labelSmall) }
+                                    label = { Text(sec.toString() + "", style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
                         }
