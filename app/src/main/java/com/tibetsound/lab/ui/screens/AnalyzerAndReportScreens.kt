@@ -173,7 +173,7 @@ fun AnalyzerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(0.85f)) {
-                        Text("Diapason Riferimento Hz", style = MaterialTheme.typography.labelMedium)
+                        Text("Diapason Hz", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = preferredTuning == TuningReference.HZ_432,
@@ -190,7 +190,7 @@ fun AnalyzerScreen(
 
                     Column(modifier = Modifier.weight(1.35f)) {
                         Text(
-                            text = if (manualDurationEnabled) "Durata Rilevazione (Manuale)" else "Durata Rilevazione",
+                            text = if (manualDurationEnabled) "Durata Rilevazione (Man)" else "Durata Rilevazione (s)",
                             style = MaterialTheme.typography.labelMedium
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -421,9 +421,9 @@ fun AnalyzerScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (manualDurationEnabled) {
-                        "Avvia Rilevazione " + selectedMode.label + " (Manuale)"
+                        "Avvia Test " + selectedMode.label + " (Manuale)"
                     } else {
-                        "Avvia Rilevazione " + selectedMode.label + " (" + testDurationSec + "s)"
+                        "Avvia Test " + selectedMode.label + " (" + testDurationSec + "s)"
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -556,7 +556,7 @@ fun RealTimeChartsDashboard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "2. FORMA D'ONDA STABILIZZATA",
+                            text = "2. FORMA ONDA STABILIZZATA",
                             color = LabelMuted,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
@@ -624,7 +624,7 @@ fun RealTimeChartsDashboard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "3. DECADIMENTO & SCHROEDER (ISO T20)",
+                        text = "3. DECADIMENTO & SCHROEDER ",
                         color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
@@ -682,7 +682,7 @@ fun RealTimeChartsDashboard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "4. STABILITÀ INTONATIVA & WHA-WHA",
+                        text = "4. STABILITÀ TONALE & WHA-WHA",
                         color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
@@ -751,7 +751,7 @@ fun RealTimeChartsDashboard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Alto = Recente  •  Basso = Precedente",
+                        text = "Alto = Recente  Basso = Prec.",
                         color = TealCyan,
                         style = MaterialTheme.typography.labelSmall
                     )
