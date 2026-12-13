@@ -19,23 +19,23 @@ enum class EvaluationStrictness(
     STANDARD(
         label = "1. Normale",
         shortLabel = "Normale",
-        description = "Scala più permissiva per uso didattico, studio e campane a lunga tenuta.",
-        sustainTargetMultiplier = 0.85,
+        description = "Scala didattica e da studio, più indulgente su durate medie e transiente iniziale.",
+        sustainTargetMultiplier = 0.75,
         scorePenaltyOffset = 0.0
     ),
     PROFESSIONAL(
         label = "2. Professionale",
         shortLabel = "Pro",
-        description = "Valuta tenuta nell'intervallo, riduzione in dB, durata effettiva di sessione, Q-factor ed EDT.",
+        description = "Taratura bilanciata su tenuta nell'intervallo, Q-factor, EDT e durata effettiva.",
         sustainTargetMultiplier = 1.00,
-        scorePenaltyOffset = 2.0
+        scorePenaltyOffset = 8.0
     ),
     MASTER(
         label = "3. Rigorosa",
         shortLabel = "Rigorosa",
-        description = "Taratura più esigente su durata effettiva, linearità EDT e tenuta armonica prolungata.",
-        sustainTargetMultiplier = 1.10,
-        scorePenaltyOffset = 4.5
+        description = "Taratura concertistica severa: richiede lunga tenuta reale, EDT lineare e sustain selettivo.",
+        sustainTargetMultiplier = 1.25,
+        scorePenaltyOffset = 13.5
     )
 }
 
@@ -95,32 +95,32 @@ object QualityScorer {
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
     /**
-     * Curva a tratti calibrata sulle durate reali delle campane tibetane:
-     * 0s -> 15 | 15s -> 45 | 30s -> 65 | 60s -> 80 | 120s -> 92 | >=180s (3 min+) -> 98..100
+     * Curva a tratti più selettiva calibrata sulle durate reali delle campane tibetane:
+     * 0s -> 10 | 15s -> 32 | 30s -> 48 | 60s -> 66 | 120s -> 82 | 180s -> 92 | >=300s -> 98..100
      */
     private fun computeDurationCurveScore(effectiveSec: Double): Double {
         return when {
-            effectiveSec <= 0.0 -> 15.0
-            effectiveSec < 15.0 -> 15.0 + (effectiveSec / 15.0) * 30.0
-            effectiveSec < 30.0 -> 45.0 + ((effectiveSec - 15.0) / 15.0) * 20.0
-            effectiveSec < 60.0 -> 65.0 + ((effectiveSec - 30.0) / 30.0) * 15.0
-            effectiveSec < 120.0 -> 80.0 + ((effectiveSec - 60.0) / 60.0) * 12.0
-            effectiveSec < 180.0 -> 92.0 + ((effectiveSec - 120.0) / 60.0) * 6.0
-            else -> (98.0 + ((effectiveSec - 180.0) / 120.0) * 2.0).coerceAtMost(100.0)
+            effectiveSec <= 0.0 -> 10.0
+            effectiveSec < 15.0 -> 10.0 + (effectiveSec / 15.0) * 22.0
+            effectiveSec < 30.0 -> 32.0 + ((effectiveSec - 15.0) / 15.0) * 16.0
+            effectiveSec < 60.0 -> 48.0 + ((effectiveSec - 30.0) / 30.0) * 18.0
+            effectiveSec < 120.0 -> 66.0 + ((effectiveSec - 60.0) / 60.0) * 16.0
+            effectiveSec < 180.0 -> 82.0 + ((effectiveSec - 120.0) / 60.0) * 10.0
+            else -> (92.0 + ((effectiveSec - 180.0) / 120.0) * 8.0).coerceAtMost(100.0)
         }
     }
 
     /**
      * Affidabilità della misurazione in base alla durata effettiva della sessione analizzata:
-     * sessioni più lunghe riducono l'incertezza di estrapolazione.
+     * sessioni brevi penalizzano leggermente l'estrapolazione lunga.
      */
     private fun computeSessionReliability(sessionSec: Double): Double {
         return when {
-            sessionSec <= 5.0 -> 0.72
-            sessionSec < 15.0 -> 0.72 + ((sessionSec - 5.0) / 10.0) * 0.10
-            sessionSec < 30.0 -> 0.82 + ((sessionSec - 15.0) / 15.0) * 0.08
-            sessionSec < 60.0 -> 0.90 + ((sessionSec - 30.0) / 30.0) * 0.06
-            sessionSec < 120.0 -> 0.96 + ((sessionSec - 60.0) / 60.0) * 0.03
+            sessionSec <= 5.0 -> 0.65
+            sessionSec < 15.0 -> 0.65 + ((sessionSec - 5.0) / 10.0) * 0.12
+            sessionSec < 30.0 -> 0.77 + ((sessionSec - 15.0) / 15.0) * 0.09
+            sessionSec < 60.0 -> 0.86 + ((sessionSec - 30.0) / 30.0) * 0.07
+            sessionSec < 120.0 -> 0.93 + ((sessionSec - 60.0) / 60.0) * 0.05
             else -> 1.00
         }
     }
@@ -137,59 +137,64 @@ object QualityScorer {
         sessionDurationSec: Double? = null
     ): QualityReport {
         val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
-        val modeFactor = if (isRimming) 0.70 else 1.0
+        val modeFactor = if (isRimming) 0.72 else 1.0
 
         val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
-        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 3.0)
+        // Estrapolazione prudenziale basata su RT60 reale e T20 misurato
+        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.65)
         val effectiveSessionSec = (sessionDurationSec ?: maxOf(measuredT20, acoustic.schroederEdtSec, 30.0))
             .coerceAtLeast(1.0)
 
-        // Velocità media di decadimento (dB/s) e riduzione sonora stimata nell'intervallo analizzato
+        // Velocità media di decadimento (dB/s) e riduzione sonora nell'intervallo osservato
         val decayRateDbPerSec = 20.0 / measuredT20
         val intervalDropDb = (decayRateDbPerSec * effectiveSessionSec).coerceIn(0.2, 60.0)
-        // Percentuale di riduzione rispetto a una finestra dinamica di riferimento di 60 dB
         val intervalReductionPct = ((intervalDropDb / 60.0) * 100.0).coerceIn(0.5, 100.0)
-        // Quota di tenuta residua percentuale nell'intervallo osservato
         val intervalRetentionPct = (100.0 - intervalReductionPct).coerceIn(0.0, 99.5)
 
+        // Finestra dinamica di riferimento scalata per severità (più stretta = penalizza di più il calo in dB)
+        val retentionDynamicWindowDb = when (strictness) {
+            EvaluationStrictness.STANDARD -> 48.0
+            EvaluationStrictness.PROFESSIONAL -> 36.0
+            EvaluationStrictness.MASTER -> 26.0
+        }
+        val retentionScore = (100.0 - ((intervalDropDb / retentionDynamicWindowDb) * 100.0))
+            .coerceIn(10.0, 98.0)
+
         // Durata di riferimento combinata: unisce durata totale stimata e durata effettiva della sessione
-        val blendedDurationSec = (estimatedTotalSec * 0.65) + (effectiveSessionSec * 0.35)
+        val blendedDurationSec = (estimatedTotalSec * 0.62) + (effectiveSessionSec * 0.38)
         val normalizedDurationSec = blendedDurationSec / (strictness.sustainTargetMultiplier * modeFactor)
         val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
 
-        // Tenuta nell'intervallo: bassa riduzione in dB nell'intervallo corrisponde a tenuta elevata
-        val retentionScore = intervalRetentionPct.coerceIn(15.0, 100.0)
-
-        // Fattore di Qualità Intrinseco Q = 27.3 * f0 * (T20 / 20)
+        // Fattore di Qualità Intrinseco Q = 27.3 * f0 * (T20 / 20) con soglie più severe
         val f0 = maxOf(acoustic.fundamentalHz, 40.0)
         val qFactor = 27.3 * f0 * (measuredT20 / 20.0)
         val qScore = when {
-            qFactor >= 20000.0 -> 95.0 + minOf(5.0, (qFactor - 20000.0) / 5000.0)
-            qFactor >= 12000.0 -> 80.0 + ((qFactor - 12000.0) / 8000.0) * 15.0
-            qFactor >= 6500.0 -> 60.0 + ((qFactor - 6500.0) / 5500.0) * 20.0
-            qFactor >= 3000.0 -> 35.0 + ((qFactor - 3000.0) / 3500.0) * 25.0
-            else -> (qFactor / 3000.0) * 35.0
+            qFactor >= 28000.0 -> 94.0 + minOf(6.0, (qFactor - 28000.0) / 8000.0)
+            qFactor >= 17000.0 -> 76.0 + ((qFactor - 17000.0) / 11000.0) * 18.0
+            qFactor >= 9500.0 -> 54.0 + ((qFactor - 9500.0) / 7500.0) * 22.0
+            qFactor >= 4500.0 -> 30.0 + ((qFactor - 4500.0) / 5000.0) * 24.0
+            else -> (qFactor / 4500.0) * 30.0
         }
 
         // Affidabilità legata alla durata effettiva della sessione
         val reliability = computeSessionReliability(effectiveSessionSec)
-        val reliabilityAdj = (reliability - 0.85) * 12.0
+        val reliabilityAdj = (reliability - 0.88) * 18.0
 
         // Linearità del decadimento iniziale (rapporto EDT / T20)
         val edtRatio = if (measuredT20 > 0.5) (acoustic.schroederEdtSec / measuredT20) else 0.75
         val edtAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> if (edtRatio < 0.55) -2.5 else 1.5
+            EvaluationStrictness.STANDARD -> if (edtRatio < 0.50) -3.0 else 1.5
             EvaluationStrictness.PROFESSIONAL -> when {
-                edtRatio >= 0.80 -> 2.5
-                edtRatio >= 0.65 -> 0.0
-                edtRatio >= 0.50 -> -3.0
-                else -> -6.0
+                edtRatio >= 0.82 -> 2.5
+                edtRatio >= 0.68 -> 0.0
+                edtRatio >= 0.52 -> -4.5
+                else -> -8.0
             }
             EvaluationStrictness.MASTER -> when {
-                edtRatio >= 0.85 -> 3.0
-                edtRatio >= 0.72 -> 0.0
-                edtRatio >= 0.58 -> -4.5
-                else -> -8.0
+                edtRatio >= 0.88 -> 3.0
+                edtRatio >= 0.75 -> -1.0
+                edtRatio >= 0.60 -> -6.5
+                else -> -11.0
             }
         }
 
@@ -198,32 +203,33 @@ object QualityScorer {
         val selectiveAdj = when (strictness) {
             EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-3.0, 5.0)
             EvaluationStrictness.PROFESSIONAL -> when {
-                selRatio >= 1.12 -> 3.0
-                selRatio >= 1.00 -> 1.0
-                selRatio >= 0.90 -> -2.5
-                else -> -4.5
+                selRatio >= 1.15 -> 3.0
+                selRatio >= 1.02 -> 0.5
+                selRatio >= 0.92 -> -3.5
+                else -> -6.5
             }
             EvaluationStrictness.MASTER -> when {
-                selRatio >= 1.18 -> 4.0
-                selRatio >= 1.05 -> 1.0
-                selRatio >= 0.95 -> -4.0
-                else -> -7.0
+                selRatio >= 1.22 -> 4.0
+                selRatio >= 1.08 -> 0.5
+                selRatio >= 0.96 -> -5.5
+                else -> -9.5
             }
         }
 
-        val blendedSustain = (durationCurveScore * 0.55) +
-            (retentionScore * 0.25) +
-            (qScore * 0.20) +
+        val blendedSustain = (durationCurveScore * 0.58) +
+            (retentionScore * 0.24) +
+            (qScore * 0.18) +
             reliabilityAdj +
             edtAdj +
-            selectiveAdj
-        val sustainScore = blendedSustain.roundToInt().coerceIn(20, 100)
+            selectiveAdj -
+            (strictness.scorePenaltyOffset * 0.65)
+        val sustainScore = blendedSustain.roundToInt().coerceIn(15, 100)
 
         val stab = acoustic.fundamentalStabilityCents
         val stabTolerance = when (strictness) {
             EvaluationStrictness.STANDARD -> 1.35
             EvaluationStrictness.PROFESSIONAL -> 1.0
-            EvaluationStrictness.MASTER -> 0.75
+            EvaluationStrictness.MASTER -> 0.72
         }
         val adjStab = stab / stabTolerance
         val pitchStabilityScore = when {
@@ -237,7 +243,7 @@ object QualityScorer {
 
         val partialCountBonus = (acoustic.partials.size * 3.5).coerceAtMost(22.0)
         val rawModal = (acoustic.modalConsonanceIndex * 0.72) + partialCountBonus +
-            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.45)
+            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.35)
         val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 100)
 
         val beatScore = when {
@@ -250,31 +256,31 @@ object QualityScorer {
         val purityScore = if (acoustic.hasMetallicBuzzOrCrack) {
             when (strictness) {
                 EvaluationStrictness.STANDARD -> 48
-                EvaluationStrictness.PROFESSIONAL -> 40
-                EvaluationStrictness.MASTER -> 32
+                EvaluationStrictness.PROFESSIONAL -> 38
+                EvaluationStrictness.MASTER -> 28
             }
         } else {
-            ((acoustic.harmonicToNoiseRatioDb / 38.0) * 100.0 - (strictness.scorePenaltyOffset * 0.30))
+            ((acoustic.harmonicToNoiseRatioDb / 38.0) * 100.0 - (strictness.scorePenaltyOffset * 0.25))
                 .roundToInt()
                 .coerceIn(30, 98)
         }
 
         val sustainWeight = when (strictness) {
             EvaluationStrictness.STANDARD -> 0.32
-            EvaluationStrictness.PROFESSIONAL -> 0.36
-            EvaluationStrictness.MASTER -> 0.40
+            EvaluationStrictness.PROFESSIONAL -> 0.37
+            EvaluationStrictness.MASTER -> 0.42
         }
         val modalWeight = when (strictness) {
             EvaluationStrictness.STANDARD -> 0.25
-            EvaluationStrictness.PROFESSIONAL -> 0.23
-            EvaluationStrictness.MASTER -> 0.22
+            EvaluationStrictness.PROFESSIONAL -> 0.22
+            EvaluationStrictness.MASTER -> 0.20
         }
 
         val acousticSubScore = (
             sustainScore * sustainWeight +
                 modalRichnessScore * modalWeight +
                 pitchStabilityScore * 0.16 +
-                purityScore * 0.13 +
+                purityScore * 0.14 +
                 beatScore * 0.08
             ).roundToInt().coerceIn(20, 100)
 
@@ -283,7 +289,7 @@ object QualityScorer {
             (if (rimThicknessMm >= 3.0) 6 else 2)
         val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
 
-        val totalScore = (acousticSubScore * 0.80 + craftsmanshipSubScore * 0.20)
+        val totalScore = (acousticSubScore * 0.82 + craftsmanshipSubScore * 0.18)
             .roundToInt()
             .coerceIn(20, 100)
 
@@ -310,9 +316,9 @@ object QualityScorer {
         val sustainVerdictDetail = when {
             estimatedTotalSec >= 180.0 -> "Durata prolungata oltre 3 minuti (${fmt0(estimatedTotalSec)} s) con tenuta eccellente."
             normalizedDurationSec >= 90.0 && edtRatio >= 0.75 -> "Decadimento molto lento e curva lineare."
-            normalizedDurationSec >= 50.0 -> "Tenuta lunga e ben sostenuta."
-            normalizedDurationSec >= 25.0 -> "Tenuta equilibrata per l'intervallo analizzato."
-            else -> "Decadimento relativamente rapido nell'intervallo osservato."
+            normalizedDurationSec >= 55.0 -> "Tenuta lunga e ben sostenuta."
+            normalizedDurationSec >= 30.0 -> "Tenuta equilibrata per l'intervallo analizzato."
+            else -> "Decadimento relativamente rapido rispetto alla taratura ${strictness.shortLabel}."
         }
 
         val aspects = listOf(
