@@ -244,7 +244,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _combinedEvaluation.value = null
         _latestAnalysis.value = null
         _latestQualityReport.value = null
+        _selectedBowlForReport.value = null
         lastSessionDurationSec = _testDurationSec.value.toDouble()
+        _statusMessage.value = "Sessione azzerata: pronto per una nuova rilevazione."
     }
 
     fun calibrateEnvironment() {
