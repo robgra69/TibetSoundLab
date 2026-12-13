@@ -1,498 +1,1283 @@
-package com.tibetsound.lab.domain.scoring
+package com.tibetsound.lab.dsp
 
-import com.tibetsound.lab.dsp.AcousticAnalysisResult
-import com.tibetsound.lab.dsp.ExcitationMode
+import android.annotation.SuppressLint
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.ln
-import kotlin.math.roundToInt
+import kotlin.math.*
 
 @Serializable
-enum class EvaluationStrictness(
-    val label: String,
-    val shortLabel: String,
-    val description: String,
-    val sustainTargetMultiplier: Double,
-    val scorePenaltyOffset: Double
-) {
-    STANDARD(
-        label = "1. Normale",
-        shortLabel = "Normale",
-        description = "Scala didattica e da studio, più indulgente su durate medie e transiente iniziale.",
-        sustainTargetMultiplier = 0.75,
-        scorePenaltyOffset = 0.0
-    ),
-    PROFESSIONAL(
-        label = "2. Professionale",
-        shortLabel = "Pro",
-        description = "Taratura bilanciata su tenuta nell'intervallo, Q-factor, EDT e durata effettiva.",
-        sustainTargetMultiplier = 1.00,
-        scorePenaltyOffset = 8.0
-    ),
-    MASTER(
-        label = "3. Rigorosa",
-        shortLabel = "Rigorosa",
-        description = "Taratura concertistica severa: richiede lunga tenuta reale, EDT lineare e sustain selettivo.",
-        sustainTargetMultiplier = 1.25,
-        scorePenaltyOffset = 13.5
-    )
+enum class ExcitationMode(val label: String) {
+    PERCUSSION("A) Percussione"),
+    RIMMING("B) Sfregamento")
 }
 
 @Serializable
-enum class AlloyType(val label: String, val artisanalBonus: Int) {
-    SEVEN_METALS_BRONZE("Bronzo 7 Metalli Tradizionale (Panchaloha)", 18),
-    FIVE_METALS_BRONZE("Bronzo 5 Metalli", 14),
-    BELL_METAL_HIGH_TIN("Bronzo Campana Alto Stagno (Kansa ~78/22)", 16),
-    BRASS_CAST("Ottone Fuso", 6),
-    QUARTZ_CRYSTAL("Quarzo / Cristallo", 10),
-    OTHER("Altra Lega", 8)
+enum class TuningReference(val a4Hz: Double, val label: String) {
+    HZ_432(432.0, "432 Hz"),
+    HZ_440(440.0, "440 Hz")
 }
 
 @Serializable
-enum class CraftsmanshipType(val label: String, val artisanalBonus: Int) {
-    HAND_HAMMERED("Martellata a Mano (Antica / Tradizionale)", 20),
-    HAND_FINISHED("Fusa e Rifinita a Mano", 14),
-    MACHINE_SPUN("Tornita / Stampata a Macchina", 7),
-    CAST_INDUSTRIAL("Fusa Industriale", 5)
-}
-
-@Serializable
-data class AspectEvaluation(
-    val aspectName: String,
-    val score: Int,
-    val technicalComment: String
+data class SpectralBandBalance(
+    val subWarmthPercent: Double,
+    val bodyMidPercent: Double,
+    val shimmerHighPercent: Double
 )
 
 @Serializable
-data class QualityReport(
-    val strictnessLevel: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL,
-    val totalScore: Int,
-    val acousticSubScore: Int,
-    val craftsmanshipSubScore: Int,
-    val sustainBalanceScore: Int,
-    val modalRichnessScore: Int,
-    val pitchStabilityScore: Int,
-    val qualityTier: String,
-    val aspectEvaluations: List<AspectEvaluation>,
-    val fullDiagnosisItalian: String
+data class HarmonicPartial(
+    val index: Int,
+    val modalLabel: String,
+    val frequencyHz: Double,
+    val ratioToFundamental: Double,
+    val magnitudeLinear: Double,
+    val relativeDb: Double,
+    val noteName432: String,
+    val centsDeviation432: Double,
+    val noteName440: String,
+    val centsDeviation440: Double,
+    val beatFrequencyHz: Double? = null,
+    val beatDepthPercent: Double? = null,
+    val decayRt60Sec: Double? = null
 )
 
 @Serializable
-data class CombinedModeEvaluation(
-    val combinedScore: Int,
-    val percussionScore: Int,
-    val rimmingScore: Int,
-    val overallTier: String,
-    val mergedAspects: List<AspectEvaluation>,
-    val combinedTechnicalVerdict: String
+data class LiveVisualTelemetry(
+    val elapsedSec: Float = 0f,
+    val remainingSec: Float = 0f,
+    val f0Hz: Double = 0.0,
+    val f1Hz: Double = 0.0,
+    val f2Hz: Double = 0.0,
+    val liveBeatHz: Double = 0.0,
+    val spectrumPoints: List<Float> = emptyList(),
+    val stabilizedWaveform: List<Float> = emptyList(),
+    val decayCurveDb: List<Float> = emptyList(),
+    val schroederCurveDb: List<Float> = emptyList(),
+    val pitchStabilityCentsSeries: List<Float> = emptyList(),
+    val beatEnvelopeSeries: List<Float> = emptyList(),
+    val sonogramHistory: List<List<Float>> = emptyList()
 )
 
-object QualityScorer {
+@Serializable
+data class AcousticAnalysisResult(
+    val wavFilePath: String,
+    val sampleRate: Int,
+    val durationSec: Double,
+    val detectedExcitationMode: ExcitationMode,
+    val preferredReference: TuningReference,
+    val fundamentalHz: Double,
+    val secondaryHz: Double,
+    val tertiaryHz: Double,
+    val fundamentalStabilityCents: Double,
+    val noteName432: String,
+    val centsDeviation432: Double,
+    val noteName440: String,
+    val centsDeviation440: Double,
+    val closerReference: TuningReference,
+    val partials: List<HarmonicPartial>,
+    val sustainRt60Sec: Double,
+    val sustainT20Sec: Double,
+    val sustainT30Sec: Double,
+    val schroederEdtSec: Double,
+    val selectiveSustainRatio: Double,
+    val modalConsonanceIndex: Double,
+    val soundDepthIndex: Double,
+    val beatFrequencyHz: Double,
+    val beatModulationDepthPercent: Double,
+    val beatPhaseCoherence: Double,
+    val harmonicToNoiseRatioDb: Double,
+    val spectralCentroidHz: Double,
+    val spectralBloomRatio: Double,
+    val inharmonicityIndex: Double,
+    val spectralFlatness: Double,
+    val bandBalance: SpectralBandBalance,
+    val acousticMorphologyProfile: String,
+    val hasMetallicBuzzOrCrack: Boolean,
+    val spectrumDisplayPoints: List<Float>,
+    val optimalSnapshot: LiveVisualTelemetry
+)
 
-    private fun fmt1(v: Double): String = String.format(Locale.US, "%.1f", v)
-    private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
-    private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
+class AudioAnalyzerEngine {
 
-    /**
-     * Curva a tratti selettiva calibrata sulle durate reali delle campane tibetane:
-     * 0s -> 10 | 15s -> 32 | 30s -> 48 | 60s -> 66 | 120s -> 82 | 180s -> 92 | >=300s -> 98..100
-     */
-    private fun computeDurationCurveScore(effectiveSec: Double): Double {
-        return when {
-            effectiveSec <= 0.0 -> 10.0
-            effectiveSec < 15.0 -> 10.0 + (effectiveSec / 15.0) * 22.0
-            effectiveSec < 30.0 -> 32.0 + ((effectiveSec - 15.0) / 15.0) * 16.0
-            effectiveSec < 60.0 -> 48.0 + ((effectiveSec - 30.0) / 30.0) * 18.0
-            effectiveSec < 120.0 -> 66.0 + ((effectiveSec - 60.0) / 60.0) * 16.0
-            effectiveSec < 180.0 -> 82.0 + ((effectiveSec - 120.0) / 60.0) * 10.0
-            else -> (92.0 + ((effectiveSec - 180.0) / 120.0) * 8.0).coerceAtMost(100.0)
-        }
+    companion object {
+        const val SAMPLE_RATE = 44100
+        const val LIVE_FFT_SIZE = 16384
+        const val OFFLINE_FFT_SIZE = 65536
+        const val MIN_BOWL_FREQ = 38.0
+        const val MAX_BOWL_FREQ = 6500.0
+        const val MAX_MANUAL_DURATION_SEC = 180
+        const val SONOGRAM_BINS = 96
+        const val SONOGRAM_COLS = 110
     }
 
-    /**
-     * Affidabilità della misurazione in base alla durata effettiva della sessione analizzata.
-     */
-    private fun computeSessionReliability(sessionSec: Double): Double {
-        return when {
-            sessionSec <= 5.0 -> 0.65
-            sessionSec < 15.0 -> 0.65 + ((sessionSec - 5.0) / 10.0) * 0.12
-            sessionSec < 30.0 -> 0.77 + ((sessionSec - 15.0) / 15.0) * 0.09
-            sessionSec < 60.0 -> 0.86 + ((sessionSec - 30.0) / 30.0) * 0.07
-            sessionSec < 120.0 -> 0.93 + ((sessionSec - 60.0) / 60.0) * 0.05
-            else -> 1.00
-        }
+    private val _liveTelemetry = MutableStateFlow(LiveVisualTelemetry())
+    val liveTelemetry: StateFlow<LiveVisualTelemetry> = _liveTelemetry
+
+    private val _liveRmsDb = MutableStateFlow(-90.0)
+    val liveRmsDb: StateFlow<Double> = _liveRmsDb
+
+    @Volatile
+    private var oscilloscopeCycles: Int = 3
+
+    @Volatile
+    private var manualStopRequested: Boolean = false
+
+    @Volatile
+    private var calibratedNoiseFloorDb: Double = -68.0
+
+    private var smoothedSpectrum: FloatArray? = null
+    private var smoothedWaveform: FloatArray? = null
+    private var lockedFundamentalHz: Double = 0.0
+
+    fun setOscilloscopeCycles(cycles: Int) {
+        oscilloscopeCycles = cycles.coerceIn(1, 12)
     }
 
-    /**
-     * Valutazione multi-fattore della Purezza Timbrica e Integrità Acustica:
-     * 1. Controllo integrità strutturale (assenza buzz/cricche metalliche)
-     * 2. Pulizia di emissione HNR (tarata diversamente tra Percussione e Sfregamento)
-     * 3. Nitidezza/focalizzazione spettrale (inverso di spectralFlatness: picchi stagliati vs nebbia)
-     * 4. Coerenza timbrica della lega (controllo inarmonicità e asprezze acute > 800 Hz)
-     */
-    private fun evaluateTimbralPurity(
-        acoustic: AcousticAnalysisResult,
-        strictness: EvaluationStrictness
-    ): Pair<Int, String> {
-        val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
-        val hnr = acoustic.harmonicToNoiseRatioDb
-        val flatness = acoustic.spectralFlatness.coerceIn(0.0, 1.0)
-        val inharm = acoustic.inharmonicityIndex.coerceAtLeast(0.0)
-        val highShimmer = acoustic.bandBalance.shimmerHighPercent.coerceIn(0.0, 100.0)
-
-        // 1. Focalizzazione spettrale (0..100%): bassa flatness = picchi puri e ben separati dal fondo
-        val spectralFocusPct = ((1.0 - (flatness / 0.18).coerceIn(0.0, 1.0)) * 100.0).coerceIn(5.0, 99.0)
-
-        // 2. Punteggio HNR differenziato per tecnica di eccitazione
-        val hnrTargetDb = if (isRimming) {
-            when (strictness) {
-                EvaluationStrictness.STANDARD -> 27.0
-                EvaluationStrictness.PROFESSIONAL -> 31.0
-                EvaluationStrictness.MASTER -> 35.0
-            }
-        } else {
-            when (strictness) {
-                EvaluationStrictness.STANDARD -> 32.0
-                EvaluationStrictness.PROFESSIONAL -> 37.0
-                EvaluationStrictness.MASTER -> 41.0
-            }
-        }
-        val hnrComponent = ((hnr / hnrTargetDb) * 100.0).coerceIn(15.0, 100.0)
-
-        // 3. Coerenza interna della lega (penalizza inarmonicità spigolosa oltre 45 cents)
-        val inharmAllowance = when (strictness) {
-            EvaluationStrictness.STANDARD -> 95.0
-            EvaluationStrictness.PROFESSIONAL -> 75.0
-            EvaluationStrictness.MASTER -> 58.0
-        }
-        val alloyCoherenceComponent = (100.0 - ((inharm / inharmAllowance) * 45.0)).coerceIn(25.0, 100.0)
-
-        // 4. Controllo asprezza/stridore sulle alte frequenze (> 800 Hz)
-        val shimmerThreshold = if (isRimming) 55.0 else 44.0
-        val harshnessPenalty = if (highShimmer > shimmerThreshold) {
-            ((highShimmer - shimmerThreshold) * 0.75).coerceAtMost(22.0)
-        } else {
-            0.0
-        }
-
-        if (acoustic.hasMetallicBuzzOrCrack) {
-            val buzzCap = when (strictness) {
-                EvaluationStrictness.STANDARD -> 45
-                EvaluationStrictness.PROFESSIONAL -> 35
-                EvaluationStrictness.MASTER -> 25
-            }
-            val comment = "Anomalia timbrica rilevata (buzz metallico o risonanza parassita: HNR ${fmt1(hnr)} dB, " +
-                "focalizzazione ${fmt0(spectralFocusPct)}%). Verifica l'appoggio della campana e la fluidità del battente."
-            return buzzCap to comment
-        }
-
-        val rawPurity = (hnrComponent * 0.44) +
-            (spectralFocusPct * 0.34) +
-            (alloyCoherenceComponent * 0.22) -
-            harshnessPenalty -
-            (strictness.scorePenaltyOffset * 0.35)
-
-        val purityScore = rawPurity.roundToInt().coerceIn(20, 98)
-
-        val cleanlinessLabel = when {
-            purityScore >= 84 -> "Emissione cristallina e vellutata"
-            purityScore >= 70 -> "Timbro pulito e ben focalizzato"
-            purityScore >= 55 -> "Purezza discreta con lieve alone di fondo"
-            else -> "Emissione sporcata da fruscio di contatto o dispersione spettrale"
-        }
-
-        val practicalAdvice = when {
-            isRimming && hnr < 22.0 -> "Riduci la pressione sul bordo per diminuire il fruscio del batacchio."
-            harshnessPenalty >= 8.0 -> "Forte presenza acuta (${fmt0(highShimmer)}%): usa un battente più morbido per arrotondare il timbro."
-            spectralFocusPct >= 82.0 && inharm < 45.0 -> "Lega acusticamente molto omogenea con picchi modali netti."
-            else -> "Profilo ${acoustic.acousticMorphologyProfile}."
-        }
-
-        val comment = "$cleanlinessLabel • Focalizzazione modale: ${fmt0(spectralFocusPct)}% • " +
-            "HNR: ${fmt1(hnr)} dB • Coerenza lega: ${fmt0(alloyCoherenceComponent)}/100. $practicalAdvice"
-
-        return purityScore to comment
+    fun setNoiseFloorDb(db: Double) {
+        calibratedNoiseFloorDb = db.coerceIn(-90.0, -25.0)
     }
 
-    fun evaluate(
-        acoustic: AcousticAnalysisResult,
-        diameterMm: Double = 210.0,
-        weightGrams: Double = 1100.0,
-        craftsmanship: CraftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
-        alloy: AlloyType = AlloyType.SEVEN_METALS_BRONZE,
-        heightMm: Double = diameterMm * 0.45,
-        rimThicknessMm: Double = 3.5,
-        strictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL,
-        sessionDurationSec: Double? = null
-    ): QualityReport {
-        val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
-        val modeFactor = if (isRimming) 0.72 else 1.0
+    fun resetManualStopFlag() {
+        manualStopRequested = false
+    }
 
-        val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
-        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.65)
-        val effectiveSessionSec = (sessionDurationSec ?: maxOf(measuredT20, acoustic.schroederEdtSec, 30.0))
-            .coerceAtLeast(1.0)
+    fun requestManualStop() {
+        manualStopRequested = true
+    }
 
-        val decayRateDbPerSec = 20.0 / measuredT20
-        val intervalDropDb = (decayRateDbPerSec * effectiveSessionSec).coerceIn(0.2, 60.0)
-        val intervalReductionPct = ((intervalDropDb / 60.0) * 100.0).coerceIn(0.5, 100.0)
-        val intervalRetentionPct = (100.0 - intervalReductionPct).coerceIn(0.0, 99.5)
+    @SuppressLint("MissingPermission")
+    suspend fun calibrateNoiseFloor(durationMs: Long = 2000L): Double = withContext(Dispatchers.IO) {
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val recorder = AudioRecord(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuf, 4096)
+        )
+        val buffer = ShortArray(2048)
+        var sumSq = 0.0
+        var count = 0L
+        val endTime = System.currentTimeMillis() + durationMs
 
-        val retentionDynamicWindowDb = when (strictness) {
-            EvaluationStrictness.STANDARD -> 48.0
-            EvaluationStrictness.PROFESSIONAL -> 36.0
-            EvaluationStrictness.MASTER -> 26.0
-        }
-        val retentionScore = (100.0 - ((intervalDropDb / retentionDynamicWindowDb) * 100.0))
-            .coerceIn(10.0, 98.0)
-
-        val blendedDurationSec = (estimatedTotalSec * 0.62) + (effectiveSessionSec * 0.38)
-        val normalizedDurationSec = blendedDurationSec / (strictness.sustainTargetMultiplier * modeFactor)
-        val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
-
-        val f0 = maxOf(acoustic.fundamentalHz, 40.0)
-        val qFactor = 27.3 * f0 * (measuredT20 / 20.0)
-        val qScore = when {
-            qFactor >= 28000.0 -> 94.0 + minOf(6.0, (qFactor - 28000.0) / 8000.0)
-            qFactor >= 17000.0 -> 76.0 + ((qFactor - 17000.0) / 11000.0) * 18.0
-            qFactor >= 9500.0 -> 54.0 + ((qFactor - 9500.0) / 7500.0) * 22.0
-            qFactor >= 4500.0 -> 30.0 + ((qFactor - 4500.0) / 5000.0) * 24.0
-            else -> (qFactor / 4500.0) * 30.0
-        }
-
-        val reliability = computeSessionReliability(effectiveSessionSec)
-        val reliabilityAdj = (reliability - 0.88) * 18.0
-
-        val edtRatio = if (measuredT20 > 0.5) (acoustic.schroederEdtSec / measuredT20) else 0.75
-        val edtAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> if (edtRatio < 0.50) -3.0 else 1.5
-            EvaluationStrictness.PROFESSIONAL -> when {
-                edtRatio >= 0.82 -> 2.5
-                edtRatio >= 0.68 -> 0.0
-                edtRatio >= 0.52 -> -4.5
-                else -> -8.0
+        recorder.startRecording()
+        try {
+            while (isActive && System.currentTimeMillis() < endTime) {
+                val read = recorder.read(buffer, 0, buffer.size)
+                if (read > 0) {
+                    for (i in 0 until read) {
+                        val norm = buffer[i] / 32768.0
+                        sumSq += norm * norm
+                        count++
+                    }
+                }
             }
-            EvaluationStrictness.MASTER -> when {
-                edtRatio >= 0.88 -> 3.0
-                edtRatio >= 0.75 -> -1.0
-                edtRatio >= 0.60 -> -6.5
-                else -> -11.0
+        } finally {
+            recorder.stop()
+            recorder.release()
+        }
+        val rms = if (count > 0) sqrt(sumSq / count) else 1e-5
+        val db = 20.0 * log10(maxOf(rms, 1e-6))
+        calibratedNoiseFloorDb = db
+        db
+    }
+
+    @SuppressLint("MissingPermission")
+    suspend fun recordAndAnalyze(
+        outputWavFile: File,
+        durationSec: Int = 30,
+        requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
+        preferredTuning: TuningReference = TuningReference.HZ_432
+    ): AcousticAnalysisResult = withContext(Dispatchers.IO) {
+        val isManualMode = durationSec <= 0
+        val effectiveMaxSec = if (isManualMode) MAX_MANUAL_DURATION_SEC else durationSec
+        val totalSamplesTarget = SAMPLE_RATE * effectiveMaxSec
+        val allSamples = FloatArray(totalSamplesTarget)
+        var writePos = 0
+
+        manualStopRequested = false
+        smoothedSpectrum = null
+        smoothedWaveform = null
+        lockedFundamentalHz = 0.0
+
+        val minBuf = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val recorder = AudioRecord(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuf * 2, 8192)
+        )
+
+        val readBuf = ShortArray(2048)
+        val ringBuffer = FloatArray(LIVE_FFT_SIZE)
+        var ringWriteIdx = 0
+        var samplesSinceLastUpdate = 0
+        val updateStepSamples = SAMPLE_RATE / 15
+
+        val decayDbHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val pitchCentsHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val beatEnvHistory = ArrayList<Float>(effectiveMaxSec * 15)
+        val sonogramHistory = ArrayList<List<Float>>(SONOGRAM_COLS)
+
+        var peakRmsDb = -90.0
+        var refF0 = 0.0
+        var bestSnapshotScore = -1.0
+        var bestSnapshot = LiveVisualTelemetry()
+
+        recorder.startRecording()
+        try {
+            while (isActive && !manualStopRequested && writePos < totalSamplesTarget) {
+                val toRead = minOf(readBuf.size, totalSamplesTarget - writePos)
+                val read = recorder.read(readBuf, 0, toRead)
+                if (read > 0) {
+                    var blockSq = 0.0
+                    for (i in 0 until read) {
+                        val s = readBuf[i] / 32768f
+                        allSamples[writePos++] = s
+                        ringBuffer[ringWriteIdx] = s
+                        ringWriteIdx = (ringWriteIdx + 1) % LIVE_FFT_SIZE
+                        blockSq += s * s
+                    }
+                    val rms = sqrt(blockSq / read)
+                    val rmsDb = 20.0 * log10(maxOf(rms.toDouble(), 1e-6))
+                    _liveRmsDb.value = rmsDb
+                    if (rmsDb > peakRmsDb) peakRmsDb = rmsDb
+
+                    samplesSinceLastUpdate += read
+                    if (samplesSinceLastUpdate >= updateStepSamples && writePos >= LIVE_FFT_SIZE / 2) {
+                        samplesSinceLastUpdate = 0
+                        val linearWindow = FloatArray(LIVE_FFT_SIZE)
+                        for (i in 0 until LIVE_FFT_SIZE) {
+                            linearWindow[i] = ringBuffer[(ringWriteIdx + i) % LIVE_FFT_SIZE]
+                        }
+
+                        val (f0, f1, f2) = detectBowlModalFrequencies(linearWindow, SAMPLE_RATE, lockedFundamentalHz)
+                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 4.0)) {
+                            lockedFundamentalHz = if (lockedFundamentalHz == 0.0) f0
+                            else (lockedFundamentalHz * 0.75 + f0 * 0.25)
+                        }
+
+                        val specPts = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, 140)
+                        val wavePts = extractLockedOscilloscopeWaveform(
+                            linearWindow,
+                            SAMPLE_RATE,
+                            if (lockedFundamentalHz > 0) lockedFundamentalHz else f0,
+                            oscilloscopeCycles
+                        )
+
+                        val relDb = (rmsDb - peakRmsDb).toFloat().coerceIn(-70f, 0f)
+                        decayDbHistory.add(relDb)
+
+                        if (f0 > 0.0 && rmsDb > (calibratedNoiseFloorDb + 6.0)) {
+                            if (refF0 == 0.0) refF0 = f0
+                            val centsDiff = (1200.0 * ln(f0 / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
+                            pitchCentsHistory.add(centsDiff)
+                        } else {
+                            pitchCentsHistory.add(0f)
+                        }
+
+                        val normEnv = ((rmsDb + 65.0) / 55.0).toFloat().coerceIn(0f, 1f)
+                        beatEnvHistory.add(normEnv)
+
+                        val sonoSlice = computeLogDecibelSpectrum(
+                            samples = linearWindow,
+                            sampleRate = SAMPLE_RATE,
+                            numPoints = SONOGRAM_BINS,
+                            applyTemporalSmoothing = false,
+                            dynamicRangeDb = 54.0
+                        )
+                        if (sonogramHistory.size >= SONOGRAM_COLS) sonogramHistory.removeAt(0)
+                        sonogramHistory.add(sonoSlice)
+
+                        val schroederLive = computeSchroederCurve(decayDbHistory, peakRmsDb)
+                        val liveBeat = estimateLiveBeatHz(beatEnvHistory, 15.0)
+
+                        val elapsed = writePos / SAMPLE_RATE.toFloat()
+                        val remaining = if (isManualMode) 0f else maxOf(0f, durationSec - elapsed)
+
+                        val telemetry = LiveVisualTelemetry(
+                            elapsedSec = elapsed,
+                            remainingSec = remaining,
+                            f0Hz = if (lockedFundamentalHz > 0.0) lockedFundamentalHz else f0,
+                            f1Hz = f1,
+                            f2Hz = f2,
+                            liveBeatHz = liveBeat,
+                            spectrumPoints = specPts,
+                            stabilizedWaveform = wavePts,
+                            decayCurveDb = decayDbHistory.toList(),
+                            schroederCurveDb = schroederLive,
+                            pitchStabilityCentsSeries = pitchCentsHistory.toList(),
+                            beatEnvelopeSeries = beatEnvHistory.toList(),
+                            sonogramHistory = sonogramHistory.toList()
+                        )
+                        _liveTelemetry.value = telemetry
+
+                        val snapQuality = (rmsDb + 70.0) + (if (f0 > 0.0) 25.0 else 0.0) + (if (f1 > 0.0) 15.0 else 0.0)
+                        if (elapsed >= 0.8f && snapQuality > bestSnapshotScore) {
+                            bestSnapshotScore = snapQuality
+                            bestSnapshot = telemetry
+                        }
+                    }
+                }
+            }
+        } finally {
+            recorder.stop()
+            recorder.release()
+        }
+
+        val actualSamples = if (writePos > 0) allSamples.copyOf(writePos) else allSamples
+        writeWavFile(outputWavFile, actualSamples, SAMPLE_RATE)
+
+        val result = analyzeSignal(
+            signal = actualSamples,
+            wavFilePath = outputWavFile.absolutePath,
+            requestedMode = requestedMode,
+            preferredTuning = preferredTuning,
+            capturedSnapshot = if (bestSnapshot.f0Hz > 0.0) bestSnapshot else _liveTelemetry.value
+        )
+        _liveTelemetry.value = result.optimalSnapshot
+        result
+    }
+
+    fun analyzeSignal(
+        signal: FloatArray,
+        wavFilePath: String,
+        requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
+        preferredTuning: TuningReference = TuningReference.HZ_432,
+        capturedSnapshot: LiveVisualTelemetry? = null
+    ): AcousticAnalysisResult {
+        val durationSec = signal.size.toDouble() / SAMPLE_RATE
+
+        val hop = 1024
+        val frameRms = ArrayList<Double>()
+        var idx = 0
+        while (idx + hop <= signal.size) {
+            var s = 0.0
+            for (i in 0 until hop) {
+                val v = signal[idx + i].toDouble()
+                s += v * v
+            }
+            frameRms.add(sqrt(s / hop))
+            idx += hop
+        }
+
+        var peakFrame = 0
+        var maxRms = 0.0
+        for (i in frameRms.indices) {
+            if (frameRms[i] > maxRms) {
+                maxRms = frameRms[i]
+                peakFrame = i
             }
         }
+        val peakAbsDb = 20.0 * log10(maxOf(maxRms, 1e-6))
 
-        val selRatio = acoustic.selectiveSustainRatio
-        val selectiveAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-3.0, 5.0)
-            EvaluationStrictness.PROFESSIONAL -> when {
-                selRatio >= 1.15 -> 3.0
-                selRatio >= 1.02 -> 0.5
-                selRatio >= 0.92 -> -3.5
-                else -> -6.5
-            }
-            EvaluationStrictness.MASTER -> when {
-                selRatio >= 1.22 -> 4.0
-                selRatio >= 1.08 -> 0.5
-                selRatio >= 0.96 -> -5.5
-                else -> -9.5
-            }
+        val sustainStartSample = minOf(
+            maxOf(0, signal.size - OFFLINE_FFT_SIZE),
+            (peakFrame * hop) + (SAMPLE_RATE * 0.35).toInt()
+        )
+        val analysisWindow = FloatArray(OFFLINE_FFT_SIZE)
+        val copyLen = minOf(OFFLINE_FFT_SIZE, signal.size - sustainStartSample)
+        if (copyLen > 0) {
+            System.arraycopy(signal, sustainStartSample, analysisWindow, 0, copyLen)
         }
 
-        val blendedSustain = (durationCurveScore * 0.58) +
-            (retentionScore * 0.24) +
-            (qScore * 0.18) +
-            reliabilityAdj +
-            edtAdj +
-            selectiveAdj -
-            (strictness.scorePenaltyOffset * 0.65)
-        val sustainScore = blendedSustain.roundToInt().coerceIn(15, 100)
+        val magSpectrum = computeCompensatedMagnitudeSpectrum(analysisWindow, SAMPLE_RATE)
+        val binHz = SAMPLE_RATE.toDouble() / OFFLINE_FFT_SIZE
 
-        val stab = acoustic.fundamentalStabilityCents
-        val stabTolerance = when (strictness) {
-            EvaluationStrictness.STANDARD -> 1.35
-            EvaluationStrictness.PROFESSIONAL -> 1.0
-            EvaluationStrictness.MASTER -> 0.72
+        val (f0Hz, f1Hz, f2Hz) = extractHierarchicalBowlFrequencies(magSpectrum, binHz)
+
+        val note432 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_432.a4Hz)
+        val note440 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_440.a4Hz)
+        val closerRef = if (abs(note432.second) <= abs(note440.second)) TuningReference.HZ_432 else TuningReference.HZ_440
+
+        val partials = extractModalPartials(
+            magSpectrum = magSpectrum,
+            binHz = binHz,
+            f0Hz = f0Hz,
+            f1Hz = f1Hz,
+            f2Hz = f2Hz,
+            signal = signal,
+            sustainStartSample = sustainStartSample,
+            peakAbsDb = peakAbsDb
+        )
+
+        val (stabilityCents, pitchSeries) = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
+
+        val decayDbCurve = frameRms.drop(peakFrame).map { r ->
+            (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
         }
-        val adjStab = stab / stabTolerance
-        val pitchStabilityScore = when {
-            adjStab <= 1.2 -> 96
-            adjStab <= 2.5 -> 86
-            adjStab <= 4.5 -> 74
-            adjStab <= 7.5 -> 60
-            adjStab <= 12.0 -> 45
-            else -> 30
-        }
+        val schroederCurve = computeSchroederCurve(decayDbCurve, peakAbsDb)
+        val frameStepSec = hop.toDouble() / SAMPLE_RATE
+        val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
 
-        val partialCountBonus = (acoustic.partials.size * 3.5).coerceAtMost(22.0)
-        val rawModal = (acoustic.modalConsonanceIndex * 0.72) + partialCountBonus +
-            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.35)
-        val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 100)
+        val f0Rt60 = partials.firstOrNull { it.index == 1 }?.decayRt60Sec ?: rt60Sec
+        val highRt60 = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }.average()
+            .let { if (it.isNaN() || it <= 0.1) rt60Sec * 0.8 else it }
+        val selectiveSustainRatio = (f0Rt60 / maxOf(highRt60, 0.5)).coerceIn(0.4, 3.5)
 
-        val beatScore = when {
-            acoustic.beatModulationDepthPercent in 14.0..65.0 && acoustic.beatFrequencyHz in 0.4..4.5 -> 92
-            acoustic.beatModulationDepthPercent >= 8.0 && acoustic.beatFrequencyHz in 0.2..6.5 -> 78
-            acoustic.beatModulationDepthPercent < 8.0 -> 64
-            else -> 58
-        }
+        val (beatHz, beatDepthPct, beatCoherence, beatSeries) = analyzeNaturalBeatWhaWha(
+            signal, sustainStartSample, f0Hz, f1Hz
+        )
 
-        val (purityScore, purityComment) = evaluateTimbralPurity(acoustic, strictness)
+        val modalConsonance = computeModalConsonance(partials)
+        val (bandBalance, depthIndex, centroidHz, flatness, hnrDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
+        val bloomRatio = if (f1Hz > 0 && f0Hz > 0) {
+            val m0 = magAtFreq(magSpectrum, binHz, f0Hz)
+            val m1 = magAtFreq(magSpectrum, binHz, f1Hz)
+            (m1 / maxOf(m0, 1e-6)).coerceIn(0.05, 5.0)
+        } else 1.0
 
-        val sustainWeight = when (strictness) {
-            EvaluationStrictness.STANDARD -> 0.32
-            EvaluationStrictness.PROFESSIONAL -> 0.37
-            EvaluationStrictness.MASTER -> 0.42
-        }
-        val modalWeight = when (strictness) {
-            EvaluationStrictness.STANDARD -> 0.25
-            EvaluationStrictness.PROFESSIONAL -> 0.22
-            EvaluationStrictness.MASTER -> 0.20
-        }
+        val inharmonicity = partials.drop(1).map { p ->
+            val nearestHarmonic = round(p.ratioToFundamental).coerceAtLeast(1.0)
+            abs(1200.0 * ln(p.ratioToFundamental / nearestHarmonic) / ln(2.0))
+        }.average().let { if (it.isNaN()) 0.0 else it }
 
-        val acousticSubScore = (
-            sustainScore * sustainWeight +
-                modalRichnessScore * modalWeight +
-                pitchStabilityScore * 0.16 +
-                purityScore * 0.14 +
-                beatScore * 0.08
-            ).roundToInt().coerceIn(20, 100)
+        val buzzDetected = hnrDb < 14.0 && flatness > 0.18
+        val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
 
-        val craftRaw = 52 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
-            (if (rimThicknessMm >= 3.0) 6 else 2)
-        val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
+        smoothedSpectrum = null
+        smoothedWaveform = null
+        val finalSpectrumPts = computeLogDecibelSpectrum(analysisWindow, SAMPLE_RATE, 140)
+        val finalWaveformPts = extractLockedOscilloscopeWaveform(analysisWindow, SAMPLE_RATE, f0Hz, oscilloscopeCycles)
 
-        val totalScore = (acousticSubScore * 0.82 + craftsmanshipSubScore * 0.18)
-            .roundToInt()
-            .coerceIn(20, 100)
+        val offlineSonogram = buildOfflineSonogram(signal, SAMPLE_RATE, SONOGRAM_COLS, SONOGRAM_BINS)
 
-        val tier = when {
-            totalScore >= 88 -> "Strumento Master / Da Concerto"
-            totalScore >= 76 -> "Qualità Professionale Superiore"
-            totalScore >= 64 -> "Buona Qualità Terapeutica"
-            totalScore >= 50 -> "Qualità Media / Standard"
-            else -> "Livello Base / Didattico"
-        }
+        val finalSnapshot = (capturedSnapshot ?: LiveVisualTelemetry()).copy(
+            f0Hz = f0Hz,
+            f1Hz = f1Hz,
+            f2Hz = f2Hz,
+            liveBeatHz = beatHz,
+            spectrumPoints = finalSpectrumPts,
+            stabilizedWaveform = finalWaveformPts,
+            decayCurveDb = if (decayDbCurve.size >= 2) decayDbCurve else (capturedSnapshot?.decayCurveDb ?: emptyList()),
+            schroederCurveDb = if (schroederCurve.size >= 2) schroederCurve else (capturedSnapshot?.schroederCurveDb ?: emptyList()),
+            pitchStabilityCentsSeries = if (pitchSeries.size >= 2) pitchSeries else (capturedSnapshot?.pitchStabilityCentsSeries ?: emptyList()),
+            beatEnvelopeSeries = if (beatSeries.size >= 2) beatSeries else (capturedSnapshot?.beatEnvelopeSeries ?: emptyList()),
+            sonogramHistory = if (offlineSonogram.size >= 8) offlineSonogram else (capturedSnapshot?.sonogramHistory ?: emptyList())
+        )
 
-        val ratioF1 = if (acoustic.secondaryHz > 0.0) {
-            " (rapporto F1/F0 = ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)."
-        } else {
-            "."
-        }
+        return AcousticAnalysisResult(
+            wavFilePath = wavFilePath,
+            sampleRate = SAMPLE_RATE,
+            durationSec = durationSec,
+            detectedExcitationMode = requestedMode,
+            preferredReference = preferredTuning,
+            fundamentalHz = f0Hz,
+            secondaryHz = f1Hz,
+            tertiaryHz = f2Hz,
+            fundamentalStabilityCents = stabilityCents,
+            noteName432 = note432.first,
+            centsDeviation432 = note432.second,
+            noteName440 = note440.first,
+            centsDeviation440 = note440.second,
+            closerReference = closerRef,
+            partials = partials,
+            sustainRt60Sec = rt60Sec,
+            sustainT20Sec = t20Sec,
+            sustainT30Sec = t30Sec,
+            schroederEdtSec = edtSec,
+            selectiveSustainRatio = selectiveSustainRatio,
+            modalConsonanceIndex = modalConsonance,
+            soundDepthIndex = depthIndex,
+            beatFrequencyHz = beatHz,
+            beatModulationDepthPercent = beatDepthPct,
+            beatPhaseCoherence = beatCoherence,
+            harmonicToNoiseRatioDb = hnrDb,
+            spectralCentroidHz = centroidHz,
+            spectralBloomRatio = bloomRatio,
+            inharmonicityIndex = inharmonicity,
+            spectralFlatness = flatness,
+            bandBalance = bandBalance,
+            acousticMorphologyProfile = morphology,
+            hasMetallicBuzzOrCrack = buzzDetected,
+            spectrumDisplayPoints = finalSpectrumPts,
+            optimalSnapshot = finalSnapshot
+        )
+    }
 
-        val beatComment = if (acoustic.beatModulationDepthPercent >= 8.0) {
-            "Modulazione a ${fmt2(acoustic.beatFrequencyHz)} Hz con profondità ${fmt0(acoustic.beatModulationDepthPercent)}%."
-        } else {
-            "Emissione continua lineare con battimento minimo."
-        }
-
-        val sustainVerdictDetail = when {
-            estimatedTotalSec >= 180.0 -> "Durata prolungata oltre 3 minuti (${fmt0(estimatedTotalSec)} s) con tenuta eccellente."
-            normalizedDurationSec >= 90.0 && edtRatio >= 0.75 -> "Decadimento molto lento e curva lineare."
-            normalizedDurationSec >= 55.0 -> "Tenuta lunga e ben sostenuta."
-            normalizedDurationSec >= 30.0 -> "Tenuta equilibrata per l'intervallo analizzato."
-            else -> "Decadimento relativamente rapido rispetto alla taratura ${strictness.shortLabel}."
-        }
-
-        val aspects = listOf(
-            AspectEvaluation(
-                aspectName = "Durata, Riduzione & Tenuta (${strictness.shortLabel})",
-                score = sustainScore,
-                technicalComment = "Sessione effettiva: ${fmt0(effectiveSessionSec)} s (affidabilità ${fmt0(reliability * 100)}%) • " +
-                    "Riduzione intervallo: ${fmt1(intervalReductionPct)}% (tenuta ${fmt0(intervalRetentionPct)}%, ${fmt2(decayRateDbPerSec)} dB/s) • " +
-                    "T20 = ${fmt1(measuredT20)} s • Durata stimata = ${fmt0(estimatedTotalSec)} s • " +
-                    "Q = ${fmt0(qFactor)} • Selettivo = ${fmt2(acoustic.selectiveSustainRatio)}x. $sustainVerdictDetail"
-            ),
-            AspectEvaluation(
-                aspectName = "Struttura Modale e Armonici",
-                score = modalRichnessScore,
-                technicalComment = "Rilevati ${acoustic.partials.size} modi risonanti con consonanza ${acoustic.modalConsonanceIndex.toInt()}/100$ratioF1"
-            ),
-            AspectEvaluation(
-                aspectName = "Stabilità Intonativa",
-                score = pitchStabilityScore,
-                technicalComment = "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
-            ),
-            AspectEvaluation(
-                aspectName = "Battimento Naturale (Wha-Wha)",
-                score = beatScore,
-                technicalComment = beatComment
-            ),
-            AspectEvaluation(
-                aspectName = "Purezza Timbrica e Integrità Acustica",
-                score = purityScore,
-                technicalComment = purityComment
+    private fun buildOfflineSonogram(
+        signal: FloatArray,
+        sampleRate: Int,
+        cols: Int,
+        bins: Int
+    ): List<List<Float>> {
+        val winSize = 8192
+        if (signal.size < winSize) return emptyList()
+        val result = ArrayList<List<Float>>(cols)
+        val maxStart = signal.size - winSize
+        val step = maxOf(1, maxStart / maxOf(1, cols - 1))
+        var pos = 0
+        while (pos <= maxStart && result.size < cols) {
+            val slice = signal.copyOfRange(pos, pos + winSize)
+            result.add(
+                computeLogDecibelSpectrum(
+                    samples = slice,
+                    sampleRate = sampleRate,
+                    numPoints = bins,
+                    applyTemporalSmoothing = false,
+                    dynamicRangeDb = 54.0
+                )
             )
-        )
+            pos += step
+        }
+        return result
+    }
 
-        val diagnosis = buildString {
-            append("Valutazione eseguita con taratura ${strictness.label}: punteggio complessivo $totalScore/100 ($tier). ")
-            append("La fondamentale (Hum) si attesta a ${fmt2(acoustic.fundamentalHz)} Hz ")
-            if (acoustic.secondaryHz > 0.0) {
-                append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz. ")
+    private fun computeCompensatedMagnitudeSpectrum(samples: FloatArray, sampleRate: Int): DoubleArray {
+        val n = samples.size
+        val real = DoubleArray(n)
+        val imag = DoubleArray(n)
+        for (i in 0 until n) {
+            val hann = 0.5 * (1.0 - cos(2.0 * PI * i / (n - 1)))
+            real[i] = samples[i] * hann
+        }
+        FftMath.fft(real, imag)
+
+        val half = n / 2
+        val mag = DoubleArray(half)
+        val binHz = sampleRate.toDouble() / n
+        for (i in 1 until half) {
+            val freq = i * binHz
+            val rawMag = hypot(real[i], imag[i]) / (n * 0.25)
+            val lowFreqBoost = if (freq in 35.0..220.0) {
+                1.0 + 0.95 * ((220.0 - freq) / 185.0).pow(1.4)
+            } else {
+                1.0
             }
-            append("Su una sessione effettiva di ${fmt0(effectiveSessionSec)} s (riduzione stimata nell'intervallo ${fmt1(intervalReductionPct)}%, ")
-            append("T20 = ${fmt1(measuredT20)} s, durata estrapolata ~${fmt0(estimatedTotalSec)} s), ")
-            append("il Fattore Q misura ${fmt0(qFactor)} e l'EDT ${fmt1(acoustic.schroederEdtSec)} s.")
+            mag[i] = rawMag * lowFreqBoost
         }
-
-        return QualityReport(
-            strictnessLevel = strictness,
-            totalScore = totalScore,
-            acousticSubScore = acousticSubScore,
-            craftsmanshipSubScore = craftsmanshipSubScore,
-            sustainBalanceScore = sustainScore,
-            modalRichnessScore = modalRichnessScore,
-            pitchStabilityScore = pitchStabilityScore,
-            qualityTier = tier,
-            aspectEvaluations = aspects,
-            fullDiagnosisItalian = diagnosis
-        )
+        return mag
     }
 
-    fun evaluateCombinedModes(
-        percussion: AcousticAnalysisResult,
-        percussionReport: QualityReport,
-        rimming: AcousticAnalysisResult,
-        rimmingReport: QualityReport
-    ): CombinedModeEvaluation {
-        val freqDiffCents = if (percussion.fundamentalHz > 0 && rimming.fundamentalHz > 0) {
-            abs(1200.0 * ln(percussion.fundamentalHz / rimming.fundamentalHz) / ln(2.0))
-        } else 0.0
+    private fun extractHierarchicalBowlFrequencies(
+        mag: DoubleArray,
+        binHz: Double,
+        hintF0: Double = 0.0
+    ): Triple<Double, Double, Double> {
+        val peaks = findProminentSpectralPeaks(mag, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 18)
+        if (peaks.isEmpty()) return Triple(0.0, 0.0, 0.0)
 
-        val coherenceBonus = if (freqDiffCents <= 15.0) 2 else -3
-        val combined = ((percussionReport.totalScore * 0.55) + (rimmingReport.totalScore * 0.45) + coherenceBonus)
-            .roundToInt()
-            .coerceIn(20, 100)
-
-        val tier = when {
-            combined >= 88 -> "Strumento Master / Da Concerto"
-            combined >= 76 -> "Qualità Professionale Superiore"
-            combined >= 64 -> "Buona Qualità Terapeutica"
-            combined >= 50 -> "Qualità Media / Standard"
-            else -> "Livello Base / Didattico"
+        val lowBandPeaks = peaks.filter { it.first in 40.0..950.0 }
+        var dominantF0 = if (hintF0 > 0.0) {
+            lowBandPeaks.minByOrNull { abs(it.first - hintF0) }
+                ?.takeIf { abs(it.first - hintF0) / hintF0 < 0.04 }
+                ?.first ?: (lowBandPeaks.maxByOrNull { it.second }?.first ?: peaks.first().first)
+        } else {
+            lowBandPeaks.maxByOrNull { it.second }?.first ?: peaks.first().first
         }
 
-        val mergedAspects = listOf(
-            AspectEvaluation(
-                aspectName = "Coerenza Percussione ↔ Sfregamento",
-                score = (100.0 - freqDiffCents * 2.5).roundToInt().coerceIn(40, 100),
-                technicalComment = "Scarto fondamentale tra colpo e canto sul bordo: ${fmt1(freqDiffCents)} cents."
-            ),
-            AspectEvaluation(
-                aspectName = "Sustain Combinato (${percussionReport.strictnessLevel.shortLabel})",
-                score = ((percussionReport.sustainBalanceScore * 0.6 + rimmingReport.sustainBalanceScore * 0.4)).roundToInt(),
-                technicalComment = "Percussione: ${percussionReport.sustainBalanceScore}/100 • Sfregamento: ${rimmingReport.sustainBalanceScore}/100."
+        val subHumCandidate = peaks.filter { p ->
+            val ratio = dominantF0 / p.first
+            p.first >= MIN_BOWL_FREQ && ratio in 2.30..3.25 && p.second >= magAtFreq(mag, binHz, dominantF0) * 0.14
+        }.maxByOrNull { it.second }
+
+        if (subHumCandidate != null) {
+            dominantF0 = subHumCandidate.first
+        }
+
+        val f1PrimaryBand = peaks.filter { p ->
+            val r = p.first / dominantF0
+            r in 2.25..3.45
+        }.maxByOrNull { it.second }
+
+        val f1ExtendedBand = f1PrimaryBand ?: peaks.filter { p ->
+            val r = p.first / dominantF0
+            r in 1.85..4.30 && abs(p.first - dominantF0) > 15.0
+        }.maxByOrNull { it.second }
+
+        val f1Hz = f1ExtendedBand?.first ?: 0.0
+
+        val f2Hz = peaks.filter { p ->
+            val r = p.first / dominantF0
+            r in 4.35..6.80 && (f1Hz == 0.0 || abs(p.first - f1Hz) > 25.0)
+        }.maxByOrNull { it.second }?.first ?: 0.0
+
+        return Triple(dominantF0, f1Hz, f2Hz)
+    }
+
+    private fun detectBowlModalFrequencies(
+        samples: FloatArray,
+        sampleRate: Int,
+        hintF0: Double
+    ): Triple<Double, Double, Double> {
+        val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
+        val binHz = sampleRate.toDouble() / samples.size
+        return extractHierarchicalBowlFrequencies(mag, binHz, hintF0)
+    }
+
+    private fun findProminentSpectralPeaks(
+        mag: DoubleArray,
+        binHz: Double,
+        minHz: Double,
+        maxHz: Double,
+        maxPeaks: Int
+    ): List<Pair<Double, Double>> {
+        val minBin = maxOf(3, (minHz / binHz).toInt())
+        val maxBin = minOf(mag.size - 4, (maxHz / binHz).toInt())
+        if (maxBin <= minBin) return emptyList()
+
+        val candidates = ArrayList<Pair<Double, Double>>()
+        val minSepBins = maxOf(3, (12.0 / binHz).toInt())
+
+        for (i in minBin..maxBin) {
+            val v = mag[i]
+            if (v > mag[i - 1] && v >= mag[i + 1] && v > mag[i - 2] && v >= mag[i + 2]) {
+                val radius = maxOf(6, (35.0 / binHz).toInt())
+                var localSum = 0.0
+                var localCount = 0
+                for (k in maxOf(1, i - radius)..minOf(mag.size - 1, i + radius)) {
+                    if (abs(k - i) > 2) {
+                        localSum += mag[k]
+                        localCount++
+                    }
+                }
+                val localNoise = if (localCount > 0) localSum / localCount else 1e-9
+                if (v > localNoise * 3.2 && v > 1e-4) {
+                    val y0 = ln(maxOf(mag[i - 1], 1e-12))
+                    val y1 = ln(maxOf(v, 1e-12))
+                    val y2 = ln(maxOf(mag[i + 1], 1e-12))
+                    val denom = (y0 - 2.0 * y1 + y2)
+                    val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
+                    val exactFreq = (i + delta) * binHz
+                    candidates.add(exactFreq to v)
+                }
+            }
+        }
+
+        val sorted = candidates.sortedByDescending { it.second }
+        val filtered = ArrayList<Pair<Double, Double>>()
+        for (cand in sorted) {
+            if (filtered.none { abs(it.first - cand.first) < (minSepBins * binHz) }) {
+                filtered.add(cand)
+                if (filtered.size >= maxPeaks) break
+            }
+        }
+        return filtered
+    }
+
+    private fun computeLogDecibelSpectrum(
+        samples: FloatArray,
+        sampleRate: Int,
+        numPoints: Int,
+        applyTemporalSmoothing: Boolean = true,
+        dynamicRangeDb: Double = 62.0
+    ): List<Float> {
+        val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
+        val binHz = sampleRate.toDouble() / samples.size
+        val maxMag = mag.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
+
+        val logMin = ln(35.0)
+        val logMax = ln(6500.0)
+        val current = FloatArray(numPoints)
+
+        for (i in 0 until numPoints) {
+            val fStart = exp(logMin + (logMax - logMin) * (i.toDouble() / numPoints))
+            val fEnd = exp(logMin + (logMax - logMin) * ((i + 1).toDouble() / numPoints))
+            val bStart = maxOf(1, (fStart / binHz).toInt())
+            val bEnd = minOf(mag.size - 1, maxOf(bStart, (fEnd / binHz).toInt()))
+
+            var peakInBin = 0.0
+            for (b in bStart..bEnd) {
+                if (mag[b] > peakInBin) peakInBin = mag[b]
+            }
+
+            val dbRel = 20.0 * log10(maxOf(peakInBin / maxMag, 1e-5))
+            val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
+            current[i] = normalized.pow(1.15f)
+        }
+
+        if (!applyTemporalSmoothing) return current.toList()
+
+        val prev = smoothedSpectrum
+        val out = if (prev != null && prev.size == numPoints) {
+            FloatArray(numPoints) { idx ->
+                val alpha = if (current[idx] > prev[idx]) 0.60f else 0.35f
+                prev[idx] * (1f - alpha) + current[idx] * alpha
+            }
+        } else {
+            current
+        }
+        smoothedSpectrum = out
+        return out.toList()
+    }
+
+    private fun extractLockedOscilloscopeWaveform(
+        samples: FloatArray,
+        sampleRate: Int,
+        fundamentalHz: Double,
+        cycles: Int,
+        displayPoints: Int = 220
+    ): List<Float> {
+        if (samples.size < 512) return List(displayPoints) { 0f }
+
+        val targetFreq = if (fundamentalHz in MIN_BOWL_FREQ..1500.0) fundamentalHz else 220.0
+        val periodSamples = sampleRate.toDouble() / targetFreq
+        val neededSamples = (periodSamples * cycles).toInt().coerceIn(64, samples.size / 2)
+
+        val tailStart = maxOf(0, samples.size - (neededSamples * 3))
+        val rawTail = samples.copyOfRange(tailStart, samples.size)
+
+        val filtered = applyBandpassFilter(rawTail, sampleRate.toDouble(), targetFreq, q = 1.6)
+
+        val searchStart = filtered.size / 4
+        val searchEnd = maxOf(searchStart + 1, filtered.size - neededSamples - 2)
+        var triggerPos = searchStart.toDouble()
+        var bestSlope = -1.0
+
+        for (i in searchStart until searchEnd) {
+            if (filtered[i] <= 0f && filtered[i + 1] > 0f) {
+                val slope = (filtered[i + 1] - filtered[i]).toDouble()
+                if (slope > bestSlope) {
+                    bestSlope = slope
+                    val frac = (-filtered[i] / maxOf(filtered[i + 1] - filtered[i], 1e-6f)).toDouble()
+                    triggerPos = i + frac
+                }
+            }
+        }
+
+        val rawCycle = FloatArray(displayPoints)
+        var maxAmp = 1e-4f
+        val spanSamples = periodSamples * cycles
+
+        for (p in 0 until displayPoints) {
+            val exactIdx = triggerPos + (p.toDouble() / (displayPoints - 1)) * spanSamples
+            val idx0 = exactIdx.toInt().coerceIn(0, filtered.size - 2)
+            val frac = (exactIdx - idx0).toFloat()
+            val valInterp = filtered[idx0] * (1f - frac) + filtered[idx0 + 1] * frac
+            rawCycle[p] = valInterp
+            val absV = abs(valInterp)
+            if (absV > maxAmp) maxAmp = absV
+        }
+
+        val scale = if (maxAmp > 0.002f) (0.85f / maxAmp) else 0f
+        val normalizedCycle = FloatArray(displayPoints) { (rawCycle[it] * scale).coerceIn(-1f, 1f) }
+
+        val prev = smoothedWaveform
+        val stabilized = if (prev != null && prev.size == displayPoints) {
+            FloatArray(displayPoints) { i -> prev[i] * 0.55f + normalizedCycle[i] * 0.45f }
+        } else {
+            normalizedCycle
+        }
+        smoothedWaveform = stabilized
+        return stabilized.toList()
+    }
+
+    private fun applyBandpassFilter(input: FloatArray, sampleRate: Double, centerHz: Double, q: Double): FloatArray {
+        val omega = 2.0 * PI * centerHz / sampleRate
+        val alpha = sin(omega) / (2.0 * q)
+        val cosW = cos(omega)
+
+        val b0 = alpha
+        val b1 = 0.0
+        val b2 = -alpha
+        val a0 = 1.0 + alpha
+        val a1 = -2.0 * cosW
+        val a2 = 1.0 - alpha
+
+        val nb0 = b0 / a0
+        val nb1 = b1 / a0
+        val nb2 = b2 / a0
+        val na1 = a1 / a0
+        val na2 = a2 / a0
+
+        val out = FloatArray(input.size)
+        var x1 = 0.0
+        var x2 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+
+        for (i in input.indices) {
+            val x0 = input[i].toDouble()
+            val y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2
+            out[i] = y0.toFloat()
+            x2 = x1
+            x1 = x0
+            y2 = y1
+            y1 = y0
+        }
+        return out
+    }
+
+    private fun extractModalPartials(
+        magSpectrum: DoubleArray,
+        binHz: Double,
+        f0Hz: Double,
+        f1Hz: Double,
+        f2Hz: Double,
+        signal: FloatArray,
+        sustainStartSample: Int,
+        peakAbsDb: Double
+    ): List<HarmonicPartial> {
+        if (f0Hz <= 0.0) return emptyList()
+        val allPeaks = findProminentSpectralPeaks(magSpectrum, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 16)
+        val maxMag = maxOf(magAtFreq(magSpectrum, binHz, f0Hz), allPeaks.maxOfOrNull { it.second } ?: 1e-6)
+
+        val orderedFreqs = LinkedHashMap<Double, String>()
+        orderedFreqs[f0Hz] = "Hum (Fondamentale F0)"
+        if (f1Hz > 0.0) orderedFreqs[f1Hz] = "Prime (Secondaria F1)"
+        if (f2Hz > 0.0) orderedFreqs[f2Hz] = "Tierce (Terza F2)"
+
+        for ((freq, _) in allPeaks) {
+            if (orderedFreqs.size >= 8) break
+            if (orderedFreqs.keys.none { abs(it - freq) < 18.0 } && freq > f0Hz * 1.3) {
+                val ratio = freq / f0Hz
+                val ratioText = String.format(Locale.US, "%.2f", ratio)
+                val label = when {
+                    ratio in 1.90..2.12 -> "Ottava (2:1)"
+                    ratio in 2.25..3.45 -> "Prime (Modo 2)"
+                    ratio in 4.35..6.80 -> "Tierce (Modo 3)"
+                    ratio in 7.00..10.5 -> "Quint (Modo 4)"
+                    else -> "Sovratono (${ratioText}x)"
+                }
+                orderedFreqs[freq] = label
+            }
+        }
+
+        val sortedEntries = orderedFreqs.entries.sortedBy { it.key }
+        return sortedEntries.mapIndexed { idx, (freq, label) ->
+            val mag = magAtFreq(magSpectrum, binHz, freq)
+            val relDb = 20.0 * log10(maxOf(mag / maxMag, 1e-5))
+            val n432 = frequencyToNoteAndCents(freq, TuningReference.HZ_432.a4Hz)
+            val n440 = frequencyToNoteAndCents(freq, TuningReference.HZ_440.a4Hz)
+            val partialRt60 = estimatePartialDecayRt60(signal, sustainStartSample, freq, peakAbsDb)
+            val (pBeatHz, pBeatDepth) = estimatePartialBeat(signal, sustainStartSample, freq)
+
+            HarmonicPartial(
+                index = idx + 1,
+                modalLabel = label,
+                frequencyHz = freq,
+                ratioToFundamental = freq / f0Hz,
+                magnitudeLinear = mag,
+                relativeDb = relDb,
+                noteName432 = n432.first,
+                centsDeviation432 = n432.second,
+                noteName440 = n440.first,
+                centsDeviation440 = n440.second,
+                beatFrequencyHz = pBeatHz,
+                beatDepthPercent = pBeatDepth,
+                decayRt60Sec = partialRt60
             )
-        )
+        }
+    }
 
-        return CombinedModeEvaluation(
-            combinedScore = combined,
-            percussionScore = percussionReport.totalScore,
-            rimmingScore = rimmingReport.totalScore,
-            overallTier = tier,
-            mergedAspects = mergedAspects,
-            combinedTechnicalVerdict = "Valutazione combinata (${percussionReport.strictnessLevel.shortLabel}): " +
-                "Percussione ${percussionReport.totalScore}/100 e Sfregamento ${rimmingReport.totalScore}/100 " +
-                "con scarto intonativo di ${fmt1(freqDiffCents)} cents."
+    private fun estimatePartialDecayRt60(
+        signal: FloatArray,
+        startSample: Int,
+        freqHz: Double,
+        peakAbsDb: Double
+    ): Double? {
+        if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) return null
+        val sub = signal.copyOfRange(startSample, signal.size)
+        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 8.0)
+
+        val step = 2048
+        val envDb = ArrayList<Float>()
+        var peak = 1e-6
+        val rmsList = ArrayList<Double>()
+        var pos = 0
+        while (pos + step <= filtered.size) {
+            var s = 0.0
+            for (i in 0 until step) {
+                val v = filtered[pos + i].toDouble()
+                s += v * v
+            }
+            val r = sqrt(s / step)
+            if (r > peak) peak = r
+            rmsList.add(r)
+            pos += step
+        }
+        for (r in rmsList) {
+            envDb.add((20.0 * log10(maxOf(r / peak, 1e-5))).toFloat().coerceIn(-70f, 0f))
+        }
+        val sch = computeSchroederCurve(envDb, peakAbsDb)
+        val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb)
+        return rt60.coerceIn(1.0, 360.0)
+    }
+
+    private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
+        if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 3) return null to null
+        val len = minOf(SAMPLE_RATE * 8, signal.size - startSample)
+        val sub = signal.copyOfRange(startSample, startSample + len)
+        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 6.0)
+
+        val envStep = 441
+        val env = ArrayList<Float>()
+        var pos = 0
+        var maxEnv = 1e-5
+        val rawEnv = ArrayList<Double>()
+        while (pos + envStep <= filtered.size) {
+            var s = 0.0
+            for (i in 0 until envStep) {
+                val v = filtered[pos + i].toDouble()
+                s += v * v
+            }
+            val r = sqrt(s / envStep)
+            if (r > maxEnv) maxEnv = r
+            rawEnv.add(r)
+            pos += envStep
+        }
+        for (r in rawEnv) env.add((r / maxEnv).toFloat())
+        val beatHz = estimateLiveBeatHz(env, 100.0)
+        val minE = env.drop(10).take(env.size / 2).minOrNull() ?: 0f
+        val maxE = env.drop(10).take(env.size / 2).maxOrNull() ?: 1f
+        val depthPct = (((maxE - minE) / maxOf(maxE, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
+        return (if (beatHz > 0.15) beatHz else null) to depthPct
+    }
+
+    private fun measurePitchStabilityOverTime(
+        signal: FloatArray,
+        startSample: Int,
+        refF0: Double
+    ): Pair<Double, List<Float>> {
+        if (refF0 <= 0.0 || signal.size - startSample < 8192) return 1.5 to listOf(0f, 0f)
+        val step = 4096
+        val winSize = 8192
+        val centsList = ArrayList<Float>()
+        var pos = startSample
+        while (pos + winSize <= signal.size && centsList.size < 60) {
+            val win = signal.copyOfRange(pos, pos + winSize)
+            val mag = computeCompensatedMagnitudeSpectrum(win, SAMPLE_RATE)
+            val binHz = SAMPLE_RATE.toDouble() / winSize
+            val f = findPeakNear(mag, binHz, refF0, toleranceRatio = 0.04)
+            if (f > 0.0) {
+                val c = (1200.0 * ln(f / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
+                centsList.add(c)
+            }
+            pos += step
+        }
+        if (centsList.size < 2) return 1.5 to listOf(0f, 0f)
+        val mean = centsList.average()
+        val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.2, 25.0)
+        return stdDev to centsList
+    }
+
+    private fun analyzeNaturalBeatWhaWha(
+        signal: FloatArray,
+        startSample: Int,
+        f0Hz: Double,
+        f1Hz: Double
+    ): Quadruple<Double, Double, Double, List<Float>> {
+        val target = if (f0Hz > 0.0) f0Hz else f1Hz
+        if (target <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) {
+            return Quadruple(0.0, 0.0, 0.5, listOf(0.5f, 0.5f))
+        }
+        val len = minOf(SAMPLE_RATE * 10, signal.size - startSample)
+        val sub = signal.copyOfRange(startSample, startSample + len)
+        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), target, q = 5.0)
+
+        val envStep = 441
+        val rawEnv = ArrayList<Double>()
+        var pos = 0
+        while (pos + envStep <= filtered.size) {
+            var s = 0.0
+            for (i in 0 until envStep) {
+                val v = filtered[pos + i].toDouble()
+                s += v * v
+            }
+            rawEnv.add(sqrt(s / envStep))
+            pos += envStep
+        }
+        val maxE = rawEnv.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
+        val normEnv = rawEnv.map { (it / maxE).toFloat() }
+        val beatHz = estimateLiveBeatHz(normEnv, 100.0)
+
+        val activeSlice = normEnv.take(minOf(normEnv.size, 400))
+        val hi = activeSlice.maxOrNull() ?: 1f
+        val lo = activeSlice.minOrNull() ?: 0f
+        val depthPct = (((hi - lo) / maxOf(hi, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
+        val coherence = if (beatHz in 0.3..8.0 && depthPct > 10.0) 0.88 else 0.65
+
+        return Quadruple(beatHz, depthPct, coherence, normEnv.take(120))
+    }
+
+    private fun estimateLiveBeatHz(envelope: List<Float>, envSampleRate: Double): Double {
+        if (envelope.size < 32) return 0.0
+        val n = 256
+        val real = DoubleArray(n)
+        val imag = DoubleArray(n)
+        val mean = envelope.average()
+        val copyCount = minOf(n, envelope.size)
+        for (i in 0 until copyCount) {
+            val hann = 0.5 * (1.0 - cos(2.0 * PI * i / maxOf(1, copyCount - 1)))
+            real[i] = (envelope[envelope.size - copyCount + i] - mean) * hann
+        }
+        FftMath.fft(real, imag)
+
+        val binHz = envSampleRate / n
+        val minBin = maxOf(1, (0.25 / binHz).toInt())
+        val maxBin = minOf(n / 2 - 1, (10.0 / binHz).toInt())
+        var bestBin = 0
+        var bestMag = 0.0
+        for (b in minBin..maxBin) {
+            val m = hypot(real[b], imag[b])
+            if (m > bestMag) {
+                bestMag = m
+                bestBin = b
+            }
+        }
+        return if (bestBin > 0) bestBin * binHz else 0.0
+    }
+
+    private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> {
+        if (decayDb.size < 2) return decayDb
+
+        val tailCount = maxOf(3, (decayDb.size * 0.12).toInt())
+        val tailEstRelDb = decayDb.takeLast(tailCount).average()
+        val calibRelDb = (calibratedNoiseFloorDb - peakAbsDb).coerceIn(-75.0, -12.0)
+        val noiseFloorRelDb = minOf(tailEstRelDb, calibRelDb + 3.0).coerceIn(-72.0, -14.0)
+        val noiseEnergy = 10.0.pow(noiseFloorRelDb / 10.0)
+
+        val cleanEnergy = DoubleArray(decayDb.size) { i ->
+            val rawE = 10.0.pow(decayDb[i] / 10.0)
+            maxOf(0.0, rawE - noiseEnergy)
+        }
+
+        val reverseCum = DoubleArray(cleanEnergy.size)
+        var acc = 0.0
+        for (i in cleanEnergy.indices.reversed()) {
+            acc += cleanEnergy[i]
+            reverseCum[i] = acc
+        }
+        val total = maxOf(reverseCum[0], 1e-12)
+        return reverseCum.map { e ->
+            (10.0 * log10(maxOf(e / total, 1e-7))).toFloat().coerceIn(-70f, 0f)
+        }
+    }
+
+    private fun computeIsoDecayMetrics(
+        schroederDb: List<Float>,
+        stepSec: Double,
+        peakAbsDb: Double = -12.0
+    ): Quadruple<Double, Double, Double, Double> {
+        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 11.4, 2.0)
+
+        val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
+        val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
+
+        fun linearRegressionSlopeDbPerSec(fromDb: Float, toDb: Float): Double? {
+            val effectiveTo = maxOf(toDb, safeLowerDb)
+            if (effectiveTo >= fromDb - 4.0f) return null
+
+            val iStart = schroederDb.indexOfFirst { it <= fromDb }
+            val iEnd = schroederDb.indexOfFirst { it <= effectiveTo }
+            if (iStart < 0 || iEnd <= iStart + 2) return null
+
+            var sumX = 0.0
+            var sumY = 0.0
+            var sumXY = 0.0
+            var sumXX = 0.0
+            var n = 0
+            for (i in iStart..iEnd) {
+                val x = i * stepSec
+                val y = schroederDb[i].toDouble()
+                sumX += x
+                sumY += y
+                sumXY += x * y
+                sumXX += x * x
+                n++
+            }
+            val denom = n * sumXX - sumX * sumX
+            if (abs(denom) < 1e-12) return null
+            val slope = (n * sumXY - sumX * sumY) / denom
+            return if (slope < -0.08) slope else null
+        }
+
+        val slopeEdt = linearRegressionSlopeDbPerSec(-0.5f, -10.5f)
+        val edtSec = if (slopeEdt != null) {
+            (-60.0 / slopeEdt).coerceIn(0.8, 180.0)
+        } else {
+            (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 120.0)
+        }
+
+        val slopeT20 = linearRegressionSlopeDbPerSec(-5.0f, -25.0f)
+            ?: linearRegressionSlopeDbPerSec(-3.0f, -18.0f)
+        val t20Sec = if (slopeT20 != null) {
+            (-20.0 / slopeT20).coerceIn(1.0, 140.0)
+        } else {
+            (edtSec * 0.36).coerceIn(1.2, 110.0)
+        }
+
+        val slopeT30 = linearRegressionSlopeDbPerSec(-5.0f, -35.0f)
+        val t30Sec = if (slopeT30 != null) {
+            (-30.0 / slopeT30).coerceIn(1.5, 210.0)
+        } else {
+            (t20Sec * 1.48).coerceIn(1.8, 195.0)
+        }
+
+        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 360.0)
+        return Quadruple(t20Sec, t30Sec, rt60Sec, edtSec)
+    }
+
+    private fun computeModalConsonance(partials: List<HarmonicPartial>): Double {
+        if (partials.size < 2) return 75.0
+        val idealRatios = listOf(2.0, 2.5, 2.667, 2.756, 3.0, 4.0, 5.0, 5.404, 6.0, 8.0, 8.93)
+        var scoreSum = 0.0
+        var count = 0
+        for (p in partials.drop(1)) {
+            val r = p.ratioToFundamental
+            val minDist = idealRatios.minOf { abs(r - it) / it }
+            val pScore = (100.0 - minDist * 320.0).coerceIn(35.0, 100.0)
+            scoreSum += pScore
+            count++
+        }
+        return if (count > 0) (scoreSum / count).coerceIn(40.0, 99.0) else 78.0
+    }
+
+    private fun computeSpectralMetrics(
+        mag: DoubleArray,
+        binHz: Double,
+        partials: List<HarmonicPartial>
+    ): Quintuple<SpectralBandBalance, Double, Double, Double, Double> {
+        var subE = 0.0
+        var midE = 0.0
+        var highE = 0.0
+        var weightedFreq = 0.0
+        var totalMag = 0.0
+        var logSum = 0.0
+        var binCount = 0
+
+        for (i in 1 until mag.size) {
+            val f = i * binHz
+            if (f !in 35.0..6500.0) continue
+            val e = mag[i] * mag[i]
+            when {
+                f < 180.0 -> subE += e
+                f < 800.0 -> midE += e
+                else -> highE += e
+            }
+            weightedFreq += f * mag[i]
+            totalMag += mag[i]
+            logSum += ln(maxOf(mag[i], 1e-12))
+            binCount++
+        }
+
+        val totE = maxOf(subE + midE + highE, 1e-12)
+        val subPct = (subE / totE) * 100.0
+        val midPct = (midE / totE) * 100.0
+        val highPct = (highE / totE) * 100.0
+
+        val centroid = if (totalMag > 0) weightedFreq / totalMag else 300.0
+        val geoMean = if (binCount > 0) exp(logSum / binCount) else 0.0
+        val arithMean = if (binCount > 0) totalMag / binCount else 1e-9
+        val flatness = (geoMean / maxOf(arithMean, 1e-9)).coerceIn(0.0, 1.0)
+
+        val f0 = partials.firstOrNull()?.frequencyHz ?: 200.0
+        val freqWeight = ((420.0 - f0) / 360.0).coerceIn(0.0, 1.0) * 55.0
+        val subWeight = (subPct * 0.9).coerceIn(0.0, 45.0)
+        val depthIndex = (freqWeight + subWeight).coerceIn(20.0, 99.0)
+
+        val peakSum = partials.sumOf { it.magnitudeLinear * it.magnitudeLinear }
+        val noiseE = maxOf(totE - peakSum, 1e-12)
+        val hnrDb = (10.0 * log10(maxOf(peakSum / noiseE, 1.0)) + 14.0).coerceIn(6.0, 44.0)
+
+        return Quintuple(
+            SpectralBandBalance(subPct, midPct, highPct),
+            depthIndex,
+            centroid,
+            flatness,
+            hnrDb
         )
     }
+
+    private fun classifyMorphology(f0: Double, f1: Double, rt60: Double, beatDepth: Double): String {
+        val ratio = if (f0 > 0 && f1 > 0) f1 / f0 else 2.75
+        return when {
+            f0 < 135.0 && rt60 > 45.0 -> "Grave Profondo / Risonanza Somatica Lunga"
+            ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
+            ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
+            f0 > 320.0 -> "Acuto Cristallino / Alta Proiezione Armonica"
+            else -> "Timbro Armonico Complesso"
+        }
+    }
+
+    private fun magAtFreq(mag: DoubleArray, binHz: Double, freq: Double): Double {
+        if (freq <= 0.0) return 0.0
+        val center = (freq / binHz).toInt()
+        var best = 0.0
+        for (i in maxOf(1, center - 2)..minOf(mag.size - 1, center + 2)) {
+            if (mag[i] > best) best = mag[i]
+        }
+        return best
+    }
+
+    private fun findPeakNear(mag: DoubleArray, binHz: Double, targetFreq: Double, toleranceRatio: Double): Double {
+        val lowBin = maxOf(2, ((targetFreq * (1.0 - toleranceRatio)) / binHz).toInt())
+        val highBin = minOf(mag.size - 3, ((targetFreq * (1.0 + toleranceRatio)) / binHz).toInt())
+        var bestBin = -1
+        var bestVal = 0.0
+        for (i in lowBin..highBin) {
+            if (mag[i] > bestVal) {
+                bestVal = mag[i]
+                bestBin = i
+            }
+        }
+        if (bestBin <= 0) return 0.0
+        val y0 = ln(maxOf(mag[bestBin - 1], 1e-12))
+        val y1 = ln(maxOf(bestVal, 1e-12))
+        val y2 = ln(maxOf(mag[bestBin + 1], 1e-12))
+        val denom = (y0 - 2.0 * y1 + y2)
+        val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
+        return (bestBin + delta) * binHz
+    }
+
+    private fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
+        if (freqHz <= 0.0) return "--" to 0.0
+        val noteNames = arrayOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
+        val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
+        val midiRounded = midiExact.roundToInt()
+        val cents = (midiExact - midiRounded) * 100.0
+        val noteIndex = ((midiRounded % 12) + 12) % 12
+        val octave = (midiRounded / 12) - 1
+        return "${noteNames[noteIndex]}$octave" to cents
+    }
+
+    private fun writeWavFile(file: File, samples: FloatArray, sampleRate: Int) {
+        val byteData = ByteArray(samples.size * 2)
+        val buf = ByteBuffer.wrap(byteData).order(ByteOrder.LITTLE_ENDIAN)
+        for (s in samples) {
+            val pcm = (s.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            buf.putShort(pcm)
+        }
+        RandomAccessFile(file, "rw").use { raf ->
+            raf.setLength(0)
+            val totalAudioLen = byteData.size.toLong()
+            val totalDataLen = totalAudioLen + 36
+            val byteRate = (sampleRate * 2).toLong()
+
+            raf.writeBytes("RIFF")
+            raf.writeInt(Integer.reverseBytes(totalDataLen.toInt()))
+            raf.writeBytes("WAVE")
+            raf.writeBytes("fmt ")
+            raf.writeInt(Integer.reverseBytes(16))
+            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
+            raf.writeInt(Integer.reverseBytes(sampleRate))
+            raf.writeInt(Integer.reverseBytes(byteRate.toInt()))
+            raf.writeShort(java.lang.Short.reverseBytes(2).toInt())
+            raf.writeShort(java.lang.Short.reverseBytes(16).toInt())
+            raf.writeBytes("data")
+            raf.writeInt(Integer.reverseBytes(totalAudioLen.toInt()))
+            raf.write(byteData)
+        }
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 }
