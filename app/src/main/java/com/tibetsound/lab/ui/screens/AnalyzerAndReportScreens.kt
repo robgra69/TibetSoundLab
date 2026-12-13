@@ -578,7 +578,7 @@ fun RealTimeChartsDashboard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "1. SPETTRO FREQUENZE (SCALA LOG)",
+                            text = "1. SPETTRO FREQUENZE",
                             color = LabelMuted,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
@@ -918,7 +918,7 @@ fun RealTimeChartsDashboard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "5. SONOGRAMMA WATERFALL (TEMPO ↓)",
+                        text = "5. SONOGRAMMA WATERFALL (TEMPO)",
                         color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
