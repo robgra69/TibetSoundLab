@@ -30,6 +30,8 @@ import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.dsp.TuningReference
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ln
 
 private val CardDarkBg = Color(0xFF141B22)
 private val GoldAccent = Color(0xFFD4AF37)
@@ -160,7 +162,6 @@ fun CatalogScreen(
                         }
                     }
 
-                    // Pulsante principale Stampa Archivio A4 Orizzontale
                     Button(
                         onClick = onExportCatalogPdf,
                         enabled = bowls.isNotEmpty(),
@@ -179,7 +180,6 @@ fun CatalogScreen(
                         )
                     }
 
-                    // Pulsanti secondari CSV, Backup ZIP e Import JSON
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -457,7 +457,6 @@ fun CompatibilityAndSetScreen(
             return@Column
         }
 
-        // Sezione 1: Confronto tra due campane
         ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -510,23 +509,43 @@ fun CompatibilityAndSetScreen(
                     Text("Calcola Compatibilità Coppia")
                 }
 
-                pairResult?.let { res ->
+                pairResult?.let {
+                    val acA = selectedBowlA?.percussionAnalysis ?: selectedBowlA?.rimmingAnalysis
+                    val acB = selectedBowlB?.percussionAnalysis ?: selectedBowlB?.rimmingAnalysis
                     HorizontalDivider()
-                    Text(
-                        text = "Esito Confronto: ${res.compatibilityScore}/100",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = res.musicalVerdictItalian,
-                        style = MaterialTheme.typography.bodySmall
-                    )
+                    if (acA != null && acB != null && acA.fundamentalHz > 0.0 && acB.fundamentalHz > 0.0) {
+                        val fLow = minOf(acA.fundamentalHz, acB.fundamentalHz)
+                        val fHigh = maxOf(acA.fundamentalHz, acB.fundamentalHz)
+                        val ratio = fHigh / fLow
+                        val diffHz = abs(acA.fundamentalHz - acB.fundamentalHz)
+                        val cents = 1200.0 * ln(ratio) / ln(2.0)
+
+                        Text(
+                            text = "Rapporto: ${String.format(Locale.US, "%.2f", ratio)}x  •  Δf: ${String.format(Locale.US, "%.2f", diffHz)} Hz (${String.format(Locale.US, "%.0f", cents)} cents)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = when {
+                                diffHz in 0.5..8.0 -> "Battimento binaurale attivo (${String.format(Locale.US, "%.2f", diffHz)} Hz): ideale per induzione alfa/theta e risonanza somatica."
+                                abs(ratio - 1.5) < 0.04 -> "Intervallo di Quinta Giusta (~3:2): massima consonanza armonica e apertura."
+                                abs(ratio - 2.0) < 0.05 -> "Intervallo di Ottava (2:1): fusione timbrica profonda e rinforzo della fondamentale."
+                                abs(ratio - 1.333) < 0.04 -> "Intervallo di Quarta Giusta (~4:3): equilibrio tonale stabile e distensivo."
+                                else -> "Complementarità timbrica su fasce spettrali distinte (${String.format(Locale.US, "%.1f", fLow)} Hz ↔ ${String.format(Locale.US, "%.1f", fHigh)} Hz)."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            text = "Confronto registrato tra ${selectedBowlA?.catalogCode} e ${selectedBowlB?.catalogCode}.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }
 
-        // Sezione 2: Progettazione Set Armonico
         ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
