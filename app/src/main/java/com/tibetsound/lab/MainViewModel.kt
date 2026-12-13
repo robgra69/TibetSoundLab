@@ -28,6 +28,7 @@ import com.tibetsound.lab.export.CsvJsonExporter
 import com.tibetsound.lab.export.PdfCertificateGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.io.File
@@ -58,6 +59,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _testDurationSec = MutableStateFlow(30)
     val testDurationSec: StateFlow<Int> = _testDurationSec
+
+    private val _manualDurationEnabled = MutableStateFlow(false)
+    val manualDurationEnabled: StateFlow<Boolean> = _manualDurationEnabled
+
+    private val _autoStopOnMinThreshold = MutableStateFlow(false)
+    val autoStopOnMinThreshold: StateFlow<Boolean> = _autoStopOnMinThreshold
+
+    private val _minSilenceThresholdDb = MutableStateFlow(-58.0)
+    val minSilenceThresholdDb: StateFlow<Double> = _minSilenceThresholdDb
+
+    private val _minSilenceHoldSec = MutableStateFlow(4.0)
+    val minSilenceHoldSec: StateFlow<Double> = _minSilenceHoldSec
 
     private val _oscilloscopeCycles = MutableStateFlow(3)
     val oscilloscopeCycles: StateFlow<Int> = _oscilloscopeCycles
@@ -102,6 +115,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val statusMessage: StateFlow<String?> = _statusMessage
 
     private var activeRecordingJob: Job? = null
+    private var autoStopWatchJob: Job? = null
+    private var stoppedByAutoThreshold = false
 
     init {
         analyzer.setOscilloscopeCycles(_oscilloscopeCycles.value)
@@ -114,6 +129,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPreferredTuning(ref: TuningReference) {
         _preferredTuning.value = ref
+    }
+
+    fun setManualDurationEnabled(enabled: Boolean) {
+        if (_isRecording.value) return
+        _manualDurationEnabled.value = enabled
+        if (!enabled) {
+            _autoStopOnMinThreshold.value = false
+        }
+    }
+
+    fun setAutoStopOnMinThreshold(enabled: Boolean) {
+        if (_isRecording.value) return
+        _autoStopOnMinThreshold.value = enabled
+    }
+
+    fun setMinThresholdConfig(thresholdDb: Double, holdSec: Double) {
+        if (_isRecording.value) return
+        _minSilenceThresholdDb.value = thresholdDb.coerceIn(-90.0, -20.0)
+        _minSilenceHoldSec.value = holdSec.coerceIn(1.0, 20.0)
     }
 
     fun setEvaluationStrictness(strictness: EvaluationStrictness) {
@@ -223,13 +257,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRecordingAnalysis(onCompleted: () -> Unit = {}) {
         if (_isRecording.value) return
+        stoppedByAutoThreshold = false
         activeRecordingJob = viewModelScope.launch {
             _isRecording.value = true
             analyzer.resetManualStopFlag()
+
             val mode = _selectedExcitationMode.value
             val tuning = _preferredTuning.value
-            val duration = _testDurationSec.value
+            val isManual = _manualDurationEnabled.value
+            val autoStopEnabled = isManual && _autoStopOnMinThreshold.value
+            val thresholdDb = _minSilenceThresholdDb.value
+            val holdSec = _minSilenceHoldSec.value
+            val duration = if (isManual) 3600 else _testDurationSec.value
             val strictness = _evaluationStrictness.value
+
+            if (autoStopEnabled) {
+                startAutoThresholdWatcher(thresholdDb = thresholdDb, holdSec = holdSec)
+            }
 
             try {
                 val audioDir = File(getApplication<Application>().filesDir, "audio").apply { mkdirs() }
@@ -260,18 +304,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 updateCombinedEvaluationIfReady()
-                _statusMessage.value = "Rilevazione ${mode.label} completata (${strictness.shortLabel}). Microfono spento."
+                _statusMessage.value = if (stoppedByAutoThreshold) {
+                    "Rilevazione ${mode.label} fermata su soglia minima (${String.format(Locale.US, "%.0f", thresholdDb)} dB). Microfono spento."
+                } else {
+                    "Rilevazione ${mode.label} completata (${strictness.shortLabel}). Microfono spento."
+                }
                 onCompleted()
             } catch (e: Exception) {
                 _statusMessage.value = "Acquisizione interrotta: ${e.message}"
             } finally {
+                autoStopWatchJob?.cancel()
+                autoStopWatchJob = null
                 _isRecording.value = false
+            }
+        }
+    }
+
+    private fun startAutoThresholdWatcher(thresholdDb: Double, holdSec: Double) {
+        autoStopWatchJob?.cancel()
+        autoStopWatchJob = viewModelScope.launch {
+            val pollMs = 200L
+            val initialGraceSec = 3.0
+            var belowThresholdSec = 0.0
+
+            while (_isRecording.value) {
+                delay(pollMs)
+                val telemetry = analyzer.liveTelemetry.value
+                val currentRmsDb = analyzer.liveRmsDb.value
+                if (telemetry.elapsedSec >= initialGraceSec) {
+                    if (currentRmsDb < thresholdDb) {
+                        belowThresholdSec += pollMs / 1000.0
+                        if (belowThresholdSec >= holdSec) {
+                            stoppedByAutoThreshold = true
+                            analyzer.requestManualStop()
+                            break
+                        }
+                    } else {
+                        belowThresholdSec = 0.0
+                    }
+                }
             }
         }
     }
 
     fun stopRecordingEarly() {
         if (_isRecording.value) {
+            autoStopWatchJob?.cancel()
+            autoStopWatchJob = null
             analyzer.requestManualStop()
             _statusMessage.value = "Arresto microfono ed elaborazione spettro..."
         }
