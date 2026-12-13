@@ -152,6 +152,9 @@ class AudioAnalyzerEngine {
         private const val DEFAULT_STABILITY_CENTS = 1.2
         private const val DEFAULT_CONSONANCE = 75.0
 
+        // Rapporti modali fisici attesi per campane tibetane (condivisi tra consonanza modale e inarmonicità).
+        private val IDEAL_MODAL_RATIOS = listOf(2.0, 2.5, 2.667, 2.756, 3.0, 4.0, 5.0, 5.404, 6.0, 8.0, 8.93)
+
         private val NOTE_NAMES = arrayOf(
             "Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"
         )
@@ -620,9 +623,10 @@ class AudioAnalyzerEngine {
             (m1 / maxOf(m0, 1e-6)).coerceIn(0.05, 5.0)
         } else 1.0
 
+        // Scostamento medio in cents dei parziali rispetto ai rapporti modali fisici attesi per le campane.
         val inharmonicity = partials.drop(1).map { p ->
-            val nearestHarmonic = round(p.ratioToFundamental).coerceAtLeast(1.0)
-            abs(1200.0 * ln(p.ratioToFundamental / nearestHarmonic) / ln(2.0))
+            val nearestModal = IDEAL_MODAL_RATIOS.minByOrNull { abs(p.ratioToFundamental - it) } ?: 2.756
+            abs(1200.0 * ln(p.ratioToFundamental / nearestModal) / ln(2.0))
         }.average().let { if (it.isNaN()) 0.0 else it }
 
         val buzzDetected = hnrDb < 14.0 && flatness > 0.18
@@ -1476,12 +1480,11 @@ class AudioAnalyzerEngine {
     /** Indice di consonanza modale 40..99, oppure null se c'è un solo modo (nulla da confrontare). */
     private fun computeModalConsonance(partials: List<HarmonicPartial>): Double? {
         if (partials.size < 2) return null
-        val idealRatios = listOf(2.0, 2.5, 2.667, 2.756, 3.0, 4.0, 5.0, 5.404, 6.0, 8.0, 8.93)
         var scoreSum = 0.0
         var count = 0
         for (p in partials.drop(1)) {
             val r = p.ratioToFundamental
-            val minDist = idealRatios.minOf { abs(r - it) / it }
+            val minDist = IDEAL_MODAL_RATIOS.minOf { abs(r - it) / it }
             val pScore = (100.0 - minDist * 320.0).coerceIn(35.0, 100.0)
             scoreSum += pScore
             count++
