@@ -31,6 +31,7 @@ import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.dsp.*
+import com.tibetsound.lab.export.CertificateTemplate
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
@@ -1456,6 +1457,8 @@ fun AcousticReportScreen(
     oscilloscopeCycles: Int,
     onCyclesChange: (Int) -> Unit,
     onSelectModeReport: (ExcitationMode) -> Unit,
+    selectedCertificateTemplate: CertificateTemplate = CertificateTemplate.TECHNICAL_CLASSIC,
+    onCertificateTemplateChange: (CertificateTemplate) -> Unit = {},
     onExportPdfClick: () -> Unit,
     onArchiveBowlClick: () -> Unit = {}
 ) {
@@ -1508,32 +1511,56 @@ fun AcousticReportScreen(
             combinedEvaluation = combinedEvaluation
         )
 
-        // Barra azioni rapide subito sotto la scheda sintetica (sempre raggiungibile senza scorrere in fondo)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = onArchiveBowlClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BronzeGold,
-                    contentColor = Color(0xFF1A1405)
-                ),
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(10.dp)
+        // Selettore modello certificato PDF + azioni rapide
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Archivia", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                CertificateTemplate.entries.forEach { tpl ->
+                    FilterChip(
+                        selected = selectedCertificateTemplate == tpl,
+                        onClick = { onCertificateTemplateChange(tpl) },
+                        label = {
+                            Text(
+                                text = tpl.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selectedCertificateTemplate == tpl) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = onExportPdfClick,
-                modifier = Modifier.weight(1f).height(46.dp),
-                shape = RoundedCornerShape(10.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Certificato PDF", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                Button(
+                    onClick = onArchiveBowlClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BronzeGold,
+                        contentColor = Color(0xFF1A1405)
+                    ),
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Archivia", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = onExportPdfClick,
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Certificato PDF", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
             }
         }
 
@@ -1731,7 +1758,7 @@ fun AcousticReportScreen(
         ) {
             Icon(Icons.Default.PictureAsPdf, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Genera Certificato Acustico PDF")
+            Text("Genera Certificato PDF (" + selectedCertificateTemplate.label + ")")
         }
 
         Spacer(Modifier.height(24.dp))
