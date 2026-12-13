@@ -1488,7 +1488,7 @@ fun ParametricGuideScreen() {
         }
 
         GuideSectionCard(
-            title = "1. Tecniche di Eccitazione: Percussione vs. Sfregamento",
+            title = "1. Tecniche di Attivazione: Percussione vs. Sfregamento",
             items = listOf(
                 "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
                 "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha).",
