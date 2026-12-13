@@ -1,326 +1,368 @@
 package com.tibetsound.lab
 
-import android.Manifest
-import android.content.pm.PackageManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Summarize
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.FileProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
+import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
+import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.ui.components.PdfPreviewDialog
-import com.tibetsound.lab.ui.screens.*
+import com.tibetsound.lab.ui.screens.AcousticReportScreen
+import com.tibetsound.lab.ui.screens.AnalyzerScreen
+import com.tibetsound.lab.ui.screens.CatalogScreen
+import com.tibetsound.lab.ui.screens.CompatibilityAndSetScreen
+import com.tibetsound.lab.ui.screens.EmptyPlaceholderScreen
+import com.tibetsound.lab.ui.screens.ParametricGuideScreen
+import com.tibetsound.lab.ui.screens.SaveBowlDialog
+import kotlinx.coroutines.launch
+import java.io.File
+
+private val DarkBg = Color(0xFF0D1217)
+private val SurfaceDark = Color(0xFF141B22)
+private val GoldPrimary = Color(0xFFD4AF37)
+private val GoldLight = Color(0xFFFFD54F)
+private val TextLight = Color(0xFFECEFF1)
+private val TextMuted = Color(0xFFB0BEC5)
+
+private val TibetSoundDarkColorScheme = darkColorScheme(
+    primary = GoldPrimary,
+    onPrimary = Color(0xFF1A1405),
+    primaryContainer = Color(0xFF2B230D),
+    onPrimaryContainer = GoldLight,
+    secondary = Color(0xFF80CBC4),
+    onSecondary = Color(0xFF062522),
+    secondaryContainer = Color(0xFF123834),
+    onSecondaryContainer = Color(0xFFB2DFDB),
+    background = DarkBg,
+    onBackground = TextLight,
+    surface = DarkBg,
+    onSurface = TextLight,
+    surfaceVariant = SurfaceDark,
+    onSurfaceVariant = TextMuted,
+    outline = Color(0xFF37474F),
+    outlineVariant = Color(0xFF263238)
+)
+
+private enum class AppTab(
+    val title: String,
+    val icon: ImageVector
+) {
+    ANALYZER("Analisi", Icons.Default.GraphicEq),
+    REPORT("Report", Icons.Default.Summarize),
+    CATALOG("Catalogo", Icons.Default.LibraryMusic),
+    SETS("Set", Icons.Default.AutoAwesome),
+    GUIDE("Guida", Icons.Default.MenuBook)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            TibetSoundTheme {
-                TibetSoundLabAppRoot()
+            MaterialTheme(
+                colorScheme = TibetSoundDarkColorScheme
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    TibetSoundMainScreen()
+                }
             }
         }
     }
 }
 
 @Composable
-fun TibetSoundTheme(content: @Composable () -> Unit) {
-    val scheme = lightColorScheme(
-        primary = Color(0xFF8D5B23),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xFFF6E3C5),
-        onPrimaryContainer = Color(0xFF2B1700),
-        secondary = Color(0xFF4A635D),
-        secondaryContainer = Color(0xFFCCE8E0),
-        tertiary = Color(0xFF6B5778),
-        tertiaryContainer = Color(0xFFF2DAFF),
-        background = Color(0xFFFAF8F5),
-        surface = Color(0xFFFAF8F5)
-    )
-    MaterialTheme(colorScheme = scheme, content = content)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TibetSoundLabAppRoot(vm: MainViewModel = viewModel()) {
+private fun TibetSoundMainScreen(
+    vm: MainViewModel = viewModel()
+) {
     val context = LocalContext.current
-    val activity = context as? ComponentActivity
-
-    var currentTab by remember { mutableIntStateOf(0) }
-    var showSaveDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val jsonImportLauncher = rememberLauncherForActivityResult(
+    val uiState by vm.uiState.collectAsState()
+    val bowls by vm.bowls.collectAsState()
+
+    var currentTab by remember { mutableStateOf(AppTab.ANALYZER) }
+    var selectedTabIndex by remember { mutableIntStateOf(0) }
+    var showSaveDialog by remember { mutableStateOf(false) }
+
+    var previewPdfFile by remember { mutableStateOf<File?>(null) }
+    var previewPdfTitle by remember { mutableStateOf("Anteprima PDF") }
+
+    var pairResult by remember { mutableStateOf<PairCompatibilityResult?>(null) }
+    var matrixReport by remember { mutableStateOf<CompatibilityMatrixReport?>(null) }
+    var designedSet by remember { mutableStateOf<HarmonicSetDesignResult?>(null) }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
+    ) { uri: Uri? ->
         if (uri != null) {
-            vm.importCatalogFromJsonUri(uri)
+            vm.importBowlsFromJson(uri) { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            }
         }
     }
 
-    val telemetry by vm.analyzer.liveTelemetry.collectAsState()
-    val liveRmsDb by vm.analyzer.liveRmsDb.collectAsState()
-    val noiseFloorDb by vm.noiseFloorDb.collectAsState()
-    val selectedMode by vm.selectedExcitationMode.collectAsState()
-    val preferredTuning by vm.preferredTuning.collectAsState()
-    val strictness by vm.evaluationStrictness.collectAsState()
-    val testDurationSec by vm.testDurationSec.collectAsState()
-    val manualDurationEnabled by vm.manualDurationEnabled.collectAsState()
-    val autoStopOnMinThreshold by vm.autoStopOnMinThreshold.collectAsState()
-    val minSilenceThresholdDb by vm.minSilenceThresholdDb.collectAsState()
-    val minSilenceHoldSec by vm.minSilenceHoldSec.collectAsState()
-    val oscilloscopeCycles by vm.oscilloscopeCycles.collectAsState()
-    val keepScreenOn by vm.keepScreenOn.collectAsState()
-    val isCalibrating by vm.isCalibrating.collectAsState()
-    val isRecording by vm.isRecording.collectAsState()
-    val latestAnalysis by vm.latestAnalysis.collectAsState()
-    val latestQuality by vm.latestQualityReport.collectAsState()
-    val percussionSession by vm.percussionSessionResult.collectAsState()
-    val rimmingSession by vm.rimmingSessionResult.collectAsState()
-    val combinedEvaluation by vm.combinedEvaluation.collectAsState()
-    val catalogBowls by vm.catalogBowls.collectAsState()
-    val compatibilityMatrix by vm.fullCompatibilityMatrix.collectAsState()
-    val pairComparison by vm.pairComparison.collectAsState()
-    val designedSet by vm.designedSet.collectAsState()
-    val previewPdfState by vm.previewPdfState.collectAsState()
-    val statusMessage by vm.statusMessage.collectAsState()
-
-    DisposableEffect(keepScreenOn, isRecording) {
-        val window = activity?.window
-        if (keepScreenOn || isRecording) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    fun openPdfPreview(title: String, file: File?) {
+        if (file != null && file.exists()) {
+            previewPdfTitle = title
+            previewPdfFile = file
         } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-        onDispose { }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            vm.startRecordingAnalysis { currentTab = 1 }
+            scope.launch {
+                snackbarHostState.showSnackbar("Impossibile generare il file PDF.")
+            }
         }
     }
 
-    LaunchedEffect(statusMessage) {
-        statusMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            vm.clearMessage()
+    fun sharePdfFile(file: File) {
+        val authority = "${context.packageName}.fileprovider"
+        val uri = FileProvider.getUriForFile(context, authority, file)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        context.startActivity(Intent.createChooser(shareIntent, "Condividi PDF"))
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = DarkBg,
+        contentColor = TextLight,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = currentTab == 0,
-                    onClick = { currentTab = 0 },
-                    icon = { Icon(Icons.Default.GraphicEq, contentDescription = null) },
-                    label = { Text("Analisi") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 1,
-                    onClick = { currentTab = 1 },
-                    icon = { Icon(Icons.Default.Assessment, contentDescription = null) },
-                    label = { Text("Report") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 2,
-                    onClick = { currentTab = 2 },
-                    icon = { Icon(Icons.Default.Inventory2, contentDescription = null) },
-                    label = { Text("Catalogo") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 3,
-                    onClick = { currentTab = 3 },
-                    icon = { Icon(Icons.Default.Hub, contentDescription = null) },
-                    label = { Text("Confronti") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 4,
-                    onClick = { currentTab = 4 },
-                    icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
-                    label = { Text("Guida") }
-                )
-            }
-        },
-        floatingActionButton = {
-            if (currentTab == 1 && latestAnalysis != null) {
-                ExtendedFloatingActionButton(
-                    onClick = { showSaveDialog = true },
-                    icon = { Icon(Icons.Default.Save, contentDescription = null) },
-                    text = { Text("Salva Campana") }
-                )
+            NavigationBar(
+                containerColor = SurfaceDark,
+                contentColor = TextLight
+            ) {
+                AppTab.entries.forEachIndexed { index, tab ->
+                    NavigationBarItem(
+                        selected = currentTab == tab,
+                        onClick = {
+                            currentTab = tab
+                            selectedTabIndex = index
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.title
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tab.title,
+                                fontWeight = if (currentTab == tab) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = GoldLight,
+                            selectedTextColor = GoldLight,
+                            indicatorColor = Color(0xFF2B230D),
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted
+                        )
+                    )
+                }
             }
         }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
             when (currentTab) {
-                0 -> AnalyzerScreen(
-                    telemetry = telemetry,
-                    liveRmsDb = liveRmsDb,
-                    noiseFloorDb = noiseFloorDb,
-                    selectedMode = selectedMode,
-                    preferredTuning = preferredTuning,
-                    strictness = strictness,
-                    testDurationSec = testDurationSec,
-                    oscilloscopeCycles = oscilloscopeCycles,
-                    keepScreenOn = keepScreenOn,
-                    hasPercussionDone = percussionSession != null,
-                    hasRimmingDone = rimmingSession != null,
-                    isCalibrating = isCalibrating,
-                    isRecording = isRecording,
-                    latestAnalysis = latestAnalysis,
-                    onModeChange = vm::setExcitationMode,
-                    onTuningChange = vm::setPreferredTuning,
-                    onStrictnessChange = vm::setEvaluationStrictness,
-                    onDurationChange = vm::setTestDurationSec,
-                    onCyclesChange = vm::setOscilloscopeCycles,
-                    onKeepScreenOnChange = vm::setKeepScreenOn,
-                    onCalibrateClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            vm.calibrateEnvironment()
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                AppTab.ANALYZER -> {
+                    AnalyzerScreen(
+                        uiState = uiState,
+                        onStartPercussion = { vm.startRecording(isPercussion = true) },
+                        onStopPercussion = { vm.stopRecording() },
+                        onStartRimming = { vm.startRecording(isPercussion = false) },
+                        onStopRimming = { vm.stopRecording() },
+                        onOpenReport = {
+                            currentTab = AppTab.REPORT
+                            selectedTabIndex = AppTab.REPORT.ordinal
                         }
-                    },
-                    onRecordClick = {
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            vm.startRecordingAnalysis { currentTab = 1 }
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    onStopEarlyClick = vm::stopRecordingEarly,
-                    onResetSessionClick = vm::resetSessionMeasurements,
-                    manualDurationEnabled = manualDurationEnabled,
-                    autoStopOnMinThreshold = autoStopOnMinThreshold,
-                    minSilenceThresholdDb = minSilenceThresholdDb,
-                    minSilenceHoldSec = minSilenceHoldSec,
-                    onManualDurationChange = vm::setManualDurationEnabled,
-                    onAutoStopMinThresholdChange = vm::setAutoStopOnMinThreshold,
-                    onMinThresholdConfigChange = vm::setMinThresholdConfig
-                )
+                    )
+                }
 
-                1 -> {
-                    val ac = latestAnalysis
-                    val qr = latestQuality
-                    if (ac != null && qr != null) {
+                AppTab.REPORT -> {
+                    val activeBowl = uiState.selectedBowl
+                    if (activeBowl != null || uiState.latestPercussion != null || uiState.latestRimming != null) {
                         AcousticReportScreen(
-                            analysis = ac,
-                            qualityReport = qr,
-                            strictness = strictness,
-                            onStrictnessChange = vm::setEvaluationStrictness,
-                            percussionResult = percussionSession,
-                            rimmingResult = rimmingSession,
-                            combinedEvaluation = combinedEvaluation,
-                            oscilloscopeCycles = oscilloscopeCycles,
-                            onCyclesChange = vm::setOscilloscopeCycles,
-                            onSelectModeReport = { mode ->
-                                if (mode == com.tibetsound.lab.dsp.ExcitationMode.PERCUSSION) {
-                                    percussionSession?.let {
-                                        vm.setExcitationMode(mode)
-                                    }
+                            bowl = activeBowl,
+                            percussion = activeBowl?.percussionAnalysis ?: uiState.latestPercussion,
+                            rimming = activeBowl?.rimmingAnalysis ?: uiState.latestRimming,
+                            onSaveBowlClick = { showSaveDialog = true },
+                            onExportPdfClick = {
+                                val target = activeBowl
+                                if (target != null) {
+                                    val pdf = vm.generateBowlCertificatePdf(target)
+                                    openPdfPreview("Certificato ${target.catalogCode}", pdf)
                                 } else {
-                                    rimmingSession?.let {
-                                        vm.setExcitationMode(mode)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Salva prima la campana in Catalogo per il certificato.")
                                     }
                                 }
-                            },
-                            onExportPdfClick = {
-                                vm.previewCurrentSessionCertificatePdf()
                             }
                         )
                     } else {
                         EmptyPlaceholderScreen(
-                            title = "Nessun Report Disponibile",
-                            subtitle = "Avvia una rilevazione nella scheda Analisi (Percussione e/o Sfregamento) per generare la scheda spettrale."
+                            title = "Nessun Report Acustico Disponibile",
+                            subtitle = "Registra una percussione o una frizione nella scheda Analisi per visualizzare il report."
                         )
                     }
                 }
 
-                2 -> CatalogScreen(
-                    bowls = catalogBowls,
-                    onSelectBowl = { bowl ->
-                        vm.selectBowl(bowl)
-                        currentTab = 1
-                    },
-                    onReanalyzeBowl = vm::reanalyzeExistingBowl,
-                    onExportPdf = vm::previewCertificatePdf,
-                    onExportCatalogPdf = vm::previewCatalogPdf,
-                    onExportCsv = vm::shareCsvCatalog,
-                    onExportZip = vm::shareZipBackup,
-                    onImportJsonClick = {
-                        jsonImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }
-                )
+                AppTab.CATALOG -> {
+                    CatalogScreen(
+                        bowls = bowls,
+                        onSelectBowl = { bowl ->
+                            vm.selectBowl(bowl)
+                            currentTab = AppTab.REPORT
+                            selectedTabIndex = AppTab.REPORT.ordinal
+                        },
+                        onReanalyzeBowl = { bowl ->
+                            vm.selectBowl(bowl)
+                            currentTab = AppTab.ANALYZER
+                            selectedTabIndex = AppTab.ANALYZER.ordinal
+                        },
+                        onExportPdf = { bowl ->
+                            val pdf = vm.generateBowlCertificatePdf(bowl)
+                            openPdfPreview("Certificato ${bowl.catalogCode}", pdf)
+                        },
+                        onExportCatalogPdf = {
+                            val pdf = vm.generateCatalogPdf(bowls)
+                            openPdfPreview("Archivio Campane (${bowls.size})", pdf)
+                        },
+                        onExportCsv = {
+                            vm.exportCatalogCsv { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        },
+                        onExportZip = {
+                            vm.exportBackupZip { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        },
+                        onImportJsonClick = {
+                            importJsonLauncher.launch(arrayOf("application/json", "text/*"))
+                        }
+                    )
+                }
 
-                3 -> CompatibilityAndSetScreen(
-                    bowls = catalogBowls,
-                    matrix = compatibilityMatrix,
-                    pairResult = pairComparison,
-                    designedSet = designedSet,
-                    onComparePair = vm::compareTwoBowls,
-                    onDesignSet = vm::generateHarmonicSet,
-                    onExportSetPdf = vm::previewHarmonicSetPdf,
-                    onExportMatrixCsv = vm::shareMatrixCsv,
-                    onExportSetJson = vm::shareDesignedSetJson
-                )
+                AppTab.SETS -> {
+                    CompatibilityAndSetScreen(
+                        bowls = bowls,
+                        matrix = matrixReport,
+                        pairResult = pairResult,
+                        designedSet = designedSet,
+                        onComparePair = { a, b ->
+                            pairResult = vm.comparePair(a, b)
+                            matrixReport = vm.buildCompatibilityMatrix(bowls)
+                        },
+                        onDesignSet = { count, tuning: TuningReference? ->
+                            designedSet = vm.designHarmonicSet(bowls, count, tuning)
+                        },
+                        onExportSetPdf = { setRes ->
+                            val pdf = vm.generateHarmonicSetPdf(setRes)
+                            openPdfPreview("Set Armonico (${setRes.selectedBowls.size})", pdf)
+                        },
+                        onExportMatrixCsv = { mat ->
+                            vm.exportMatrixCsv(mat) { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        },
+                        onExportSetJson = { setRes ->
+                            vm.exportHarmonicSetJson(setRes) { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        }
+                    )
+                }
 
-                4 -> ParametricGuideScreen()
+                AppTab.GUIDE -> {
+                    ParametricGuideScreen()
+                }
             }
         }
-    }
-
-    previewPdfState?.let { (pdfFile, title) ->
-        PdfPreviewDialog(
-            pdfFile = pdfFile,
-            title = title,
-            onDismiss = vm::closePdfPreview,
-            onShareOrPrintClick = { file ->
-                vm.shareExistingPdfFile(file, title)
-            }
-        )
     }
 
     if (showSaveDialog) {
         SaveBowlDialog(
             onDismiss = { showSaveDialog = false },
-            onConfirmSave = { name, diam, height, weight, rim, typology, ageCategory, alloy, craft, origin, era, price, estVal, cat, notes ->
-                vm.saveBowlToCatalog(
+            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes ->
+                vm.saveCurrentAnalysisAsBowl(
                     name = name,
                     diameterMm = diam,
                     heightMm = height,
                     weightGrams = weight,
                     rimThicknessMm = rim,
                     typology = typology,
-                    ageCategory = ageCategory,
+                    ageCategory = age,
                     alloy = alloy,
                     craftsmanship = craft,
                     origin = origin,
                     era = era,
-                    purchasePrice = price,
-                    estimatedValue = estVal,
-                    category = cat,
+                    purchasePriceEur = purchase,
+                    estimatedValueEur = estVal,
+                    usageCategory = category,
                     notes = notes
-                )
-                showSaveDialog = false
+                ) { savedMsg ->
+                    showSaveDialog = false
+                    scope.launch { snackbarHostState.showSnackbar(savedMsg) }
+                }
             }
+        )
+    }
+
+    previewPdfFile?.let { pdf ->
+        PdfPreviewDialog(
+            title = previewPdfTitle,
+            pdfFile = pdf,
+            onDismiss = { previewPdfFile = null },
+            onShare = { sharePdfFile(pdf) }
         )
     }
 }
