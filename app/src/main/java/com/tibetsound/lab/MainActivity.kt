@@ -1,8 +1,10 @@
 package com.tibetsound.lab
 
-import android.content.Intent
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -28,25 +30,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tibetsound.lab.data.local.SingingBowlEntity
-import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
-import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
-import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
-import com.tibetsound.lab.dsp.TuningReference
+import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.ui.components.PdfPreviewDialog
 import com.tibetsound.lab.ui.screens.AcousticReportScreen
 import com.tibetsound.lab.ui.screens.AnalyzerScreen
@@ -55,8 +53,6 @@ import com.tibetsound.lab.ui.screens.CompatibilityAndSetScreen
 import com.tibetsound.lab.ui.screens.EmptyPlaceholderScreen
 import com.tibetsound.lab.ui.screens.ParametricGuideScreen
 import com.tibetsound.lab.ui.screens.SaveBowlDialog
-import kotlinx.coroutines.launch
-import java.io.File
 
 private val DarkBg = Color(0xFF0D1217)
 private val SurfaceDark = Color(0xFF141B22)
@@ -106,7 +102,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    TibetSoundMainScreen()
+                    TibetSoundRootApp()
                 }
             }
         }
@@ -114,57 +110,95 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun TibetSoundMainScreen(
+private fun TibetSoundRootApp(
     vm: MainViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val uiState by vm.uiState.collectAsState()
-    val bowls by vm.bowls.collectAsState()
+    val bowls by vm.catalogBowls.collectAsState()
+    val matrix by vm.fullCompatibilityMatrix.collectAsState()
+    val selectedMode by vm.selectedExcitationMode.collectAsState()
+    val preferredTuning by vm.preferredTuning.collectAsState()
+    val strictness by vm.evaluationStrictness.collectAsState()
+    val testDurationSec by vm.testDurationSec.collectAsState()
+    val manualDurationEnabled by vm.manualDurationEnabled.collectAsState()
+    val autoStopOnMinThreshold by vm.autoStopOnMinThreshold.collectAsState()
+    val minSilenceThresholdDb by vm.minSilenceThresholdDb.collectAsState()
+    val minSilenceHoldSec by vm.minSilenceHoldSec.collectAsState()
+    val oscilloscopeCycles by vm.oscilloscopeCycles.collectAsState()
+    val keepScreenOn by vm.keepScreenOn.collectAsState()
+    val noiseFloorDb by vm.noiseFloorDb.collectAsState()
+    val isCalibrating by vm.isCalibrating.collectAsState()
+    val isRecording by vm.isRecording.collectAsState()
+    val latestAnalysis by vm.latestAnalysis.collectAsState()
+    val latestQualityReport by vm.latestQualityReport.collectAsState()
+    val percussionSession by vm.percussionSessionResult.collectAsState()
+    val rimmingSession by vm.rimmingSessionResult.collectAsState()
+    val combinedEvaluation by vm.combinedEvaluation.collectAsState()
+    val selectedBowl by vm.selectedBowlForReport.collectAsState()
+    val pairComparison by vm.pairComparison.collectAsState()
+    val designedSet by vm.designedSet.collectAsState()
+    val previewPdfState by vm.previewPdfState.collectAsState()
+    val statusMessage by vm.statusMessage.collectAsState()
+
+    val telemetry by vm.analyzer.liveTelemetry.collectAsState()
+    val liveRmsDb by vm.analyzer.liveRmsDb.collectAsState()
 
     var currentTab by remember { mutableStateOf(AppTab.ANALYZER) }
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
-    var previewPdfFile by remember { mutableStateOf<File?>(null) }
-    var previewPdfTitle by remember { mutableStateOf("Anteprima PDF") }
+    val activity = context as? ComponentActivity
+    DisposableEffect(keepScreenOn, activity) {
+        val window = activity?.window
+        if (window != null) {
+            if (keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
-    var pairResult by remember { mutableStateOf<PairCompatibilityResult?>(null) }
-    var matrixReport by remember { mutableStateOf<CompatibilityMatrixReport?>(null) }
-    var designedSet by remember { mutableStateOf<HarmonicSetDesignResult?>(null) }
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            vm.clearMessage()
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.startRecordingAnalysis()
+        } else {
+            vm.clearMessage()
+        }
+    }
+
+    fun startRecordingWithPermissionCheck() {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            vm.startRecordingAnalysis()
+        } else {
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     val importJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            vm.importBowlsFromJson(uri) { msg ->
-                scope.launch { snackbarHostState.showSnackbar(msg) }
-            }
+            vm.importCatalogFromJsonUri(uri)
         }
-    }
-
-    fun openPdfPreview(title: String, file: File?) {
-        if (file != null && file.exists()) {
-            previewPdfTitle = title
-            previewPdfFile = file
-        } else {
-            scope.launch {
-                snackbarHostState.showSnackbar("Impossibile generare il file PDF.")
-            }
-        }
-    }
-
-    fun sharePdfFile(file: File) {
-        val authority = "${context.packageName}.fileprovider"
-        val uri = FileProvider.getUriForFile(context, authority, file)
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(shareIntent, "Condividi PDF"))
     }
 
     Scaffold(
@@ -176,13 +210,10 @@ private fun TibetSoundMainScreen(
                 containerColor = SurfaceDark,
                 contentColor = TextLight
             ) {
-                AppTab.entries.forEachIndexed { index, tab ->
+                AppTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = currentTab == tab,
-                        onClick = {
-                            currentTab = tab
-                            selectedTabIndex = index
-                        },
+                        onClick = { currentTab = tab },
                         icon = {
                             Icon(
                                 imageVector = tab.icon,
@@ -215,42 +246,89 @@ private fun TibetSoundMainScreen(
             when (currentTab) {
                 AppTab.ANALYZER -> {
                     AnalyzerScreen(
-                        uiState = uiState,
-                        onStartPercussion = { vm.startRecording(isPercussion = true) },
-                        onStopPercussion = { vm.stopRecording() },
-                        onStartRimming = { vm.startRecording(isPercussion = false) },
-                        onStopRimming = { vm.stopRecording() },
-                        onOpenReport = {
-                            currentTab = AppTab.REPORT
-                            selectedTabIndex = AppTab.REPORT.ordinal
-                        }
+                        telemetry = telemetry,
+                        liveRmsDb = liveRmsDb,
+                        noiseFloorDb = noiseFloorDb,
+                        selectedMode = selectedMode,
+                        preferredTuning = preferredTuning,
+                        strictness = strictness,
+                        testDurationSec = testDurationSec,
+                        manualDurationEnabled = manualDurationEnabled,
+                        autoStopOnMinThreshold = autoStopOnMinThreshold,
+                        minSilenceThresholdDb = minSilenceThresholdDb,
+                        minSilenceHoldSec = minSilenceHoldSec,
+                        oscilloscopeCycles = oscilloscopeCycles,
+                        keepScreenOn = keepScreenOn,
+                        hasPercussionDone = percussionSession != null,
+                        hasRimmingDone = rimmingSession != null,
+                        isCalibrating = isCalibrating,
+                        isRecording = isRecording,
+                        latestAnalysis = latestAnalysis,
+                        onModeChange = { vm.setExcitationMode(it) },
+                        onTuningChange = { vm.setPreferredTuning(it) },
+                        onStrictnessChange = { vm.setEvaluationStrictness(it) },
+                        onDurationChange = { vm.setTestDurationSec(it) },
+                        onManualDurationChange = { vm.setManualDurationEnabled(it) },
+                        onAutoStopOnMinThresholdChange = { vm.setAutoStopOnMinThreshold(it) },
+                        onMinThresholdConfigChange = { db, hold -> vm.setMinThresholdConfig(db, hold) },
+                        onCyclesChange = { vm.setOscilloscopeCycles(it) },
+                        onKeepScreenOnChange = { vm.setKeepScreenOn(it) },
+                        onCalibrateClick = { vm.calibrateEnvironment() },
+                        onRecordClick = { startRecordingWithPermissionCheck() },
+                        onStopEarlyClick = { vm.stopRecordingEarly() },
+                        onResetSessionClick = { vm.resetSessionMeasurements() },
+                        onOpenReportClick = { currentTab = AppTab.REPORT }
                     )
                 }
 
                 AppTab.REPORT -> {
-                    val activeBowl = uiState.selectedBowl
-                    if (activeBowl != null || uiState.latestPercussion != null || uiState.latestRimming != null) {
+                    val activeAnalysis = selectedBowl?.percussionAnalysis
+                        ?: selectedBowl?.rimmingAnalysis
+                        ?: latestAnalysis
+                    val activeReport = selectedBowl?.qualityReport ?: latestQualityReport
+
+                    if (activeAnalysis != null && activeReport != null) {
                         AcousticReportScreen(
-                            bowl = activeBowl,
-                            percussion = activeBowl?.percussionAnalysis ?: uiState.latestPercussion,
-                            rimming = activeBowl?.rimmingAnalysis ?: uiState.latestRimming,
-                            onSaveBowlClick = { showSaveDialog = true },
-                            onExportPdfClick = {
-                                val target = activeBowl
-                                if (target != null) {
-                                    val pdf = vm.generateBowlCertificatePdf(target)
-                                    openPdfPreview("Certificato ${target.catalogCode}", pdf)
-                                } else {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Salva prima la campana in Catalogo per il certificato.")
+                            bowl = selectedBowl,
+                            analysis = activeAnalysis,
+                            qualityReport = activeReport,
+                            strictness = strictness,
+                            onStrictnessChange = { vm.setEvaluationStrictness(it) },
+                            percussionResult = percussionSession,
+                            rimmingResult = rimmingSession,
+                            combinedEvaluation = combinedEvaluation,
+                            oscilloscopeCycles = oscilloscopeCycles,
+                            onCyclesChange = { vm.setOscilloscopeCycles(it) },
+                            onSelectModeReport = { mode ->
+                                if (mode == ExcitationMode.PERCUSSION) {
+                                    percussionSession?.let { (ac, rep) ->
+                                        vm.selectBowl(
+                                            selectedBowl?.copy(percussionAnalysis = ac, qualityReport = rep)
+                                                ?: return@let
+                                        )
                                     }
+                                } else {
+                                    rimmingSession?.let { (ac, rep) ->
+                                        vm.selectBowl(
+                                            selectedBowl?.copy(rimmingAnalysis = ac, qualityReport = rep)
+                                                ?: return@let
+                                        )
+                                    }
+                                }
+                            },
+                            onSaveBowlClick = { showSaveDialog = true },
+                            onPreviewPdfClick = {
+                                if (selectedBowl != null) {
+                                    vm.previewCertificatePdf(selectedBowl!!)
+                                } else {
+                                    vm.previewCurrentSessionCertificatePdf()
                                 }
                             }
                         )
                     } else {
                         EmptyPlaceholderScreen(
                             title = "Nessun Report Acustico Disponibile",
-                            subtitle = "Registra una percussione o una frizione nella scheda Analisi per visualizzare il report."
+                            subtitle = "Avvia una rilevazione in Analisi oppure seleziona una campana dal Catalogo."
                         )
                     }
                 }
@@ -261,31 +339,15 @@ private fun TibetSoundMainScreen(
                         onSelectBowl = { bowl ->
                             vm.selectBowl(bowl)
                             currentTab = AppTab.REPORT
-                            selectedTabIndex = AppTab.REPORT.ordinal
                         },
                         onReanalyzeBowl = { bowl ->
-                            vm.selectBowl(bowl)
-                            currentTab = AppTab.ANALYZER
-                            selectedTabIndex = AppTab.ANALYZER.ordinal
+                            vm.reanalyzeExistingBowl(bowl)
+                            currentTab = AppTab.REPORT
                         },
-                        onExportPdf = { bowl ->
-                            val pdf = vm.generateBowlCertificatePdf(bowl)
-                            openPdfPreview("Certificato ${bowl.catalogCode}", pdf)
-                        },
-                        onExportCatalogPdf = {
-                            val pdf = vm.generateCatalogPdf(bowls)
-                            openPdfPreview("Archivio Campane (${bowls.size})", pdf)
-                        },
-                        onExportCsv = {
-                            vm.exportCatalogCsv { msg ->
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
-                            }
-                        },
-                        onExportZip = {
-                            vm.exportBackupZip { msg ->
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
-                            }
-                        },
+                        onPreviewPdf = { bowl -> vm.previewCertificatePdf(bowl) },
+                        onPreviewCatalogPdf = { vm.previewCatalogPdf() },
+                        onExportCsv = { vm.shareCsvCatalog() },
+                        onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
                             importJsonLauncher.launch(arrayOf("application/json", "text/*"))
                         }
@@ -295,30 +357,14 @@ private fun TibetSoundMainScreen(
                 AppTab.SETS -> {
                     CompatibilityAndSetScreen(
                         bowls = bowls,
-                        matrix = matrixReport,
-                        pairResult = pairResult,
+                        matrix = matrix,
+                        pairResult = pairComparison,
                         designedSet = designedSet,
-                        onComparePair = { a, b ->
-                            pairResult = vm.comparePair(a, b)
-                            matrixReport = vm.buildCompatibilityMatrix(bowls)
-                        },
-                        onDesignSet = { count, tuning: TuningReference? ->
-                            designedSet = vm.designHarmonicSet(bowls, count, tuning)
-                        },
-                        onExportSetPdf = { setRes ->
-                            val pdf = vm.generateHarmonicSetPdf(setRes)
-                            openPdfPreview("Set Armonico (${setRes.selectedBowls.size})", pdf)
-                        },
-                        onExportMatrixCsv = { mat ->
-                            vm.exportMatrixCsv(mat) { msg ->
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
-                            }
-                        },
-                        onExportSetJson = { setRes ->
-                            vm.exportHarmonicSetJson(setRes) { msg ->
-                                scope.launch { snackbarHostState.showSnackbar(msg) }
-                            }
-                        }
+                        onComparePair = { a, b -> vm.compareTwoBowls(a, b) },
+                        onDesignSet = { count, tuning -> vm.generateHarmonicSet(count, tuning) },
+                        onPreviewSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
+                        onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },
+                        onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) }
                     )
                 }
 
@@ -333,7 +379,7 @@ private fun TibetSoundMainScreen(
         SaveBowlDialog(
             onDismiss = { showSaveDialog = false },
             onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes ->
-                vm.saveCurrentAnalysisAsBowl(
+                vm.saveBowlToCatalog(
                     name = name,
                     diameterMm = diam,
                     heightMm = height,
@@ -345,24 +391,22 @@ private fun TibetSoundMainScreen(
                     craftsmanship = craft,
                     origin = origin,
                     era = era,
-                    purchasePriceEur = purchase,
-                    estimatedValueEur = estVal,
-                    usageCategory = category,
+                    purchasePrice = purchase,
+                    estimatedValue = estVal,
+                    category = category,
                     notes = notes
-                ) { savedMsg ->
-                    showSaveDialog = false
-                    scope.launch { snackbarHostState.showSnackbar(savedMsg) }
-                }
+                )
+                showSaveDialog = false
             }
         )
     }
 
-    previewPdfFile?.let { pdf ->
+    previewPdfState?.let { (pdfFile, title) ->
         PdfPreviewDialog(
-            title = previewPdfTitle,
-            pdfFile = pdf,
-            onDismiss = { previewPdfFile = null },
-            onShare = { sharePdfFile(pdf) }
+            title = title,
+            pdfFile = pdfFile,
+            onDismiss = { vm.closePdfPreview() },
+            onShareOrPrintClick = { vm.shareExistingPdfFile(pdfFile, title) }
         )
     }
 }
