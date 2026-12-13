@@ -184,6 +184,12 @@ object QualityScorer {
             else -> "Emissione sporcata da fruscio di contatto o dispersione spettrale"
         }
 
+        val projectionLabel = when {
+            hnr >= 32.0 -> "proiezione potente"
+            hnr >= 22.0 -> "buona proiezione nello spazio"
+            else -> "emissione intima / raccolta"
+        }
+
         val practicalAdvice = when {
             isRimming && hnr < 22.0 -> "Riduci la pressione sul bordo per diminuire il fruscio del batacchio."
             harshnessPenalty >= 8.0 -> "Forte presenza acuta (${fmt0(highShimmer)}%): usa un battente più morbido per arrotondare il timbro."
@@ -191,8 +197,9 @@ object QualityScorer {
             else -> "Profilo ${acoustic.acousticMorphologyProfile}."
         }
 
-        val comment = "$cleanlinessLabel • Focalizzazione modale: ${fmt0(spectralFocusPct)}% • " +
-            "HNR: ${fmt1(hnr)} dB • Coerenza lega: ${fmt0(alloyCoherenceComponent)}/100. $practicalAdvice"
+        val comment = "$cleanlinessLabel ($projectionLabel) • Focalizzazione modale: ${fmt0(spectralFocusPct)}% • " +
+            "HNR: ${fmt1(hnr)} dB • Coerenza modale lega: ${fmt0(alloyCoherenceComponent)}/100 " +
+            "(scarto medio ${fmt0(inharm)}c dai modi ideali). $practicalAdvice"
 
         return purityScore to comment
     }
@@ -374,6 +381,12 @@ object QualityScorer {
             else -> "Decadimento relativamente rapido rispetto alla taratura ${strictness.shortLabel}."
         }
 
+        val depthCharacter = when {
+            acoustic.soundDepthIndex >= 75.0 -> "risonanza profonda e somatica"
+            acoustic.soundDepthIndex >= 50.0 -> "corpo medio-grave equilibrato"
+            else -> "registro brillante e focalizzato (coerente con taglia medio-piccola)"
+        }
+
         val aspects = listOf(
             AspectEvaluation(
                 aspectName = "Durata, Riduzione & Tenuta (${strictness.shortLabel})",
@@ -409,11 +422,15 @@ object QualityScorer {
             append("Valutazione eseguita con taratura ${strictness.label}: punteggio complessivo $totalScore/100 ($tier). ")
             append("La fondamentale (Hum) si attesta a ${fmt2(acoustic.fundamentalHz)} Hz ")
             if (acoustic.secondaryHz > 0.0) {
-                append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz. ")
+                append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz ")
+                append("(rapporto ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x). ")
             }
+            append("Profilo timbrico: $depthCharacter (Profondità ${acoustic.soundDepthIndex.toInt()}/100, ")
+            append("energia sub <180 Hz: ${fmt0(acoustic.bandBalance.subWarmthPercent)}%). ")
             append("Su una sessione effettiva di ${fmt0(effectiveSessionSec)} s (riduzione stimata nell'intervallo ${fmt1(intervalReductionPct)}%, ")
             append("T20 = ${fmt1(measuredT20)} s, durata estrapolata ~${fmt0(estimatedTotalSec)} s), ")
-            append("il Fattore Q misura ${fmt0(qFactor)} e l'EDT ${fmt1(acoustic.schroederEdtSec)} s.")
+            append("il Fattore Q misura ${fmt0(qFactor)}, l'EDT ${fmt1(acoustic.schroederEdtSec)} s ")
+            append("e la proiezione armonica registra un HNR di ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
         }
 
         return QualityReport(
