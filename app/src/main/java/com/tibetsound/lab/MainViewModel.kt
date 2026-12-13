@@ -25,6 +25,7 @@ import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.AudioAnalyzerEngine
 import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.dsp.TuningReference
+import com.tibetsound.lab.export.CertificateTemplate
 import com.tibetsound.lab.export.CsvJsonExporter
 import com.tibetsound.lab.export.PdfCertificateGenerator
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _evaluationStrictness = MutableStateFlow(EvaluationStrictness.PROFESSIONAL)
     val evaluationStrictness: StateFlow<EvaluationStrictness> = _evaluationStrictness
+
+    private val _selectedCertificateTemplate = MutableStateFlow(CertificateTemplate.TECHNICAL_CLASSIC)
+    val selectedCertificateTemplate: StateFlow<CertificateTemplate> = _selectedCertificateTemplate
 
     private val _testDurationSec = MutableStateFlow(30)
     val testDurationSec: StateFlow<Int> = _testDurationSec
@@ -141,6 +145,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPreferredTuning(ref: TuningReference) {
         _preferredTuning.value = ref
+    }
+
+    fun setCertificateTemplate(template: CertificateTemplate) {
+        _selectedCertificateTemplate.value = template
     }
 
     fun setManualDurationEnabled(enabled: Boolean) {
@@ -283,9 +291,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val db = analyzer.calibrateNoiseFloor(2000L)
                 _noiseFloorDb.value = db
                 analyzer.setNoiseFloorDb(db)
-                _statusMessage.value = "Rumore ambientale calibrato: ${String.format(Locale.US, "%.1f", db)} dBFS"
+                _statusMessage.value = "Rumore ambientale calibrato: \${String.format(Locale.US, "%.1f", db)} dBFS"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore calibrazione ambientale: ${e.message}"
+                _statusMessage.value = "Errore calibrazione ambientale: \${e.message}"
             } finally {
                 _isCalibrating.value = false
             }
@@ -363,13 +371,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 updateCombinedEvaluationIfReady()
                 _statusMessage.value = if (stoppedByAutoThreshold) {
-                    "Rilevazione ${mode.label} (${String.format(Locale.US, "%.0f", actualElapsedSec)}s) fermata su soglia minima (${String.format(Locale.US, "%.0f", thresholdDb)} dB). Microfono spento."
+                    "Rilevazione ${mode.label} (${String.format(Locale.US, "%.0f", actualElapsedSec)}s) fermata su soglia minima (\${String.format(Locale.US, "%.0f", thresholdDb)} dB). Microfono spento."
                 } else {
-                    "Rilevazione ${mode.label} completata in ${String.format(Locale.US, "%.0f", actualElapsedSec)}s (${strictness.shortLabel}). Microfono spento."
+                    "Rilevazione \${mode.label} completata in ${String.format(Locale.US, "\%.0f", actualElapsedSec)}s (${strictness.shortLabel}). Microfono spento."
                 }
                 onCompleted()
             } catch (e: Exception) {
-                _statusMessage.value = "Acquisizione interrotta: ${e.message}"
+                _statusMessage.value = "Acquisizione interrotta: \${e.message}"
             } finally {
                 autoStopWatchJob?.cancel()
                 autoStopWatchJob = null
@@ -495,7 +503,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val entity = SingingBowlEntity(
                     id = existingBowl?.id ?: 0L,
                     catalogCode = code,
-                    name = name.ifBlank { existingBowl?.name ?: "${typology.label} $code" },
+                    name = name.ifBlank { existingBowl?.name ?: "${typology.label}$code" },
                     createdAtTimestamp = existingBowl?.createdAtTimestamp ?: System.currentTimeMillis(),
                     diameterMm = diameterMm,
                     heightMm = heightMm,
@@ -527,10 +535,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _statusMessage.value = if (existingBowl != null) {
                     "Campana ${savedEntity.name} aggiornata ($code)"
                 } else {
-                    "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
+                    "Campana \${typology.label} (${ageCategory.label}) salvata ($code)"
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore archiviazione campana: ${e.message}"
+                _statusMessage.value = "Errore archiviazione campana: \${e.message}"
             }
         }
     }
@@ -601,9 +609,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedBowlForReport.value = updatedBowl
                 _latestAnalysis.value = primaryAnalysis
                 _latestQualityReport.value = updatedReport
-                _statusMessage.value = "Rianalisi DSP (${strictness.shortLabel}) completata per ${bowl.name}"
+                _statusMessage.value = "Rianalisi DSP (${strictness.shortLabel}) completata per${bowl.name}"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore rianalisi: ${e.message}"
+                _statusMessage.value = "Errore rianalisi: \${e.message}"
             }
         }
     }
@@ -641,9 +649,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dao.insertOrUpdate(sanitized)
                     restoredCount++
                 }
-                _statusMessage.value = "Importate $restoredCount campane dal backup JSON."
+                _statusMessage.value = "Importate \$restoredCount campane dal backup JSON."
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione JSON: ${e.message}"
+                _statusMessage.value = "Errore importazione JSON: \${e.message}"
             }
         }
     }
@@ -697,14 +705,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
+        val template = _selectedCertificateTemplate.value
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
-                PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to "Certificato Acustico ${bowl.catalogCode}"
+                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}_${template.name.lowercase()}.pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = bowl,
+                    outputPdfFile = pdfFile,
+                    template = template
+                )
+                _previewPdfState.value = pdfFile to "Certificato ${template.label}${bowl.catalogCode}"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione PDF: ${e.message}"
+                _statusMessage.value = "Errore generazione PDF: \${e.message}"
             }
         }
     }
@@ -722,6 +735,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _statusMessage.value = "Nessun dato di analisi disponibile per generare il certificato."
             return
         }
+        val template = _selectedCertificateTemplate.value
         val report = _latestQualityReport.value ?: QualityScorer.evaluate(
             acoustic = primary,
             diameterMm = 210.0,
@@ -761,11 +775,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
                 )
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_Anteprima_Sessione.pdf")
-                PdfCertificateGenerator.generateCertificate(bowl = tempBowl, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to "Certificato Acustico (Anteprima Sessione)"
+                val pdfFile = File(exportDir, "Certificato_Anteprima_\${template.name.lowercase()}.pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = tempBowl,
+                    outputPdfFile = pdfFile,
+                    template = template
+                )
+                _previewPdfState.value = pdfFile to "Certificato \${template.label} (Anteprima)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione certificato: ${e.message}"
+                _statusMessage.value = "Errore generazione certificato: \${e.message}"
             }
         }
     }
@@ -783,7 +801,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
                 _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione catalogo PDF: ${e.message}"
+                _statusMessage.value = "Errore generazione catalogo PDF: \${e.message}"
             }
         }
     }
@@ -792,11 +810,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_\${setDesign.targetCount}Campane.pdf")
                 PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to "Certificato Set Armonico (${setDesign.targetCount} campane)"
+                _previewPdfState.value = pdfFile to "Certificato Set Armonico (\${setDesign.targetCount} campane)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione PDF set: ${e.message}"
+                _statusMessage.value = "Errore generazione PDF set: \${e.message}"
             }
         }
     }
@@ -812,16 +830,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sharePdfCertificate(bowl: SingingBowlEntity) {
+        val template = _selectedCertificateTemplate.value
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
-                PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
+                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}_${template.name.lowercase()}.pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = bowl,
+                    outputPdfFile = pdfFile,
+                    template = template
+                )
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(pdfFile, "application/pdf", "Certificato Acustico ${bowl.catalogCode}")
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato ${template.label}${bowl.catalogCode}")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore condivisione certificato: ${e.message}"
+                _statusMessage.value = "Errore condivisione certificato: \${e.message}"
             }
         }
     }
@@ -830,13 +853,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_\${setDesign.targetCount}Campane.pdf")
                 PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (${setDesign.targetCount} campane)")
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (\${setDesign.targetCount} campane)")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore condivisione PDF set: ${e.message}"
+                _statusMessage.value = "Errore condivisione PDF set: \${e.message}"
             }
         }
     }
@@ -852,7 +875,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione CSV: ${e.message}"
+                _statusMessage.value = "Errore esportazione CSV: \${e.message}"
             }
         }
     }
@@ -867,7 +890,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione matrice CSV: ${e.message}"
+                _statusMessage.value = "Errore esportazione matrice CSV: \${e.message}"
             }
         }
     }
@@ -876,13 +899,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val jsonFile = File(exportDir, "TibetSound_SetArmonico_${setDesign.targetCount}Campane.json")
+                val jsonFile = File(exportDir, "TibetSound_SetArmonico_\${setDesign.targetCount}Campane.json")
                 CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (${setDesign.targetCount} campane)")
+                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (\${setDesign.targetCount} campane)")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione JSON set: ${e.message}"
+                _statusMessage.value = "Errore esportazione JSON set: \${e.message}"
             }
         }
     }
@@ -898,7 +921,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore creazione backup ZIP: ${e.message}"
+                _statusMessage.value = "Errore creazione backup ZIP: \${e.message}"
             }
         }
     }
@@ -906,11 +929,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchShareIntent(file: File, mimeType: String, subject: String) {
         try {
             if (!file.exists()) {
-                _statusMessage.value = "File non trovato per la condivisione: ${file.name}"
+                _statusMessage.value = "File non trovato per la condivisione: \${file.name}"
                 return
             }
             val ctx = getApplication<Application>()
-            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val uri = FileProvider.getUriForFile(ctx, "\${ctx.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -923,7 +946,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             ctx.startActivity(chooser)
         } catch (e: Exception) {
-            _statusMessage.value = "Impossibile aprire la condivisione: ${e.message}"
+            _statusMessage.value = "Impossibile aprire la condivisione: \${e.message}"
         }
     }
 
