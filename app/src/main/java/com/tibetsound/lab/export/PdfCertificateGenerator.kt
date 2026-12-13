@@ -1,13 +1,17 @@
 package com.tibetsound.lab.export
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.media.ExifInterface
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
@@ -52,12 +56,300 @@ object PdfCertificateGenerator {
     fun generateCertificate(
         bowl: SingingBowlEntity,
         outputPdfFile: File,
-        template: CertificateTemplate = CertificateTemplate.TECHNICAL_CLASSIC
+        template: CertificateTemplate = CertificateTemplate.TECHNICAL_CLASSIC,
+        includePhoto: Boolean = true
     ): File {
         return when (template) {
-            CertificateTemplate.TECHNICAL_CLASSIC -> generateTechnicalClassicCertificate(bowl, outputPdfFile)
-            CertificateTemplate.PARCHMENT_ARCHIVAL -> generateParchmentArchivalCertificate(bowl, outputPdfFile)
+            CertificateTemplate.TECHNICAL_CLASSIC -> generateTechnicalClassicCertificate(bowl, outputPdfFile, includePhoto)
+            CertificateTemplate.PARCHMENT_ARCHIVAL -> generateParchmentArchivalCertificate(bowl, outputPdfFile, includePhoto)
         }
+    }
+
+
+    // ------------------------------------------------------------------
+    // DOCUMENTAZIONE FOTOGRAFICA (pagina aggiuntiva dei certificati)
+    // ------------------------------------------------------------------
+
+    /** Decodifica una foto ridimensionata (max [maxDim] px) applicando la rotazione EXIF. */
+    private fun decodePhotoForPdf(path: String, maxDim: Int = 1200): Bitmap? {
+        return try {
+            val file = File(path)
+            if (!file.exists() || file.length() == 0L) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
+                sample *= 2
+            }
+            val decoded = BitmapFactory.decodeFile(
+                path,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            ) ?: return null
+            val rotation = try {
+                when (ExifInterface(path).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } catch (_: Exception) {
+                0f
+            }
+            if (rotation == 0f) {
+                decoded
+            } else {
+                val rotated = Bitmap.createBitmap(
+                    decoded, 0, 0, decoded.width, decoded.height,
+                    Matrix().apply { postRotate(rotation) }, true
+                )
+                if (rotated !== decoded) decoded.recycle()
+                rotated
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Aggiunge al documento una pagina con le foto della campana (se presenti e leggibili).
+     * Restituisce true se la pagina e' stata aggiunta.
+     */
+    private fun appendPhotoPage(
+        pdfDocument: PdfDocument,
+        bowl: SingingBowlEntity,
+        pageNumber: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+        parchmentStyle: Boolean
+    ): Boolean {
+        val bitmaps = bowl.photoPaths
+            .distinct()
+            .mapNotNull { decodePhotoForPdf(it) }
+            .take(6)
+        if (bitmaps.isEmpty()) return false
+
+        val page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        val canvas = page.canvas
+        val margin = 28f
+
+        val bgColor = if (parchmentStyle) Color.rgb(250, 246, 236) else Color.WHITE
+        val headerColor = if (parchmentStyle) Color.rgb(122, 92, 34) else ColorObsidian
+        val lineColor = if (parchmentStyle) Color.rgb(184, 146, 68) else ColorGold
+        val frameColor = if (parchmentStyle) Color.rgb(184, 146, 68) else ColorBorder
+
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), Paint().apply { color = bgColor })
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 46f, Paint().apply { color = headerColor })
+        canvas.drawRect(0f, 46f, pageWidth.toFloat(), 48.5f, Paint().apply { color = lineColor })
+
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(226, 232, 240)
+            textSize = 8.2f
+        }
+        canvas.drawText("DOCUMENTAZIONE FOTOGRAFICA", margin, 20f, pTitle)
+        canvas.drawText(bowl.name + "  •  " + bowl.catalogCode, margin, 36f, pSub)
+
+        val n = bitmaps.size
+        val cols = if (n == 1) 1 else 2
+        val rows = (n + cols - 1) / cols
+        val top = 66f
+        val bottom = pageHeight - 44f
+        val gap = 14f
+        val captionH = 14f
+        val cellW = (pageWidth - margin * 2f - gap * (cols - 1)) / cols
+        val cellH = (bottom - top - gap * (rows - 1)) / rows
+
+        val pFrame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = frameColor
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+        }
+        val pCaption = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 7.2f
+        }
+        val pBitmap = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        bitmaps.forEachIndexed { i, bmp ->
+            val col = i % cols
+            val row = i / cols
+            val x = margin + col * (cellW + gap)
+            val y = top + row * (cellH + gap)
+            val imgAreaH = cellH - captionH
+            val scale = minOf(cellW / bmp.width, imgAreaH / bmp.height)
+            val w = bmp.width * scale
+            val h = bmp.height * scale
+            val left = x + (cellW - w) / 2f
+            val topImg = y + (imgAreaH - h) / 2f
+            canvas.drawBitmap(bmp, null, RectF(left, topImg, left + w, topImg + h), pBitmap)
+            canvas.drawRect(left, topImg, left + w, topImg + h, pFrame)
+            canvas.drawText("Foto " + (i + 1) + " di " + n, x, y + cellH - 3f, pCaption)
+        }
+
+        val pFoot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 7f
+        }
+        canvas.drawText(
+            "TibetSound Lab — Scheda " + bowl.catalogCode + " — Pagina " + pageNumber,
+            margin,
+            pageHeight - 22f,
+            pFoot
+        )
+        pdfDocument.finishPage(page)
+        return true
+    }
+
+
+    /** Prima foto leggibile della campana, oppure null. */
+    private fun loadFirstPhotoBitmap(bowl: SingingBowlEntity): Bitmap? {
+        for (path in bowl.photoPaths.distinct()) {
+            val bmp = decodePhotoForPdf(path, 1400)
+            if (bmp != null) return bmp
+        }
+        return null
+    }
+
+    /** Disegna la foto ritagliata al centro dentro [target] (miniatura). */
+    private fun drawBitmapCenterCrop(canvas: Canvas, bmp: Bitmap, target: RectF) {
+        val scale = maxOf(target.width() / bmp.width, target.height() / bmp.height)
+        val srcW = target.width() / scale
+        val srcH = target.height() / scale
+        val srcLeft = (bmp.width - srcW) / 2f
+        val srcTop = (bmp.height - srcH) / 2f
+        val src = android.graphics.Rect(
+            srcLeft.toInt(), srcTop.toInt(),
+            (srcLeft + srcW).toInt().coerceAtMost(bmp.width),
+            (srcTop + srcH).toInt().coerceAtMost(bmp.height)
+        )
+        canvas.drawBitmap(bmp, src, target, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    }
+
+    /** Righe sintetiche di didascalia che descrivono l'esemplare analizzato. */
+    private fun buildPhotoCaptionLines(bowl: SingingBowlEntity, f0Label: String, tierLabel: String): List<String> {
+        val lines = mutableListOf<String>()
+        lines.add(bowl.bowlTypology.label + " " + bowl.ageCategory.label + " · Lega: " + bowl.alloyType.label + " · " + bowl.craftsmanshipType.label)
+        lines.add(
+            "Ø " + fmt1(bowl.diameterMm) + " mm · H " + fmt1(bowl.heightMm) + " mm · Bordo " +
+                fmt1(bowl.rimThicknessMm) + " mm · Peso " + fmt0(bowl.weightGrams) + " g"
+        )
+        lines.add("Origine: " + bowl.originRegion)
+        lines.add("Fondamentale F0: " + f0Label)
+        lines.add("Quality Index: " + bowl.totalQualityScore + "/100 — " + tierLabel)
+        val diag = bowl.qualityReport?.fullDiagnosisItalian?.trim().orEmpty()
+        if (diag.isNotBlank()) {
+            val firstSentence = diag.split(". ").firstOrNull()?.trim().orEmpty()
+            val short = if (firstSentence.length > 170) firstSentence.take(167).trimEnd() + "…" else firstSentence
+            if (short.isNotBlank()) lines.add("Sintesi: " + short)
+        }
+        return lines
+    }
+
+    /**
+     * Riquadro tecnico con foto (altezza max 5 cm = 141,7 pt) e didascalia dell'esemplare.
+     * Restituisce false se lo spazio disponibile e' insufficiente (nulla viene disegnato).
+     */
+    private fun drawPhotoTechnicalBox(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        left: Float,
+        top: Float,
+        width: Float,
+        maxBottom: Float,
+        sectionTitle: String,
+        captionTitle: String,
+        captionLines: List<String>,
+        titleColor: Int,
+        accentColor: Int,
+        boxBgColor: Int,
+        borderColor: Int,
+        textColor: Int,
+        mutedColor: Int
+    ): Boolean {
+        val maxBoxH = 141.7f
+        val titleH = 14f
+        val boxTop = top + titleH
+        val availH = maxBottom - boxTop
+        val boxHLimit = minOf(maxBoxH, availH)
+        if (boxHLimit < 80f) return false
+
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = titleColor
+            textSize = 8.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        canvas.drawText(sectionTitle, left, top + 7f, pTitle)
+        canvas.drawLine(left, top + 10f, left + width, top + 10f, Paint().apply {
+            color = accentColor
+            strokeWidth = 1.6f
+        })
+
+        val pad = 4f
+        val maxPhotoH = boxHLimit - pad * 2f
+        val maxPhotoW = width * 0.46f
+        val scale = minOf(maxPhotoW / bitmap.width, maxPhotoH / bitmap.height)
+        val photoW = bitmap.width * scale
+        val photoH = bitmap.height * scale
+        val boxH = maxOf(photoH + pad * 2f, 84f).coerceAtMost(boxHLimit)
+
+        val pBg = Paint().apply { color = boxBgColor }
+        val pBorder = Paint().apply {
+            color = borderColor
+            strokeWidth = 0.7f
+            style = Paint.Style.STROKE
+        }
+        canvas.drawRect(left, boxTop, left + width, boxTop + boxH, pBg)
+        canvas.drawRect(left, boxTop, left + width, boxTop + boxH, pBorder)
+
+        val photoLeft = left + pad
+        val photoTop = boxTop + (boxH - photoH) / 2f
+        canvas.drawBitmap(
+            bitmap,
+            null,
+            RectF(photoLeft, photoTop, photoLeft + photoW, photoTop + photoH),
+            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        )
+        canvas.drawRect(photoLeft, photoTop, photoLeft + photoW, photoTop + photoH, pBorder)
+
+        val capX = photoLeft + photoW + 10f
+        val capW = (left + width - 6f) - capX
+        val pCapTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            textSize = 8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pCapText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = textColor
+            textSize = 7.2f
+        }
+        val pCapMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = mutedColor
+            textSize = 6.6f
+        }
+        var ty = boxTop + 12f
+        canvas.drawText(truncate("Fig. 1 — " + captionTitle, capW, pCapTitle), capX, ty, pCapTitle)
+        ty += 4f
+        canvas.drawLine(capX, ty, capX + capW, ty, pBorder)
+        ty += 9f
+        val lineH = 9.3f
+        val bottomLimit = boxTop + boxH - 10f
+        loop@ for (raw in captionLines) {
+            for (ln in wrapText(raw, capW, pCapText)) {
+                if (ty > bottomLimit) break@loop
+                canvas.drawText(ln, capX, ty, pCapText)
+                ty += lineH
+            }
+        }
+        canvas.drawText("Esemplare analizzato — foto allegata alla scheda di archivio", capX, boxTop + boxH - 4f, pCapMuted)
+        return true
     }
 
     /**
@@ -66,8 +358,10 @@ object PdfCertificateGenerator {
      */
     private fun generateTechnicalClassicCertificate(
         bowl: SingingBowlEntity,
-        outputPdfFile: File
+        outputPdfFile: File,
+        includePhoto: Boolean = true
     ): File {
+        val photoBmp: Bitmap? = if (includePhoto) loadFirstPhotoBitmap(bowl) else null
         val pageWidth = 595
         val pageHeight = 842
         val margin = 22f
@@ -173,8 +467,12 @@ object PdfCertificateGenerator {
             textSize = 6.2f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
-        canvas.drawText("CAMPANA", imgRect.centerX(), imgRect.centerY() + 7f, phPaint)
+        if (photoBmp != null) {
+            drawBitmapCenterCrop(canvas, photoBmp, imgRect)
+        } else {
+            canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
+            canvas.drawText("CAMPANA", imgRect.centerX(), imgRect.centerY() + 7f, phPaint)
+        }
         canvas.drawRect(imgRect, paintBorder)
 
         val infoX = margin + 60f
@@ -429,6 +727,29 @@ object PdfCertificateGenerator {
             dy += 9.2f
         }
 
+        // --- 7B. RIQUADRO FOTO TECNICO (max 5 cm di altezza) ---
+        var photoPlacedClassic = true
+        if (photoBmp != null) {
+            val f0Cap = if (f0Val > 0.0) f0Note else "--"
+            photoPlacedClassic = drawPhotoTechnicalBox(
+                canvas = canvas,
+                bitmap = photoBmp,
+                left = margin,
+                top = curY + finalH + 7f,
+                width = contentWidth,
+                maxBottom = (pageHeight - 12f - 8f) - 6f,
+                sectionTitle = "DOCUMENTAZIONE FOTOGRAFICA",
+                captionTitle = bowl.name + " — " + bowl.catalogCode,
+                captionLines = buildPhotoCaptionLines(bowl, f0Cap, tierName),
+                titleColor = ColorObsidian,
+                accentColor = ColorGold,
+                boxBgColor = ColorZebraRow,
+                borderColor = ColorBorder,
+                textColor = ColorTextDark,
+                mutedColor = ColorTextMuted
+            )
+        }
+
         // --- 8. PIÈ DI PAGINA ---
         val footerY = pageHeight - 12f
         canvas.drawLine(margin, footerY - 8f, pageWidth - margin, footerY - 8f, paintBorder)
@@ -442,6 +763,9 @@ object PdfCertificateGenerator {
         canvas.drawText(signText, pageWidth - margin - paintFooter.measureText(signText), footerY, paintFooter)
 
         pdfDocument.finishPage(page)
+        if (includePhoto && photoBmp != null && !photoPlacedClassic) {
+            appendPhotoPage(pdfDocument, bowl, 2, pageWidth, pageHeight, false)
+        }
         outputPdfFile.parentFile?.mkdirs()
         FileOutputStream(outputPdfFile).use { out ->
             pdfDocument.writeTo(out)
@@ -456,8 +780,10 @@ object PdfCertificateGenerator {
      */
     private fun generateParchmentArchivalCertificate(
         bowl: SingingBowlEntity,
-        outputPdfFile: File
+        outputPdfFile: File,
+        includePhoto: Boolean = true
     ): File {
+        val photoBmp: Bitmap? = if (includePhoto) loadFirstPhotoBitmap(bowl) else null
         val pageWidth = 595
         val pageHeight = 842
         val margin = 24f
@@ -696,6 +1022,29 @@ object PdfCertificateGenerator {
             dy += 10.5f
         }
 
+        // --- RIQUADRO FOTO TECNICO (max 5 cm di altezza) ---
+        var photoPlacedParchment = true
+        if (photoBmp != null) {
+            val f0Cap = if (f0 > 0.0) f0Note else "--"
+            photoPlacedParchment = drawPhotoTechnicalBox(
+                canvas = canvas,
+                bitmap = photoBmp,
+                left = margin,
+                top = curY + diagBoxH + 8f,
+                width = contentWidth,
+                maxBottom = (pageHeight - 36f - 12f) - 6f,
+                sectionTitle = "DOCUMENTAZIONE FOTOGRAFICA",
+                captionTitle = bowl.name + " — " + bowl.catalogCode,
+                captionLines = buildPhotoCaptionLines(bowl, f0Cap, tier),
+                titleColor = colorGoldDark,
+                accentColor = colorGoldFrame,
+                boxBgColor = colorCreamBox,
+                borderColor = colorGoldFrame,
+                textColor = colorInkDark,
+                mutedColor = colorInkMuted
+            )
+        }
+
         // --- PIÈ DI PAGINA: DEDICA & FIRMA ---
         val footY = pageHeight - 36f
         canvas.drawLine(margin, footY - 12f, pageWidth - margin, footY - 12f, pBorder)
@@ -707,6 +1056,9 @@ object PdfCertificateGenerator {
         canvas.drawText("Roberto Grasso  _____________________", signX, footY + 12f, pBody)
 
         pdfDocument.finishPage(page)
+        if (includePhoto && photoBmp != null && !photoPlacedParchment) {
+            appendPhotoPage(pdfDocument, bowl, 2, pageWidth, pageHeight, true)
+        }
         outputPdfFile.parentFile?.mkdirs()
         FileOutputStream(outputPdfFile).use { out ->
             pdfDocument.writeTo(out)
