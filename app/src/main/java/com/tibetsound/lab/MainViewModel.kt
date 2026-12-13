@@ -911,6 +911,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _previewPdfState.value = null
     }
 
+    fun reportErrorMessage(message: String) {
+        _statusMessage.value = message
+    }
+
     fun shareExistingPdfFile(file: File, subject: String) {
         viewModelScope.launch(Dispatchers.Main) {
             launchShareIntent(file, "application/pdf", subject)
