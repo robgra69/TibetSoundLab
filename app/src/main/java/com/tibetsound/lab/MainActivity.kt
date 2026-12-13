@@ -2,7 +2,9 @@ package com.tibetsound.lab
 
 import android.Manifest
 import android.app.Application
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
@@ -15,6 +17,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,6 +131,31 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun launchPdfShare(
+    context: Context,
+    pdfFile: File,
+    subject: String,
+    onError: (String) -> Unit
+) {
+    try {
+        if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            onError("File PDF non disponibile per la condivisione.")
+            return
+        }
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", pdfFile)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            clipData = ClipData.newRawUri(subject, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, subject))
+    } catch (e: Exception) {
+        onError("Impossibile aprire la condivisione: " + e.message)
+    }
+}
+
 private fun launchPdfPrintJob(
     context: Context,
     pdfFile: File,
@@ -144,6 +172,28 @@ private fun launchPdfPrintJob(
             onError("Servizio di stampa non disponibile su questo dispositivo.")
             return
         }
+
+        // Legge numero di pagine e orientamento reali del PDF (serve al servizio di stampa)
+        var pdfPageCount = PrintDocumentInfo.PAGE_COUNT_UNKNOWN
+        var isLandscape = false
+        try {
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                val renderer = android.graphics.pdf.PdfRenderer(pfd)
+                try {
+                    pdfPageCount = renderer.pageCount
+                    if (pdfPageCount > 0) {
+                        val page = renderer.openPage(0)
+                        isLandscape = page.width > page.height
+                        page.close()
+                    }
+                } finally {
+                    renderer.close()
+                }
+            }
+        } catch (_: Exception) {
+            // si stampa comunque con conteggio pagine sconosciuto
+        }
+
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: PrintAttributes?,
@@ -156,9 +206,11 @@ private fun launchPdfPrintJob(
                     callback.onLayoutCancelled()
                     return
                 }
-                val info = PrintDocumentInfo.Builder(documentName)
+                val info = PrintDocumentInfo.Builder(
+                    if (documentName.endsWith(".pdf", ignoreCase = true)) documentName else "$documentName.pdf"
+                )
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .setPageCount(pdfPageCount)
                     .build()
                 callback.onLayoutFinished(info, newAttributes != oldAttributes)
             }
@@ -171,7 +223,7 @@ private fun launchPdfPrintJob(
             ) {
                 try {
                     FileInputStream(pdfFile).use { input ->
-                        FileOutputStream(destination.fileDescriptor).use { output ->
+                        ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
                             input.copyTo(output)
                             output.flush()
                         }
@@ -186,11 +238,17 @@ private fun launchPdfPrintJob(
                 }
             }
         }
+        val mediaSize = if (isLandscape) {
+            PrintAttributes.MediaSize.ISO_A4.asLandscape()
+        } else {
+            PrintAttributes.MediaSize.ISO_A4
+        }
         printManager.print(
             documentName,
             adapter,
             PrintAttributes.Builder()
-                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                .setMediaSize(mediaSize)
+                .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
                 .build()
         )
     } catch (e: Exception) {
@@ -544,7 +602,14 @@ private fun TibetSoundRootApp(
             title = title,
             pdfFile = pdfFile,
             onDismiss = { vm.closePdfPreview() },
-            onShareClick = { targetFile -> vm.shareExistingPdfFile(targetFile, title) },
+            onShareClick = { targetFile ->
+                launchPdfShare(
+                    context = context,
+                    pdfFile = targetFile,
+                    subject = title,
+                    onError = { errMsg -> vm.reportErrorMessage(errMsg) }
+                )
+            },
             onPrintClick = { targetFile ->
                 launchPdfPrintJob(
                     context = context,
