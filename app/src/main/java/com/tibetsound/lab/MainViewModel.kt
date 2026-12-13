@@ -111,6 +111,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _designedSet = MutableStateFlow<HarmonicSetDesignResult?>(null)
     val designedSet: StateFlow<HarmonicSetDesignResult?> = _designedSet
 
+    private val _previewPdfState = MutableStateFlow<Pair<File, String>?>(null)
+    val previewPdfState: StateFlow<Pair<File, String>?> = _previewPdfState
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage
 
@@ -631,6 +634,91 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         _designedSet.value = HarmonicComparator.designHarmonicSet(bowls, count, preferredTuning)
+    }
+
+    fun previewCertificatePdf(bowl: SingingBowlEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
+            PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
+            _previewPdfState.value = pdfFile to "Certificato Acustico ${bowl.catalogCode}"
+        }
+    }
+
+    fun previewCurrentSessionCertificatePdf() {
+        val existingBowl = _selectedBowlForReport.value
+        if (existingBowl != null) {
+            previewCertificatePdf(existingBowl)
+            return
+        }
+        val perc = _percussionSessionResult.value?.first
+        val rim = _rimmingSessionResult.value?.first
+        val primary = perc ?: rim ?: _latestAnalysis.value ?: return
+        val report = _latestQualityReport.value ?: return
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val tempBowl = SingingBowlEntity(
+                catalogCode = "ANTEPRIMA-LIVE",
+                name = "Campana in Analisi",
+                createdAtTimestamp = System.currentTimeMillis(),
+                diameterMm = 210.0,
+                heightMm = 95.0,
+                weightGrams = 1100.0,
+                rimThicknessMm = 3.5,
+                bowlTypology = BowlTypology.THADOBATI,
+                ageCategory = BowlAgeCategory.ANTICA,
+                alloyType = AlloyType.SEVEN_METALS_BRONZE,
+                craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
+                originRegion = "Nepal / Himalaya",
+                estimatedEra = "Rilevazione Strumentale",
+                purchasePriceEur = 0.0,
+                estimatedValueEur = 0.0,
+                conditionNotes = "",
+                usageCategory = BowlUsageCategory.TERAPIA_SONORA,
+                photoPaths = emptyList(),
+                percussionWavPath = perc?.wavFilePath,
+                rimmingWavPath = rim?.wavFilePath,
+                percussionAnalysis = perc,
+                rimmingAnalysis = rim,
+                qualityReport = report,
+                totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
+            )
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Certificato_Anteprima_Sessione.pdf")
+            PdfCertificateGenerator.generateCertificate(bowl = tempBowl, outputPdfFile = pdfFile)
+            _previewPdfState.value = pdfFile to "Certificato Acustico (Anteprima Sessione)"
+        }
+    }
+
+    fun previewCatalogPdf() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bowls = dao.getAllBowlsSnapshot()
+            if (bowls.isEmpty()) {
+                _statusMessage.value = "Il catalogo è vuoto: salva almeno una campana prima di generare il PDF."
+                return@launch
+            }
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
+            PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
+            _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
+        }
+    }
+
+    fun previewHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+            PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+            _previewPdfState.value = pdfFile to "Certificato Set Armonico (${setDesign.targetCount} campane)"
+        }
+    }
+
+    fun closePdfPreview() {
+        _previewPdfState.value = null
+    }
+
+    fun shareExistingPdfFile(file: File, subject: String) {
+        launchShareIntent(file, "application/pdf", subject)
     }
 
     fun sharePdfCertificate(bowl: SingingBowlEntity) {
