@@ -1,9 +1,17 @@
 package com.tibetsound.lab
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
+import android.print.PrintDocumentInfo
+import android.print.PrintManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +61,9 @@ import com.tibetsound.lab.ui.screens.CompatibilityAndSetScreen
 import com.tibetsound.lab.ui.screens.EmptyPlaceholderScreen
 import com.tibetsound.lab.ui.screens.ParametricGuideScreen
 import com.tibetsound.lab.ui.screens.SaveBowlDialog
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 
 private val DarkBg = Color(0xFF0D1217)
 private val SurfaceDark = Color(0xFF141B22)
@@ -106,6 +117,76 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+private fun launchPdfPrintJob(
+    context: Context,
+    pdfFile: File,
+    documentName: String,
+    onError: (String) -> Unit
+) {
+    try {
+        if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            onError("File PDF non disponibile per la stampa.")
+            return
+        }
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        if (printManager == null) {
+            onError("Servizio di stampa non disponibile su questo dispositivo.")
+            return
+        }
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes?,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder(documentName)
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .build()
+                callback.onLayoutFinished(info, newAttributes != oldAttributes)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>?,
+                destination: ParcelFileDescriptor,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback
+            ) {
+                try {
+                    FileInputStream(pdfFile).use { input ->
+                        FileOutputStream(destination.fileDescriptor).use { output ->
+                            input.copyTo(output)
+                            output.flush()
+                        }
+                    }
+                    if (cancellationSignal?.isCanceled == true) {
+                        callback.onWriteCancelled()
+                    } else {
+                        callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                    }
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.message)
+                }
+            }
+        }
+        printManager.print(
+            documentName,
+            adapter,
+            PrintAttributes.Builder()
+                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                .build()
+        )
+    } catch (e: Exception) {
+        onError("Impossibile avviare la stampa: " + e.message)
     }
 }
 
@@ -409,7 +490,15 @@ private fun TibetSoundRootApp(
             title = title,
             pdfFile = pdfFile,
             onDismiss = { vm.closePdfPreview() },
-            onShareOrPrintClick = { vm.shareExistingPdfFile(pdfFile, title) }
+            onShareOrPrintClick = { vm.shareExistingPdfFile(pdfFile, title) },
+            onPrintClick = { fileToPrint ->
+                launchPdfPrintJob(
+                    context = context,
+                    pdfFile = fileToPrint,
+                    documentName = title,
+                    onError = { errMsg -> vm.reportErrorMessage(errMsg) }
+                )
+            }
         )
     }
 }
