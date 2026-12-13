@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -67,13 +67,6 @@ fun PdfPreviewDialog(
     var currentPageIndex by remember(pdfFile) { mutableIntStateOf(0) }
     var renderedBitmap by remember(pdfFile) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(pdfFile) { mutableStateOf(true) }
-
-    DisposableEffect(pdfFile) {
-        onDispose {
-            renderedBitmap?.recycle()
-            renderedBitmap = null
-        }
-    }
 
     LaunchedEffect(pdfFile, currentPageIndex) {
         isLoading = true
@@ -113,16 +106,12 @@ fun PdfPreviewDialog(
                 }
             }
         }
-        val oldBitmap = renderedBitmap
         if (result != null) {
             pageCount = result.first
             renderedBitmap = result.second
         } else {
             pageCount = 0
             renderedBitmap = null
-        }
-        if (oldBitmap !== renderedBitmap) {
-            oldBitmap?.recycle()
         }
         isLoading = false
     }
@@ -148,6 +137,7 @@ fun PdfPreviewDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .wrapContentHeight()
                         .background(Color(0xFF141B22))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -216,7 +206,9 @@ fun PdfPreviewDialog(
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight()
                 ) {
                     Row(
                         modifier = Modifier
