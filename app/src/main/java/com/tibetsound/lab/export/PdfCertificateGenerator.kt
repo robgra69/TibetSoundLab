@@ -279,32 +279,55 @@ object PdfCertificateGenerator {
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
         curY += 4f
 
+        // Nessun valore di default inventato: se il report manca, i punteggi restano null e il PDF mostra "--".
         val report = bowl.qualityReport
-        val sustainScore = report?.sustainBalanceScore?.toInt() ?: 75
-        val harmonicScore = report?.modalRichnessScore?.toInt() ?: 75
-        val stabilityScore = report?.pitchStabilityScore?.toInt() ?: 75
-        val purityScore = (((report?.modalRichnessScore ?: 75.0) + (report?.sustainBalanceScore ?: 75.0)) / 2.0).toInt()
+        val sustainScore: Int? = report?.sustainBalanceScore?.toInt()
+        val harmonicScore: Int? = report?.modalRichnessScore?.toInt()
+        val stabilityScore: Int? = report?.pitchStabilityScore?.toInt()
+        val modalRaw = report?.modalRichnessScore
+        val sustainRaw = report?.sustainBalanceScore
+        val purityScore: Int? =
+            if (modalRaw != null && sustainRaw != null) ((modalRaw + sustainRaw) / 2.0).toInt() else null
+
+        fun scoreLabel(s: Int?): String = if (s != null) "$s/100" else "--"
+        val noData = "Dato non disponibile"
 
         val charCols = listOf(
             QuadChar(
                 title = "Tenuta Sonora (Sustain T20)",
-                score = "$sustainScore/100",
-                subtitle = if (sustainScore >= 70) "Lunga risonanza e decadimento costante" else "Decadimento progressivo e controllato"
+                score = scoreLabel(sustainScore),
+                subtitle = when {
+                    sustainScore == null -> noData
+                    sustainScore >= 70 -> "Lunga risonanza e decadimento costante"
+                    else -> "Decadimento progressivo e controllato"
+                }
             ),
             QuadChar(
                 title = "Struttura Armonica",
-                score = "$harmonicScore/100",
-                subtitle = if (harmonicScore >= 70) "Parziali modali ricchi e consonanti" else "Profilo modale caratteristico"
+                score = scoreLabel(harmonicScore),
+                subtitle = when {
+                    harmonicScore == null -> noData
+                    harmonicScore >= 70 -> "Parziali modali ricchi e consonanti"
+                    else -> "Profilo modale caratteristico"
+                }
             ),
             QuadChar(
                 title = "Stabilità Intonativa",
-                score = "$stabilityScore/100",
-                subtitle = if (stabilityScore >= 70) "Oscillazione trascurabile nella coda" else "Lievi flessioni naturali di intonazione"
+                score = scoreLabel(stabilityScore),
+                subtitle = when {
+                    stabilityScore == null -> noData
+                    stabilityScore >= 70 -> "Oscillazione trascurabile nella coda"
+                    else -> "Lievi flessioni naturali di intonazione"
+                }
             ),
             QuadChar(
                 title = "Purezza Timbrica & Lega",
-                score = "$purityScore/100",
-                subtitle = if (purityScore >= 70) "Lega tradizionale, priva di fruscii o crepe" else "Timbro materico con armonici propri"
+                score = scoreLabel(purityScore),
+                subtitle = when {
+                    purityScore == null -> noData
+                    purityScore >= 70 -> "Lega tradizionale, priva di fruscii o crepe"
+                    else -> "Timbro materico con armonici propri"
+                }
             )
         )
 
@@ -359,7 +382,8 @@ object PdfCertificateGenerator {
 
         val diagX = diagLeft + 8f
         val diagW = (pageWidth - margin - 6f) - diagX
-        val tierName = report?.qualityTier?.uppercase() ?: "QUALITÀ MEDIA / STANDARD"
+        val tierName = report?.qualityTier?.takeIf { it.isNotBlank() }?.uppercase()
+            ?: "VALUTAZIONE NON DISPONIBILE"
         canvas.drawText(
             truncate("GIUDIZIO COMBINATO: $tierName", diagW, paintValueBold),
             diagX,
@@ -376,7 +400,7 @@ object PdfCertificateGenerator {
         canvas.drawText(truncate(metricsLine, diagW, paintLabel), diagX, curY + 20.5f, paintLabel)
 
         val fullDiag = report?.fullDiagnosisItalian?.takeIf { it.isNotBlank() }
-            ?: "Analisi acustica e organologica eseguita tramite rilevazione spettrale FFT e decadimento energetico. Strumento valutato per risonanza fondamentale, stabilità modale e tenuta del suono."
+            ?: "Diagnosi qualitativa non disponibile per questo strumento."
         val diagLines = wrapText(fullDiag, diagW, paintValue).take(3)
         var dy = curY + 30.5f
         for (line in diagLines) {
@@ -761,6 +785,7 @@ object PdfCertificateGenerator {
 
     /**
      * 2. CERTIFICATO SET ARMONICO PROGETTATO (A4 Verticale: 595 x 842 pt)
+     * Campane ordinate per frequenza fondamentale crescente, con paginazione automatica.
      */
     fun generateHarmonicSetCertificate(
         setDesign: HarmonicSetDesignResult,
@@ -772,9 +797,6 @@ object PdfCertificateGenerator {
         val contentWidth = pageWidth - (margin * 2f)
 
         val pdfDocument = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
-        val page = pdfDocument.startPage(pageInfo)
-        val canvas = page.canvas
 
         val paintHeaderBg = Paint().apply { color = ColorObsidian }
         val paintGoldLine = Paint().apply { color = ColorGold; strokeWidth = 2.2f }
@@ -824,9 +846,45 @@ object PdfCertificateGenerator {
         }
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
-        val avgSetQuality = if (setDesign.selectedBowls.isNotEmpty()) {
-            setDesign.selectedBowls.map { it.totalQualityScore }.average()
+
+        // Ordinamento per frequenza fondamentale crescente; le campane senza analisi vanno in fondo.
+        val sortedBowls = setDesign.selectedBowls.sortedBy { b ->
+            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+        }
+        val avgSetQuality = if (sortedBowls.isNotEmpty()) {
+            sortedBowls.map { it.totalQualityScore }.average()
         } else 0.0
+
+        var pageNum = 1
+        var page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+        var canvas = page.canvas
+
+        val footerY = pageHeight - 24f
+        val maxY = footerY - 20f
+
+        fun drawFooter() {
+            canvas.drawLine(margin, footerY - 12f, pageWidth - margin, footerY - 12f, paintBorder)
+            canvas.drawText("TibetSound Lab — Certificato Set Armonico", margin, footerY, paintFooter)
+            val pageLabel = "Pag. $pageNum"
+            canvas.drawText(pageLabel, pageWidth - margin - paintFooter.measureText(pageLabel), footerY, paintFooter)
+        }
+
+        fun startNextPage(): Float {
+            drawFooter()
+            pdfDocument.finishPage(page)
+            pageNum++
+            page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+            canvas = page.canvas
+            canvas.drawRect(margin, margin, pageWidth - margin, margin + 30f, paintHeaderBg)
+            canvas.drawLine(margin, margin + 30f, pageWidth - margin, margin + 30f, paintGoldLine)
+            canvas.drawText(
+                "TIBETSOUND LAB • PROGETTAZIONE SET ARMONICO (segue)",
+                margin + 14f,
+                margin + 20f,
+                paintSubtitle
+            )
+            return margin + 50f
+        }
 
         canvas.drawRect(margin, margin, pageWidth - margin, margin + 68f, paintHeaderBg)
         canvas.drawLine(margin, margin + 68f, pageWidth - margin, margin + 68f, paintGoldLine)
@@ -846,8 +904,11 @@ object PdfCertificateGenerator {
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
         curY += 12f
 
-        setDesign.selectedBowls.forEachIndexed { idx, bowl ->
-            val rowH = 26f
+        val rowH = 26f
+        sortedBowls.forEachIndexed { idx, bowl ->
+            if (curY + rowH > maxY) {
+                curY = startNextPage()
+            }
             if (idx % 2 == 0) {
                 canvas.drawRect(margin, curY, pageWidth - margin, curY + rowH, paintBoxBg)
             }
@@ -871,14 +932,20 @@ object PdfCertificateGenerator {
 
         curY += 16f
 
-        val summaryNote = "Configurazione armonica ottimizzata su ${setDesign.selectedBowls.size} strumenti selezionati dalla collezione per equilibrio intervallare, continuità timbrica e risonanza reciproca."
+        val summaryNote = "Configurazione armonica ottimizzata su ${sortedBowls.size} strumenti selezionati dalla collezione per equilibrio intervallare, continuità timbrica e risonanza reciproca."
+        val lines = wrapText(summaryNote, contentWidth - 16f, paintValueRegular)
+        val boxH = (lines.size * 14f) + 16f
+
+        // Titolo + linea + riquadro devono stare insieme nella stessa pagina.
+        if (curY + 18f + boxH > maxY) {
+            curY = startNextPage()
+        }
+
         canvas.drawText("2. SINTESI ACUSTICA DEL SET", margin, curY, paintSectionTitle)
         curY += 6f
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
         curY += 12f
 
-        val lines = wrapText(summaryNote, contentWidth - 16f, paintValueRegular)
-        val boxH = (lines.size * 14f) + 16f
         canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintGoldBoxBg)
         canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintBorder)
 
@@ -888,10 +955,7 @@ object PdfCertificateGenerator {
             ty += 14f
         }
 
-        val footerY = pageHeight - 24f
-        canvas.drawLine(margin, footerY - 12f, pageWidth - margin, footerY - 12f, paintBorder)
-        canvas.drawText("TibetSound Lab — Certificato Set Armonico", margin, footerY, paintFooter)
-
+        drawFooter()
         pdfDocument.finishPage(page)
         outputPdfFile.parentFile?.mkdirs()
         FileOutputStream(outputPdfFile).use { out ->
@@ -962,9 +1026,10 @@ object PdfCertificateGenerator {
         }
 
         data class ColSpec(val title: String, val width: Float)
+        // Somma larghezze = 772 pt: con l'offset iniziale di 4 pt l'ultima colonna resta dentro i 778 pt utili.
         val columns = listOf(
             ColSpec("CODICE", 72f),
-            ColSpec("DENOMINAZIONE", 156f),
+            ColSpec("DENOMINAZIONE", 136f),
             ColSpec("TIPOLOGIA", 84f),
             ColSpec("EPOCA", 48f),
             ColSpec("DIAMETRO", 60f),
@@ -973,7 +1038,7 @@ object PdfCertificateGenerator {
             ColSpec("T20 / RT60", 68f),
             ColSpec("WHA-WHA", 46f),
             ColSpec("SCORE", 38f),
-            ColSpec("VALORE", 36f)
+            ColSpec("VALORE", 50f)
         )
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
@@ -1015,10 +1080,17 @@ object PdfCertificateGenerator {
         }
 
         val rowHeight = 19f
+        val summaryHeight = 26f
         val firstRowY = margin + 56f + 22f
         val maxBodyY = pageHeight - 36f
         val rowsPerPage = ((maxBodyY - firstRowY) / rowHeight).toInt().coerceAtLeast(1)
-        val totalPages = if (bowls.isEmpty()) 1 else ((bowls.size + rowsPerPage - 1) / rowsPerPage)
+
+        // Il totale pagine deve includere l'eventuale pagina extra necessaria al riepilogo finale.
+        val bodyPages = if (bowls.isEmpty()) 1 else (bowls.size + rowsPerPage - 1) / rowsPerPage
+        val lastPageRows = if (bowls.isEmpty()) 0 else ((bowls.size - 1) % rowsPerPage) + 1
+        val summaryFitsOnLastPage =
+            firstRowY + lastPageRows * rowHeight + summaryHeight + 10f <= maxBodyY
+        val totalPages = bodyPages + if (summaryFitsOnLastPage) 0 else 1
 
         var currentPageNum = 1
         var pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNum).create()
@@ -1098,7 +1170,7 @@ object PdfCertificateGenerator {
             canvas.drawText("${bowl.totalQualityScore}/100", cx, textY, paintCellBold)
             cx += columns[9].width
 
-            canvas.drawText(valStr, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(valStr, columns[10].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
 
             canvas.drawLine(margin, curY + rowHeight, pageWidth - margin, curY + rowHeight, paintGridLine)
             canvas.drawLine(margin, curY, margin, curY + rowHeight, paintGridLine)
@@ -1107,7 +1179,6 @@ object PdfCertificateGenerator {
             curY += rowHeight
         }
 
-        val summaryHeight = 26f
         if (curY + summaryHeight + 10f > maxBodyY) {
             drawPageFooter(canvas, currentPageNum, totalPages)
             pdfDocument.finishPage(page)
