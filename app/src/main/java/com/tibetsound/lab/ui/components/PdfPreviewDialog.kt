@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,53 +72,72 @@ fun PdfPreviewDialog(
     var renderedBitmap by remember(pdfFile) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(pdfFile) { mutableStateOf(true) }
 
-    LaunchedEffect(pdfFile, currentPageIndex) {
-        isLoading = true
-        val result = withContext(Dispatchers.IO) {
-            if (!pdfFile.exists() || pdfFile.length() == 0L) return@withContext null
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            try {
-                pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                val total = renderer.pageCount
-                val safeIdx = currentPageIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
-                val bmp = if (total > 0) {
-                    renderer.openPage(safeIdx).use { page ->
-                        val scale = 1.5f
-                        val width = (page.width * scale).toInt().coerceAtLeast(1)
-                        val height = (page.height * scale).toInt().coerceAtLeast(1)
-                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                        bitmap.eraseColor(android.graphics.Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        bitmap
-                    }
-                } else {
-                    null
-                }
-                total to bmp
-            } catch (_: Exception) {
-                null
-            } finally {
-                try {
-                    renderer?.close()
-                } catch (_: Exception) {
-                }
-                try {
-                    pfd?.close()
-                } catch (_: Exception) {
-                }
+    DisposableEffect(pdfFile) {
+        onDispose {
+            renderedBitmap?.let { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
             }
-        }
-        if (result != null) {
-            pageCount = result.first
-            renderedBitmap = result.second
-        } else {
-            pageCount = 0
             renderedBitmap = null
         }
-        isLoading = false
     }
+
+    LaunchedEffect(pdfFile, currentPageIndex) {
+        isLoading = true
+        try {
+            val result = withContext(Dispatchers.IO) {
+                if (!pdfFile.exists() || pdfFile.length() == 0L) return@withContext null
+                var pfd: ParcelFileDescriptor? = null
+                var renderer: PdfRenderer? = null
+                try {
+                    pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                    renderer = PdfRenderer(pfd)
+                    val total = renderer.pageCount
+                    val safeIdx = currentPageIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
+                    val bmp = if (total > 0) {
+                        renderer.openPage(safeIdx).use { page ->
+                            val scale = 1.5f
+                            val width = (page.width * scale).toInt().coerceAtLeast(1)
+                            val height = (page.height * scale).toInt().coerceAtLeast(1)
+                            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            bitmap.eraseColor(android.graphics.Color.WHITE)
+                            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            bitmap
+                        }
+                    } else {
+                        null
+                    }
+                    total to bmp
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    try {
+                        renderer?.close()
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        pfd?.close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            val previousBitmap = renderedBitmap
+            if (result != null) {
+                pageCount = result.first
+                renderedBitmap = result.second
+            } else {
+                pageCount = 0
+                renderedBitmap = null
+            }
+            if (previousBitmap != null && previousBitmap !== renderedBitmap && !previousBitmap.isRecycled) {
+                previousBitmap.recycle()
+            }
+        } finally {
+            isLoading = false
+        }
+    }
+
+    val fileReady = pdfFile.exists() && pdfFile.length() > 0L
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -183,24 +203,30 @@ fun PdfPreviewDialog(
                         CircularProgressIndicator(color = Color(0xFFD4AF37))
                     } else {
                         renderedBitmap?.let { bmp ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState()),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "Pagina ${currentPageIndex + 1}",
-                                    contentScale = ContentScale.FillWidth,
+                            if (!bmp.isRecycled) {
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Pagina ${currentPageIndex + 1}",
+                                        contentScale = ContentScale.FillWidth,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(6.dp))
+                                    )
+                                }
                             }
                         } ?: Text(
-                            text = "Impossibile caricare l'anteprima PDF.",
+                            text = if (!fileReady) {
+                                "File PDF non trovato o vuoto:\n${pdfFile.absolutePath}"
+                            } else {
+                                "Impossibile caricare l'anteprima PDF."
+                            },
                             color = Color.White
                         )
                     }
@@ -264,7 +290,7 @@ fun PdfPreviewDialog(
                         ) {
                             OutlinedButton(
                                 onClick = { onPrintClick(pdfFile) },
-                                enabled = !isLoading && pdfFile.exists(),
+                                enabled = !isLoading && fileReady,
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -284,7 +310,7 @@ fun PdfPreviewDialog(
 
                             Button(
                                 onClick = { onShareOrPrintClick(pdfFile) },
-                                enabled = !isLoading && pdfFile.exists(),
+                                enabled = !isLoading && fileReady,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFFD4AF37),
                                     contentColor = Color(0xFF1A1405)
