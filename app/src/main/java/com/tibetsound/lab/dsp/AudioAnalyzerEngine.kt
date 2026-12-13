@@ -121,6 +121,45 @@ class AudioAnalyzerEngine {
         const val SONOGRAM_BINS = 120
         const val SONOGRAM_COLS = 110
         const val SPECTRUM_DISPLAY_POINTS = 320
+
+        private val NOTE_NAMES = arrayOf(
+            "Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"
+        )
+
+        /**
+         * Converte direttamente una frequenza (in Hz) in coppia (Nota+Ottava, scostamento in cents)
+         * rispetto al diapason di riferimento (es. 432.0 Hz o 440.0 Hz).
+         */
+        fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
+            if (freqHz <= 0.0 || a4Ref <= 0.0) return "--" to 0.0
+            val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
+            val midiRounded = midiExact.roundToInt()
+            val cents = (midiExact - midiRounded) * 100.0
+            val noteIndex = ((midiRounded % 12) + 12) % 12
+            val octave = floor(midiRounded / 12.0).toInt() - 1
+            return "${NOTE_NAMES[noteIndex]}$octave" to cents
+        }
+
+        /**
+         * Formatta direttamente una frequenza (in Hz) in nota + scostamento in cents
+         * in base al diapason selezionato (432 Hz o 440 Hz), es. "Fa#5 (+12c)".
+         */
+        fun formatFrequencyAsNote(
+            freqHz: Double,
+            tuning: TuningReference = TuningReference.HZ_432,
+            includeCents: Boolean = true
+        ): String {
+            if (freqHz <= 0.0) return "--"
+            val (note, cents) = frequencyToNoteAndCents(freqHz, tuning.a4Hz)
+            if (note == "--") return "--"
+            return if (includeCents) {
+                val centsRounded = cents.roundToInt()
+                val centsText = if (centsRounded == 0) "0c" else String.format(Locale.US, "%+dc", centsRounded)
+                "$note ($centsText)"
+            } else {
+                note
+            }
+        }
     }
 
     private val _liveTelemetry = MutableStateFlow(LiveVisualTelemetry())
@@ -390,7 +429,6 @@ class AudioAnalyzerEngine {
         }
         val peakAbsDb = 20.0 * log10(maxOf(maxRms, 1e-6))
 
-        // Finestra di analisi ad alta risoluzione (65536 campioni = ~1.48s) centrata sul cuore del sustain
         val preferredStart = (peakFrame * hop) + (SAMPLE_RATE * 0.45).toInt()
         val sustainStartSample = when {
             signal.size <= OFFLINE_FFT_SIZE -> 0
@@ -457,7 +495,6 @@ class AudioAnalyzerEngine {
         val buzzDetected = hnrDb < 14.0 && flatness > 0.18
         val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
 
-        // Spettro definitivo ad alta risoluzione direttamente dallo spettro 65536 FFT compensato
         val finalSpectrumPts = buildHighResLogSpectrumFromMag(
             mag = magSpectrum,
             binHz = binHz,
@@ -562,7 +599,6 @@ class AudioAnalyzerEngine {
                 }
                 peakInBin
             } else {
-                // Interpolazione lineare tra bin adiacenti alle basse frequenze per una curva fluida e precisa
                 val exactBin = (fCenter / binHz).coerceIn(1.0, (mag.size - 2).toDouble())
                 val b0 = exactBin.toInt()
                 val frac = exactBin - b0
@@ -1285,17 +1321,6 @@ class AudioAnalyzerEngine {
         val denom = (y0 - 2.0 * y1 + y2)
         val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
         return (bestBin + delta) * binHz
-    }
-
-    private fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
-        if (freqHz <= 0.0) return "--" to 0.0
-        val noteNames = arrayOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
-        val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
-        val midiRounded = midiExact.roundToInt()
-        val cents = (midiExact - midiRounded) * 100.0
-        val noteIndex = ((midiRounded % 12) + 12) % 12
-        val octave = (midiRounded / 12) - 1
-        return "${noteNames[noteIndex]}$octave" to cents
     }
 
     private fun writeWavFile(file: File, samples: FloatArray, sampleRate: Int) {
