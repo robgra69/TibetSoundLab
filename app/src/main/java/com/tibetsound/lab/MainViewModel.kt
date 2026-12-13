@@ -1,6 +1,7 @@
 package com.tibetsound.lab
 
 import android.app.Application
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -105,6 +106,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedBowlForReport = MutableStateFlow<SingingBowlEntity?>(null)
     val selectedBowlForReport: StateFlow<SingingBowlEntity?> = _selectedBowlForReport
+
+    private val _editingBowlId = MutableStateFlow<Long?>(null)
+    val editingBowlId: StateFlow<Long?> = _editingBowlId
 
     private val _pairComparison = MutableStateFlow<PairCompatibilityResult?>(null)
     val pairComparison: StateFlow<PairCompatibilityResult?> = _pairComparison
@@ -252,8 +256,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _latestAnalysis.value = null
         _latestQualityReport.value = null
         _selectedBowlForReport.value = null
+        _editingBowlId.value = null
         lastSessionDurationSec = _testDurationSec.value.toDouble()
         _statusMessage.value = "Sessione azzerata: pronto per una nuova rilevazione."
+    }
+
+    fun beginEditingExistingBowl(bowl: SingingBowlEntity, mode: ExcitationMode? = null) {
+        _editingBowlId.value = bowl.id
+        selectBowl(bowl)
+        if (mode != null) {
+            _selectedExcitationMode.value = mode
+        }
+        _statusMessage.value = "Modifica attiva su ${bowl.name} (${bowl.catalogCode}): esegui un nuovo rilevamento o aggiorna i dati e archivia."
+    }
+
+    fun recordNewMeasurementForCurrentBowl(mode: ExcitationMode, onCompleted: () -> Unit = {}) {
+        if (_isRecording.value) return
+        _selectedExcitationMode.value = mode
+        startRecordingAnalysis(onCompleted = onCompleted)
     }
 
     fun calibrateEnvironment() {
@@ -264,6 +284,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _noiseFloorDb.value = db
                 analyzer.setNoiseFloorDb(db)
                 _statusMessage.value = "Rumore ambientale calibrato: ${String.format(Locale.US, "%.1f", db)} dBFS"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore calibrazione ambientale: ${e.message}"
             } finally {
                 _isCalibrating.value = false
             }
@@ -286,6 +308,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val duration = if (isManual) 3600 else _testDurationSec.value
             val strictness = _evaluationStrictness.value
             val startTimeMs = System.currentTimeMillis()
+
+            val currentBowl = _selectedBowlForReport.value
+            val diam = currentBowl?.diameterMm ?: 210.0
+            val weight = currentBowl?.weightGrams ?: 1100.0
+            val craft = currentBowl?.craftsmanshipType ?: CraftsmanshipType.HAND_HAMMERED
+            val alloy = currentBowl?.alloyType ?: AlloyType.SEVEN_METALS_BRONZE
+            val height = currentBowl?.heightMm ?: (diam * 0.45)
+            val rim = currentBowl?.rimThicknessMm ?: 3.5
 
             if (autoStopEnabled) {
                 startAutoThresholdWatcher(thresholdDb = thresholdDb, holdSec = holdSec)
@@ -312,10 +342,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val report = QualityScorer.evaluate(
                     acoustic = result,
-                    diameterMm = 210.0,
-                    weightGrams = 1100.0,
-                    craftsmanship = CraftsmanshipType.HAND_HAMMERED,
-                    alloy = AlloyType.SEVEN_METALS_BRONZE,
+                    diameterMm = diam,
+                    weightGrams = weight,
+                    craftsmanship = craft,
+                    alloy = alloy,
+                    heightMm = height,
+                    rimThicknessMm = rim,
                     strictness = strictness,
                     sessionDurationSec = actualElapsedSec
                 )
@@ -421,9 +453,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val strictness = _evaluationStrictness.value
         val sessionSec = lastSessionDurationSec
+        val targetId = _editingBowlId.value ?: _selectedBowlForReport.value?.id
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val allBowls = dao.getAllBowlsSnapshot()
+                val existingBowl = targetId?.let { id -> allBowls.firstOrNull { it.id == id } }
+
                 val report = QualityScorer.evaluate(
                     acoustic = primary,
                     diameterMm = diameterMm,
@@ -448,16 +484,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updateCombinedEvaluationIfReady()
 
                 val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
-                val count = dao.getAllBowlsSnapshot().size + 1
-                val code = "TSL-2026-%03d".format(count)
+                val code = existingBowl?.catalogCode ?: "TSL-2026-%03d".format(allBowls.size + 1)
                 val resolvedEra = if (era.isBlank()) {
                     if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
                 } else era
 
+                val resolvedPercAc = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else existingBowl?.percussionAnalysis
+                val resolvedRimAc = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else existingBowl?.rimmingAnalysis
+
                 val entity = SingingBowlEntity(
+                    id = existingBowl?.id ?: 0L,
                     catalogCode = code,
-                    name = name.ifBlank { "${typology.label} $code" },
-                    createdAtTimestamp = System.currentTimeMillis(),
+                    name = name.ifBlank { existingBowl?.name ?: "${typology.label} $code" },
+                    createdAtTimestamp = existingBowl?.createdAtTimestamp ?: System.currentTimeMillis(),
                     diameterMm = diameterMm,
                     heightMm = heightMm,
                     weightGrams = weightGrams,
@@ -466,25 +505,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ageCategory = ageCategory,
                     alloyType = alloy,
                     craftsmanshipType = craftsmanship,
-                    originRegion = origin.ifBlank { "Nepal / Himalaya" },
+                    originRegion = origin.ifBlank { existingBowl?.originRegion ?: "Nepal / Himalaya" },
                     estimatedEra = resolvedEra,
                     purchasePriceEur = purchasePrice,
                     estimatedValueEur = estimatedValue,
                     conditionNotes = notes,
                     usageCategory = category,
-                    photoPaths = emptyList(),
-                    percussionWavPath = perc?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary.wavFilePath else null,
-                    rimmingWavPath = rim?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary.wavFilePath else null,
-                    percussionAnalysis = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else null,
-                    rimmingAnalysis = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else null,
+                    photoPaths = existingBowl?.photoPaths ?: emptyList(),
+                    percussionWavPath = resolvedPercAc?.wavFilePath ?: existingBowl?.percussionWavPath,
+                    rimmingWavPath = resolvedRimAc?.wavFilePath ?: existingBowl?.rimmingWavPath,
+                    percussionAnalysis = resolvedPercAc,
+                    rimmingAnalysis = resolvedRimAc,
                     qualityReport = report,
                     totalQualityScore = finalScore
                 )
                 val id = dao.insertOrUpdate(entity)
-                val savedEntity = entity.copy(id = id)
+                val savedEntity = entity.copy(id = if (id > 0L) id else (existingBowl?.id ?: 0L))
                 _selectedBowlForReport.value = savedEntity
+                _editingBowlId.value = savedEntity.id
                 _savedBowlEvent.tryEmit(savedEntity)
-                _statusMessage.value = "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
+                _statusMessage.value = if (existingBowl != null) {
+                    "Campana ${savedEntity.name} aggiornata ($code)"
+                } else {
+                    "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
+                }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore archiviazione campana: ${e.message}"
             }
@@ -492,6 +536,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reanalyzeExistingBowl(bowl: SingingBowlEntity) {
+        _editingBowlId.value = bowl.id
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val tuning = _preferredTuning.value
@@ -615,6 +660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectBowl(bowl: SingingBowlEntity) {
         _selectedBowlForReport.value = bowl
+        _editingBowlId.value = bowl.id
         val strictness = _evaluationStrictness.value
         val sessionSec = lastSessionDurationSec
         val pAc = bowl.percussionAnalysis
@@ -869,7 +915,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, subject)
-                clipData = android.content.ClipData.newRawUri(subject, uri)
+                clipData = ClipData.newRawUri(subject, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val chooser = Intent.createChooser(intent, subject).apply {
