@@ -66,7 +66,7 @@ fun AnalyzerScreen(
     onStrictnessChange: (EvaluationStrictness) -> Unit,
     onDurationChange: (Int) -> Unit,
     onManualDurationChange: (Boolean) -> Unit = {},
-    onAutoStopOnMinThresholdChange: (Boolean) -> Unit = {},
+    onAutoStopMinThresholdChange: (Boolean) -> Unit = {},
     onMinThresholdConfigChange: (Double, Double) -> Unit = { _, _ -> },
     onCyclesChange: (Int) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
@@ -492,7 +492,6 @@ fun RealTimeChartsDashboard(
                     }
                 }
 
-                // Etichette dei picchi modali (F0, F1, F2) su righe/colonne ordinate
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -522,7 +521,6 @@ fun RealTimeChartsDashboard(
                     modifier = Modifier.fillMaxWidth().height(155.dp)
                 )
 
-                // Etichette asse frequenze (asse X logaritmico 35 Hz - 6.5 kHz)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
