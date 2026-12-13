@@ -121,6 +121,7 @@ private fun TibetSoundRootApp(
     val selectedMode by vm.selectedExcitationMode.collectAsState()
     val preferredTuning by vm.preferredTuning.collectAsState()
     val strictness by vm.evaluationStrictness.collectAsState()
+    val selectedCertificateTemplate by vm.selectedCertificateTemplate.collectAsState()
     val testDurationSec by vm.testDurationSec.collectAsState()
     val manualDurationEnabled by vm.manualDurationEnabled.collectAsState()
     val autoStopOnMinThreshold by vm.autoStopOnMinThreshold.collectAsState()
@@ -147,6 +148,7 @@ private fun TibetSoundRootApp(
 
     var currentTab by remember { mutableStateOf(AppTab.ANALYZER) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var reportDisplayMode by remember { mutableStateOf<ExcitationMode?>(null) }
 
     val activity = context as? ComponentActivity
     DisposableEffect(keepScreenOn, activity) {
@@ -276,16 +278,28 @@ private fun TibetSoundRootApp(
                         onCalibrateClick = { vm.calibrateEnvironment() },
                         onRecordClick = { startRecordingWithPermissionCheck() },
                         onStopEarlyClick = { vm.stopRecordingEarly() },
-                        onResetSessionClick = { vm.resetSessionMeasurements() },
-                        onOpenReportClick = { currentTab = AppTab.REPORT }
+                        onResetSessionClick = {
+                            reportDisplayMode = null
+                            vm.resetSessionMeasurements()
+                        },
+                        onOpenReportClick = { currentTab = AppTab.REPORT },
+                        onArchiveBowlClick = { showSaveDialog = true }
                     )
                 }
 
                 AppTab.REPORT -> {
-                    val activeAnalysis = selectedBowl?.percussionAnalysis
+                    val chosenPair = when (reportDisplayMode) {
+                        ExcitationMode.PERCUSSION -> percussionSession
+                        ExcitationMode.RIMMING -> rimmingSession
+                        null -> null
+                    }
+                    val activeAnalysis = chosenPair?.first
+                        ?: selectedBowl?.percussionAnalysis
                         ?: selectedBowl?.rimmingAnalysis
                         ?: latestAnalysis
-                    val activeReport = selectedBowl?.qualityReport ?: latestQualityReport
+                    val activeReport = chosenPair?.second
+                        ?: selectedBowl?.qualityReport
+                        ?: latestQualityReport
 
                     if (activeAnalysis != null && activeReport != null) {
                         AcousticReportScreen(
@@ -299,29 +313,18 @@ private fun TibetSoundRootApp(
                             oscilloscopeCycles = oscilloscopeCycles,
                             onCyclesChange = { vm.setOscilloscopeCycles(it) },
                             onSelectModeReport = { mode ->
-                                if (mode == ExcitationMode.PERCUSSION) {
-                                    percussionSession?.let { (ac, rep) ->
-                                        vm.selectBowl(
-                                            selectedBowl?.copy(percussionAnalysis = ac, qualityReport = rep)
-                                                ?: return@let
-                                        )
-                                    }
-                                } else {
-                                    rimmingSession?.let { (ac, rep) ->
-                                        vm.selectBowl(
-                                            selectedBowl?.copy(rimmingAnalysis = ac, qualityReport = rep)
-                                                ?: return@let
-                                        )
-                                    }
-                                }
+                                reportDisplayMode = mode
                             },
+                            selectedCertificateTemplate = selectedCertificateTemplate,
+                            onCertificateTemplateChange = { vm.setCertificateTemplate(it) },
                             onExportPdfClick = {
                                 if (selectedBowl != null) {
                                     vm.previewCertificatePdf(selectedBowl!!)
                                 } else {
                                     vm.previewCurrentSessionCertificatePdf()
                                 }
-                            }
+                            },
+                            onArchiveBowlClick = { showSaveDialog = true }
                         )
                     } else {
                         EmptyPlaceholderScreen(
@@ -335,10 +338,12 @@ private fun TibetSoundRootApp(
                     CatalogScreen(
                         bowls = bowls,
                         onSelectBowl = { bowl ->
+                            reportDisplayMode = null
                             vm.selectBowl(bowl)
                             currentTab = AppTab.REPORT
                         },
                         onReanalyzeBowl = { bowl ->
+                            reportDisplayMode = null
                             vm.reanalyzeExistingBowl(bowl)
                             currentTab = AppTab.REPORT
                         },
