@@ -20,7 +20,7 @@ object PdfCertificateGenerator {
 
     private const val PAGE_WIDTH = 595
     private const val PAGE_HEIGHT = 842
-    private const val MARGIN = 26f
+    private const val MARGIN = 24f
 
     private class PdfStyles {
         val primaryColor = Color.rgb(22, 32, 42)
@@ -40,25 +40,25 @@ object PdfCertificateGenerator {
 
         val titleTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 11f
+            textSize = 10.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.LTGRAY
-            textSize = 7.4f
+            textSize = 7.3f
         }
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = primaryColor
-            textSize = 8.0f
+            textSize = 7.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(45, 45, 45)
-            textSize = 6.9f
+            textSize = 6.7f
         }
         val boldBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(25, 25, 25)
-            textSize = 7.1f
+            textSize = 6.9f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
@@ -77,24 +77,24 @@ object PdfCertificateGenerator {
         val canvas = page.canvas
 
         // 1. Header
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 40f, styles.headerPaint)
-        canvas.drawRect(0f, 40f, PAGE_WIDTH.toFloat(), 42.2f, styles.goldPaint)
-        canvas.drawText(headerTitle, MARGIN, 17.5f, styles.titleTextPaint)
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 36f, styles.headerPaint)
+        canvas.drawRect(0f, 36f, PAGE_WIDTH.toFloat(), 38f, styles.goldPaint)
+        canvas.drawText(headerTitle, MARGIN, 16f, styles.titleTextPaint)
         val metaLine = "Codice: " + bowl.catalogCode +
             "   |   Tipologia: " + bowl.bowlTypology.label + " (" + bowl.ageCategory.label + ")" +
             "   |   Data: " + dateStr + "   |   Diapason: 432 Hz / 440 Hz"
-        canvas.drawText(metaLine, MARGIN, 31.5f, styles.metaPaint)
+        canvas.drawText(metaLine, MARGIN, 29f, styles.metaPaint)
 
-        var currentY = 48f
+        var currentY = 43f
 
         // 2. Scheda Tecnica e Organologica
-        val cardHeight = 76f
+        val cardHeight = 68f
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + cardHeight, 4f, 4f, styles.bgPaint)
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + cardHeight, 4f, 4f, styles.borderPaint)
 
-        val photoBoxSize = 62f
-        val photoLeft = MARGIN + 7f
-        val photoTop = currentY + 7f
+        val photoBoxSize = 56f
+        val photoLeft = MARGIN + 6f
+        val photoTop = currentY + 6f
         val photoFile = bowl.photoPaths.firstOrNull()?.let { File(it) }
         if (photoFile != null && photoFile.exists()) {
             val bitmap = BitmapFactory.decodeFile(photoFile.absolutePath)
@@ -105,43 +105,43 @@ object PdfCertificateGenerator {
             }
         } else {
             canvas.drawRect(photoLeft, photoTop, photoLeft + photoBoxSize, photoTop + photoBoxSize, styles.borderPaint)
-            canvas.drawText(bowl.bowlTypology.label.take(12), photoLeft + 8f, photoTop + 30f, styles.boldBodyPaint)
-            canvas.drawText("(" + bowl.ageCategory.label.take(12) + ")", photoLeft + 7f, photoTop + 40f, styles.bodyPaint)
+            canvas.drawText(bowl.bowlTypology.label.take(12), photoLeft + 6f, photoTop + 26f, styles.boldBodyPaint)
+            canvas.drawText("(" + bowl.ageCategory.label.take(12) + ")", photoLeft + 5f, photoTop + 36f, styles.bodyPaint)
         }
 
-        val infoX = photoLeft + photoBoxSize + 11f
-        var infoY = currentY + 12f
+        val infoX = photoLeft + photoBoxSize + 10f
+        var infoY = currentY + 11f
         canvas.drawText("SCHEDA TECNICA E ORGANOLOGICA", infoX, infoY, styles.subHeaderPaint)
-        infoY += 10f
+        infoY += 9.5f
         canvas.drawText(
             "Denominazione: " + bowl.name + "  [" + bowl.bowlTypology.label + " • " + bowl.ageCategory.label + "]",
             infoX, infoY, styles.boldBodyPaint
         )
-        infoY += 9.5f
+        infoY += 8.8f
         canvas.drawText(
             "Origine / Epoca: " + bowl.originRegion + " (" + bowl.estimatedEra + ")   |   Lega: " + bowl.alloyType.label,
             infoX, infoY, styles.bodyPaint
         )
-        infoY += 9.5f
+        infoY += 8.8f
         canvas.drawText("Lavorazione: " + bowl.craftsmanshipType.label, infoX, infoY, styles.bodyPaint)
-        infoY += 9.5f
+        infoY += 8.8f
         val dimText = String.format(
             Locale.US,
             "Dimensioni: Ø %.1f mm | H %.1f mm | Bordo %.1f mm | Peso %.0f g",
             bowl.diameterMm, bowl.heightMm, bowl.rimThicknessMm, bowl.weightGrams
         )
         canvas.drawText(dimText, infoX, infoY, styles.bodyPaint)
-        infoY += 9.5f
+        infoY += 8.8f
         val destText = "Destinazione: " + bowl.usageCategory.label +
             "   |   Valutazione: € " + String.format(Locale.US, "%.2f", bowl.estimatedValueEur)
         canvas.drawText(destText, infoX, infoY, styles.boldBodyPaint)
 
-        currentY += cardHeight + 7f
+        currentY += cardHeight + 6f
 
-        // 3. Blocco A) Percussione (Tabella a sinistra, Grafici con FFT Log 40-1200 Hz a destra)
+        // 3. Blocco A) Percussione
         val perc = bowl.percussionAnalysis
         if (perc != null) {
-            currentY = drawSideBySideAnalysisBlock(
+            currentY = drawDetailedAnalysisSection(
                 canvas = canvas,
                 styles = styles,
                 ac = perc,
@@ -151,10 +151,10 @@ object PdfCertificateGenerator {
             )
         }
 
-        // 4. Blocco B) Sfregamento / Rimming (Tabella a sinistra, Grafici con FFT Log 40-1200 Hz a destra)
+        // 4. Blocco B) Sfregamento / Rimming
         val rim = bowl.rimmingAnalysis
         if (rim != null) {
-            currentY = drawSideBySideAnalysisBlock(
+            currentY = drawDetailedAnalysisSection(
                 canvas = canvas,
                 styles = styles,
                 ac = rim,
@@ -164,17 +164,17 @@ object PdfCertificateGenerator {
             )
         }
 
-        // 5. Due Riquadri: Frequenza Principale (F0) e Frequenza Secondaria (F1) prima della Sezione 3
+        // 5. Riquadri Frequenza Principale (F0) e Frequenza Secondaria (F1) prima della Sezione 3
         val primaryAc = perc ?: rim
         if (primaryAc != null) {
             currentY = drawPrimaryAndSecondaryFrequencyCards(canvas, styles, primaryAc, currentY)
         }
 
-        // 6. Valutazione delle Caratteristiche Principali
+        // 6. Sezione 3: Valutazione delle Caratteristiche Principali
         canvas.drawText("3. VALUTAZIONE DELLE CARATTERISTICHE PRINCIPALI", MARGIN, currentY, styles.subHeaderPaint)
-        currentY += 4f
+        currentY += 3.5f
 
-        val featsHeight = 35f
+        val featsHeight = 32f
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + featsHeight, 4f, 4f, styles.bgPaint)
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + featsHeight, 4f, 4f, styles.borderPaint)
 
@@ -188,65 +188,62 @@ object PdfCertificateGenerator {
             Triple("Purezza Timbrica & Lega", bowl.qualityReport.acousticSubScore, "Lega tradizionale, priva di fruscii o crepe")
         )
 
-        val featTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.7f }
+        val featTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.6f }
         val featValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 9.0f
+            textSize = 8.6f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val featDescPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(90, 95, 100)
-            textSize = 5.1f
+            textSize = 5.0f
         }
 
         featuresList.forEachIndexed { idx, item ->
-            val fTitle = item.first
-            val fScore = item.second
-            val fDesc = item.third
             val fx = MARGIN + idx * (featCardW + 5f)
-            canvas.drawRoundRect(fx, currentY + 2.5f, fx + featCardW, currentY + featsHeight - 2.5f, 3f, 3f, styles.bgPaint)
-            canvas.drawRoundRect(fx, currentY + 2.5f, fx + featCardW, currentY + featsHeight - 2.5f, 3f, 3f, styles.borderPaint)
+            canvas.drawRoundRect(fx, currentY + 2f, fx + featCardW, currentY + featsHeight - 2f, 3f, 3f, styles.bgPaint)
+            canvas.drawRoundRect(fx, currentY + 2f, fx + featCardW, currentY + featsHeight - 2f, 3f, 3f, styles.borderPaint)
 
-            canvas.drawText(fTitle, fx + 5f, currentY + 10f, featTitlePaint)
+            canvas.drawText(item.first, fx + 5f, currentY + 9.2f, featTitlePaint)
             featValuePaint.color = when (idx) {
                 0 -> styles.tealColor
                 1 -> styles.primaryColor
                 2 -> styles.indigoColor
                 else -> styles.accentGold
             }
-            canvas.drawText(fScore.toString() + "/100", fx + 5f, currentY + 20.5f, featValuePaint)
-            canvas.drawText(fDesc, fx + 5f, currentY + 28.5f, featDescPaint)
+            canvas.drawText(item.second.toString() + "/100", fx + 5f, currentY + 19f, featValuePaint)
+            canvas.drawText(item.third, fx + 5f, currentY + 26.5f, featDescPaint)
         }
 
-        currentY += featsHeight + 6.5f
+        currentY += featsHeight + 5f
 
-        // 7. Giudizio Combinato / Finale (posizionato in basso prima del footer)
-        val footerY = PAGE_HEIGHT - 22f
-        val qBoxHeight = (footerY - 6f - currentY).coerceIn(54f, 64f)
+        // 7. Giudizio Combinato / Finale in basso prima del footer
+        val footerY = PAGE_HEIGHT - 19f
+        val qBoxHeight = (footerY - 4f - currentY).coerceIn(50f, 62f)
 
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + qBoxHeight, 4f, 4f, styles.bgPaint)
         canvas.drawRoundRect(MARGIN, currentY, PAGE_WIDTH - MARGIN, currentY + qBoxHeight, 4f, 4f, styles.borderPaint)
 
         val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.primaryColor; style = Paint.Style.FILL }
-        canvas.drawRoundRect(MARGIN + 6f, currentY + 5f, MARGIN + 78f, currentY + qBoxHeight - 5f, 4f, 4f, badgePaint)
+        canvas.drawRoundRect(MARGIN + 6f, currentY + 4.5f, MARGIN + 76f, currentY + qBoxHeight - 4.5f, 4f, 4f, badgePaint)
 
         val bigScorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE; textSize = 14.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = Color.WHITE; textSize = 14f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(bowl.totalQualityScore.toString() + "/100", MARGIN + 12f, currentY + 24f, bigScorePaint)
+        canvas.drawText(bowl.totalQualityScore.toString() + "/100", MARGIN + 12f, currentY + 22f, bigScorePaint)
 
-        val labelIndexPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.LTGRAY; textSize = 5.8f }
-        canvas.drawText("QUALITY INDEX", MARGIN + 13f, currentY + 34f, labelIndexPaint)
+        val labelIndexPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.LTGRAY; textSize = 5.6f }
+        canvas.drawText("QUALITY INDEX", MARGIN + 13f, currentY + 32f, labelIndexPaint)
 
         val labelCombPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = styles.accentGold; textSize = 5.4f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = styles.accentGold; textSize = 5.3f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText(if (perc != null && rim != null) "COMBINATO" else "SINGOLO", MARGIN + 18f, currentY + 43f, labelCombPaint)
+        canvas.drawText(if (perc != null && rim != null) "COMBINATO" else "SINGOLO", MARGIN + 18f, currentY + 40.5f, labelCombPaint)
 
-        val diagX = MARGIN + 86f
+        val diagX = MARGIN + 84f
         val combinedTag = if (perc != null && rim != null) "COMBINATO: " else "FINALE: "
         canvas.drawText(
             "GIUDIZIO " + combinedTag + bowl.qualityReport.qualityTier.uppercase(Locale.ITALY),
-            diagX, currentY + 13f, styles.subHeaderPaint
+            diagX, currentY + 12f, styles.subHeaderPaint
         )
 
         val subScoresText = if (perc != null && rim != null && perc.fundamentalHz > 0.0 && rim.fundamentalHz > 0.0) {
@@ -267,10 +264,10 @@ object PdfCertificateGenerator {
                 bowl.qualityReport.pitchStabilityScore
             )
         }
-        val subScorePaint = Paint(styles.boldBodyPaint).apply { textSize = 6.6f }
-        canvas.drawText(subScoresText, diagX, currentY + 22f, subScorePaint)
+        val subScorePaint = Paint(styles.boldBodyPaint).apply { textSize = 6.4f }
+        canvas.drawText(subScoresText, diagX, currentY + 20.5f, subScorePaint)
 
-        val textPaint = TextPaint(styles.bodyPaint).apply { textSize = 6.3f }
+        val textPaint = TextPaint(styles.bodyPaint).apply { textSize = 6.1f }
         val availableTextWidth = (PAGE_WIDTH - MARGIN - diagX - 6f).toInt()
         val staticLayout = StaticLayout.Builder.obtain(
             bowl.qualityReport.fullDiagnosisItalian,
@@ -281,14 +278,14 @@ object PdfCertificateGenerator {
         ).setAlignment(Layout.Alignment.ALIGN_NORMAL).setMaxLines(3).build()
 
         canvas.save()
-        canvas.translate(diagX, currentY + 26.5f)
+        canvas.translate(diagX, currentY + 24.5f)
         staticLayout.draw(canvas)
         canvas.restore()
 
         // 8. Footer
         canvas.drawLine(MARGIN, footerY, PAGE_WIDTH - MARGIN, footerY, styles.borderPaint)
-        canvas.drawText("TibetSound Lab — Progettato e realizzato da Roberto Grasso", MARGIN, footerY + 10f, styles.bodyPaint)
-        canvas.drawText("Timbro e Firma: ___________________________", PAGE_WIDTH - MARGIN - 175f, footerY + 10f, styles.bodyPaint)
+        canvas.drawText("TibetSound Lab — Progettato e realizzato da Roberto Grasso", MARGIN, footerY + 9f, styles.bodyPaint)
+        canvas.drawText("Timbro e Firma: ___________________________", PAGE_WIDTH - MARGIN - 175f, footerY + 9f, styles.bodyPaint)
 
         pdfDocument.finishPage(page)
         FileOutputStream(outputPdfFile).use { out ->
@@ -299,11 +296,14 @@ object PdfCertificateGenerator {
     }
 
     /**
-     * Disegna la sezione di analisi acustica con:
-     * - Sinistra: Tabella modale (4 parziali) + riga sintetizzata dei parametri ISO / Schroeder / Wha-Wha
-     * - Destra: Spettro FFT con scala logaritmica 40 Hz - 1.200 Hz (sopra) + Curva Sustain e Forma d'Onda (sotto)
+     * Disegna la sezione di analisi acustica identica alla demo approvata:
+     * - Colonna Sinistra: Scheda metriche descrittive su 5 righe + Tabella Modale (P1..P4)
+     * - Colonna Destra: 3 grafici impilati verticalmente a larghezza piena:
+     *   1) SPETTRO FFT (Log: 40 Hz - 1200 Hz) con tacche 40, 100, 200, 500, 1200 e marcatori F0/F1
+     *   2) CURVA SUSTAIN (dB / SCHROEDER)
+     *   3) FORMA D'ONDA (3 CICLI LOCKED)
      */
-    private fun drawSideBySideAnalysisBlock(
+    private fun drawDetailedAnalysisSection(
         canvas: Canvas,
         styles: PdfStyles,
         ac: AcousticAnalysisResult,
@@ -313,41 +313,98 @@ object PdfCertificateGenerator {
     ): Float {
         var cy = startY
         canvas.drawText(title, MARGIN, cy, styles.subHeaderPaint)
-        cy += 4.5f
+        cy += 4f
 
         val totalW = PAGE_WIDTH - 2 * MARGIN
         val gap = 8f
-        val leftW = totalW * 0.545f
+        val leftW = totalW * 0.565f
         val rightW = totalW - leftW - gap
         val leftX = MARGIN
         val rightX = MARGIN + leftW + gap
 
-        // --- COLONNA SINISTRA: TABELLA MODALE + METRICHE ---
-        val thH = 12f
-        val rowH = 12.5f
+        // --- COLONNA SINISTRA: 1) SCHEDA METRICHE (5 RIGHE) + 2) TABELLA MODALE ---
+        val metricsBoxH = 54f
+        canvas.drawRoundRect(leftX, cy, leftX + leftW, cy + metricsBoxH, 3f, 3f, styles.bgPaint)
+        canvas.drawRoundRect(leftX, cy, leftX + leftW, cy + metricsBoxH, 3f, 3f, styles.borderPaint)
+
+        val mBold = Paint(styles.boldBodyPaint).apply { textSize = 5.7f }
+        val mText = Paint(styles.bodyPaint).apply { textSize = 5.6f }
+        val mAccent = Paint(styles.boldBodyPaint).apply { textSize = 5.7f; color = accentColor }
+
+        val c1X = leftX + 5f
+        val c2X = leftX + leftW * 0.49f
+        var my = cy + 9f
+        val lineStep = 9.2f
+
+        // Riga 1
+        val secStr = if (ac.secondaryHz > 0.0) String.format(Locale.US, "%.1f Hz", ac.secondaryHz) else "--"
+        canvas.drawText(String.format(Locale.US, "Base F0: %.2f Hz  |  2ª: %s", ac.fundamentalHz, secStr), c1X, my, mAccent)
+        canvas.drawText(String.format(Locale.US, "Sustain ISO T20 / RT60: %.1f s / %.1f s", ac.sustainT20Sec, ac.sustainRt60Sec), c2X, my, mText)
+        my += lineStep
+
+        // Riga 2
+        canvas.drawText(String.format(Locale.US, "Intonazione 432 Hz: %s (%+.1f cents)", ac.noteName432, ac.centsDeviation432), c1X, my, mBold)
+        canvas.drawText(String.format(Locale.US, "Intonazione 440 Hz: %s (%+.1f cents)", ac.noteName440, ac.centsDeviation440), c2X, my, mText)
+        my += lineStep
+
+        // Riga 3
+        canvas.drawText(
+            String.format(Locale.US, "Wha-Wha: %.2f Hz (Prof. %.0f%%)  |  Stabilità: ±%.1fc", ac.beatFrequencyHz, ac.beatModulationDepthPercent, ac.fundamentalStabilityCents),
+            c1X, my, mText
+        )
+        canvas.drawText(
+            String.format(Locale.US, "Schroeder EDT: %.1f s  |  Sustain Sel.: %.2fx", ac.schroederEdtSec, ac.selectiveSustainRatio),
+            c2X, my, mText
+        )
+        my += lineStep
+
+        // Riga 4
+        canvas.drawText(
+            String.format(Locale.US, "Consonanza: %d/100  |  Profondità: %d/100", ac.modalConsonanceIndex.toInt(), ac.soundDepthIndex.toInt()),
+            c1X, my, mBold
+        )
+        canvas.drawText(
+            String.format(
+                Locale.US,
+                "HNR: %.1f dB | Bande: Sub %.0f%% | Corpo %.0f%% | Acuti %.0f%%",
+                ac.harmonicToNoiseRatioDb,
+                ac.bandBalance.subWarmthPercent,
+                ac.bandBalance.bodyMidPercent,
+                ac.bandBalance.shimmerHighPercent
+            ),
+            c2X, my, mText
+        )
+        my += lineStep
+
+        // Riga 5: Profilo Timbrico
+        canvas.drawText("Profilo Timbrico: " + ac.timbralProfileLabel, c1X, my, mBold)
+
+        // Tabella Modale sotto la scheda metriche
+        val tableTopY = cy + metricsBoxH + 3.5f
+        val thH = 11.5f
+        val rowH = 12.2f
         val tableH = thH + 4 * rowH
-        val summaryStripH = 15f
-        val blockH = tableH + 3f + summaryStripH
+        val totalSectionH = metricsBoxH + 3.5f + tableH
 
         val headerFill = Paint().apply { color = accentColor; style = Paint.Style.FILL }
-        canvas.drawRect(leftX, cy, leftX + leftW, cy + thH, headerFill)
+        canvas.drawRect(leftX, tableTopY, leftX + leftW, tableTopY + thH, headerFill)
 
-        val headers = listOf("#", "Modo", "Freq(Hz)", "Rapp.", "Amp.", "Nota432", "Nota440", "Batt.", "RT60")
-        val colOffsets = floatArrayOf(0f, 15f, 68f, 106f, 133f, 165f, 212f, 258f, 286f)
+        val headers = listOf("#", "Modo", "Freq (Hz)", "Rapp.", "Amp.", "Nota 432", "Nota 440", "Batt.", "RT60")
+        val colOffsets = floatArrayOf(0f, 16f, 66f, 106f, 134f, 168f, 218f, 266f, 294f)
         val thPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 5.4f
+            textSize = 5.3f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         for (c in headers.indices) {
-            canvas.drawText(headers[c], leftX + 2.5f + colOffsets[c], cy + 8.5f, thPaint)
+            canvas.drawText(headers[c], leftX + 2.5f + colOffsets[c], tableTopY + 8.3f, thPaint)
         }
 
-        val rowPaint = Paint(styles.bodyPaint).apply { textSize = 5.3f }
-        val boldRowPaint = Paint(styles.boldBodyPaint).apply { textSize = 5.3f }
+        val rowPaint = Paint(styles.bodyPaint).apply { textSize = 5.2f }
+        val boldRowPaint = Paint(styles.boldBodyPaint).apply { textSize = 5.2f }
         val altRowBg = Paint().apply { color = Color.rgb(250, 251, 252); style = Paint.Style.FILL }
 
-        var ty = cy + thH
+        var ty = tableTopY + thH
         val partialsToDraw = ac.partials.take(4)
         for (idx in 0 until 4) {
             if (idx % 2 == 1) {
@@ -356,7 +413,7 @@ object PdfCertificateGenerator {
             canvas.drawRect(leftX, ty, leftX + leftW, ty + rowH, styles.borderPaint)
             if (idx < partialsToDraw.size) {
                 val p = partialsToDraw[idx]
-                val shortMode = p.modalLabel.substringBefore(" (").take(11)
+                val shortMode = p.modalLabel.substringBefore(" (").take(10)
                 val beatCell = if (p.beatFrequencyHz != null && (p.beatDepthPercent ?: 0.0) >= 6.0) {
                     String.format(Locale.US, "%.1fHz", p.beatFrequencyHz)
                 } else "-"
@@ -365,10 +422,10 @@ object PdfCertificateGenerator {
                 val rt60Str = p.decayRt60Sec?.let { String.format(Locale.US, "%.1fs", it) } ?: "-"
 
                 val vals = listOf(
-                    p.index.toString(),
+                    "P" + p.index,
                     shortMode,
                     String.format(Locale.US, "%.2f", p.frequencyHz),
-                    String.format(Locale.US, "%.2f", p.ratioToFundamental),
+                    String.format(Locale.US, "%.2fx", p.ratioToFundamental),
                     String.format(Locale.US, "%+.1fdB", p.relativeDb),
                     note432Str,
                     note440Str,
@@ -377,47 +434,35 @@ object PdfCertificateGenerator {
                 )
                 for (c in vals.indices) {
                     val pUse = if (c == 0 || c == 2) boldRowPaint else rowPaint
-                    canvas.drawText(vals[c], leftX + 2.5f + colOffsets[c], ty + 8.6f, pUse)
+                    canvas.drawText(vals[c], leftX + 2.5f + colOffsets[c], ty + 8.5f, pUse)
                 }
             }
             ty += rowH
         }
 
-        // Riga riepilogo acustico sotto la tabella
-        val stripY = ty + 3f
-        canvas.drawRoundRect(leftX, stripY, leftX + leftW, stripY + summaryStripH, 3f, 3f, styles.bgPaint)
-        canvas.drawRoundRect(leftX, stripY, leftX + leftW, stripY + summaryStripH, 3f, 3f, styles.borderPaint)
-        val stripPaint = Paint(styles.bodyPaint).apply { textSize = 5.4f }
-        val summaryLine = String.format(
-            Locale.US,
-            "ISO T20: %.1fs | RT60: %.1fs | EDT: %.1fs | Wha-Wha: %.2fHz (%.0f%%) | HNR: %.1fdB",
-            ac.sustainT20Sec, ac.sustainRt60Sec, ac.schroederEdtSec,
-            ac.beatFrequencyHz, ac.beatModulationDepthPercent, ac.harmonicToNoiseRatioDb
-        )
-        canvas.drawText(summaryLine, leftX + 4f, stripY + 10f, stripPaint)
-
-        // --- COLONNA DESTRA: GRAFICI (SOPRA: FFT LOG 40-1200 Hz, SOTTO: SUSTAIN + FORMA D'ONDA) ---
-        val fftH = 44f
-        val subGraphH = blockH - fftH - 4f
-        val subGap = 4f
-        val subGraphW = (rightW - subGap) / 2f
+        // --- COLONNA DESTRA: 3 GRAFICI IMPILATI VERTICALMENTE A LARGHEZZA PIENA ---
+        val stackGap = 3.5f
+        val fftH = 54f
+        val remainingGraphH = totalSectionH - fftH - 2 * stackGap
+        val schH = remainingGraphH * 0.50f
+        val waveH = remainingGraphH - schH
 
         val graphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 0.9f
+            strokeWidth = 0.95f
         }
 
-        // 1) SPETTRO FFT (Scala Logaritmica 40 Hz - 1.200 Hz)
+        // 1) SPETTRO FFT (Log: 40 Hz - 1200 Hz) in alto
         canvas.drawRoundRect(rightX, cy, rightX + rightW, cy + fftH, 3f, 3f, styles.bgPaint)
         canvas.drawRoundRect(rightX, cy, rightX + rightW, cy + fftH, 3f, 3f, styles.borderPaint)
 
-        val fftTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.4f; color = accentColor }
-        canvas.drawText("SPETTRO FFT (Log: 40 Hz – 1200 Hz)", rightX + 4f, cy + 7f, fftTitlePaint)
+        val fftTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.3f; color = accentColor }
+        canvas.drawText("SPETTRO FFT (Log: 40 Hz – 1200 Hz)", rightX + 4f, cy + 7.2f, fftTitlePaint)
 
         val plotLeft = rightX + 4f
         val plotRight = rightX + rightW - 4f
         val plotWidth = plotRight - plotLeft
-        val plotTop = cy + 10f
+        val plotTop = cy + 10.5f
         val plotBottom = cy + fftH - 8.5f
         val plotHeight = plotBottom - plotTop
 
@@ -426,30 +471,32 @@ object PdfCertificateGenerator {
         val log35 = ln(35.0)
         val log6500 = ln(6500.0)
 
-        // Griglia logaritmica verticale (40 Hz, 100 Hz, 300 Hz, 1000 Hz)
-        val gridFreqs = listOf(40.0 to "40 Hz", 100.0 to "100 Hz", 300.0 to "", 1000.0 to "1000 Hz")
-        val gridLinePaint = Paint().apply { color = Color.rgb(222, 226, 230); strokeWidth = 0.45f }
-        val axisLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 105, 110); textSize = 4.6f }
+        // Tacche logaritmiche: 40, 100, 200, 500, 1200
+        val gridFreqs = listOf(
+            40.0 to "40",
+            100.0 to "100",
+            200.0 to "200",
+            500.0 to "500",
+            1200.0 to "1200"
+        )
+        val gridLinePaint = Paint().apply { color = Color.rgb(220, 224, 228); strokeWidth = 0.45f }
+        val axisLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(95, 100, 105); textSize = 4.6f }
 
         for ((gf, label) in gridFreqs) {
             val normX = ((ln(gf) - log40) / (log1200 - log40)).toFloat().coerceIn(0f, 1f)
             val gx = plotLeft + normX * plotWidth
             canvas.drawLine(gx, plotTop, gx, plotBottom, gridLinePaint)
-            if (label.isNotEmpty()) {
-                val tx = when (gf) {
-                    40.0 -> gx
-                    1000.0 -> gx - 16f
-                    else -> gx - 8f
-                }
-                canvas.drawText(label, tx, cy + fftH - 2f, axisLabelPaint)
+            val tx = when (gf) {
+                40.0 -> gx
+                1200.0 -> gx - 11f
+                else -> gx - 5f
             }
+            canvas.drawText(label, tx, cy + fftH - 2f, axisLabelPaint)
         }
-        canvas.drawText("1200 Hz", plotRight - 17f, cy + fftH - 2f, axisLabelPaint)
 
-        // Curva FFT ricampionata logaritmicamente tra 40 Hz e 1200 Hz
         val pts = ac.spectrumDisplayPoints
         if (pts.size > 1) {
-            val samples = 110
+            val samples = 125
             val path = Path()
             val fillPath = Path()
             fillPath.moveTo(plotLeft, plotBottom)
@@ -457,7 +504,6 @@ object PdfCertificateGenerator {
             for (s in 0..samples) {
                 val u = s.toDouble() / samples.toDouble()
                 val targetLogFreq = log40 + u * (log1200 - log40)
-                // Converte dalla scala logaritmica sorgente (35..6500 Hz) all'indice di spectrumDisplayPoints
                 val srcPos = ((targetLogFreq - log35) / (log6500 - log35)) * (pts.size - 1)
                 val idx0 = srcPos.toInt().coerceIn(0, pts.size - 1)
                 val idx1 = (idx0 + 1).coerceIn(0, pts.size - 1)
@@ -482,7 +528,7 @@ object PdfCertificateGenerator {
         }
 
         // Marcatori F0 e F1 sullo spettro logaritmico
-        val peakMarkerPaint = Paint().apply { color = styles.accentGold; strokeWidth = 0.6f }
+        val peakMarkerPaint = Paint().apply { color = styles.accentGold; strokeWidth = 0.65f }
         val peakTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = styles.warmGoldText
             textSize = 4.6f
@@ -511,20 +557,20 @@ object PdfCertificateGenerator {
             )
         }
 
-        // 2) CURVA SUSTAIN (dB / SCHROEDER) in basso a sinistra del blocco grafici
-        val subY = cy + fftH + 4f
-        canvas.drawRoundRect(rightX, subY, rightX + subGraphW, subY + subGraphH, 3f, 3f, styles.bgPaint)
-        canvas.drawRoundRect(rightX, subY, rightX + subGraphW, subY + subGraphH, 3f, 3f, styles.borderPaint)
-        val schTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 4.7f; color = styles.tealColor }
-        canvas.drawText("CURVA SUSTAIN (SCHROEDER)", rightX + 3f, subY + 6.5f, schTitlePaint)
+        // 2) CURVA SUSTAIN (dB / SCHROEDER) al centro
+        val schY = cy + fftH + stackGap
+        canvas.drawRoundRect(rightX, schY, rightX + rightW, schY + schH, 3f, 3f, styles.bgPaint)
+        canvas.drawRoundRect(rightX, schY, rightX + rightW, schY + schH, 3f, 3f, styles.borderPaint)
+        val schTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.0f; color = styles.tealColor }
+        canvas.drawText("CURVA SUSTAIN (dB / SCHROEDER)", rightX + 4f, schY + 6.8f, schTitlePaint)
 
         val sch = ac.optimalSnapshot.schroederCurveDb.takeIf { it.isNotEmpty() } ?: ac.optimalSnapshot.decayCurveDb
         if (sch.size > 1) {
             val path = Path()
-            val bottomY = subY + subGraphH - 2.5f
-            val topSpan = subGraphH - 10f
+            val bottomY = schY + schH - 2.5f
+            val topSpan = schH - 10f
             for (i in sch.indices) {
-                val px = rightX + 3f + (subGraphW - 6f) * i / (sch.size - 1)
+                val px = rightX + 4f + (rightW - 8f) * i / (sch.size - 1)
                 val norm = (sch[i] + 70f) / 70f
                 val py = bottomY - norm.coerceIn(0f, 1f) * topSpan
                 if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
@@ -533,22 +579,22 @@ object PdfCertificateGenerator {
             canvas.drawPath(path, graphPaint)
         }
 
-        // 3) FORMA D'ONDA (3 CICLI LOCKED) in basso a destra del blocco grafici
-        val waveX = rightX + subGraphW + subGap
-        canvas.drawRoundRect(waveX, subY, waveX + subGraphW, subY + subGraphH, 3f, 3f, styles.bgPaint)
-        canvas.drawRoundRect(waveX, subY, waveX + subGraphW, subY + subGraphH, 3f, 3f, styles.borderPaint)
-        val waveTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 4.7f; color = styles.indigoColor }
-        canvas.drawText("FORMA D'ONDA (3 CICLI)", waveX + 3f, subY + 6.5f, waveTitlePaint)
+        // 3) FORMA D'ONDA (3 CICLI LOCKED) in basso
+        val waveY = schY + schH + stackGap
+        canvas.drawRoundRect(rightX, waveY, rightX + rightW, waveY + waveH, 3f, 3f, styles.bgPaint)
+        canvas.drawRoundRect(rightX, waveY, rightX + rightW, waveY + waveH, 3f, 3f, styles.borderPaint)
+        val waveTitlePaint = Paint(styles.boldBodyPaint).apply { textSize = 5.0f; color = styles.indigoColor }
+        canvas.drawText("FORMA D'ONDA (3 CICLI LOCKED)", rightX + 4f, waveY + 6.8f, waveTitlePaint)
 
         val wave = ac.optimalSnapshot.stabilizedWaveform
         if (wave.size > 1) {
             val path = Path()
-            val midY = subY + 8f + (subGraphH - 10f) / 2f
-            val ampSpan = (subGraphH - 11f) / 2f
+            val midY = waveY + 8.5f + (waveH - 10.5f) / 2f
+            val ampSpan = (waveH - 11.5f) / 2f
             val zeroLinePaint = Paint().apply { color = styles.borderColor; strokeWidth = 0.4f }
-            canvas.drawLine(waveX + 3f, midY, waveX + subGraphW - 3f, midY, zeroLinePaint)
+            canvas.drawLine(rightX + 4f, midY, rightX + rightW - 4f, midY, zeroLinePaint)
             for (i in wave.indices) {
-                val px = waveX + 3f + (subGraphW - 6f) * i / (wave.size - 1)
+                val px = rightX + 4f + (rightW - 8f) * i / (wave.size - 1)
                 val py = midY - wave[i] * ampSpan
                 if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
             }
@@ -556,7 +602,7 @@ object PdfCertificateGenerator {
             canvas.drawPath(path, graphPaint)
         }
 
-        return cy + blockH + 7f
+        return cy + totalSectionH + 6f
     }
 
     /**
@@ -572,7 +618,7 @@ object PdfCertificateGenerator {
         val totalW = PAGE_WIDTH - 2 * MARGIN
         val gap = 10f
         val boxW = (totalW - gap) / 2f
-        val boxH = 54f
+        val boxH = 48f
 
         val goldFill = Paint().apply { color = styles.goldTintBg; style = Paint.Style.FILL }
         val goldStroke = Paint().apply { color = styles.accentGold; style = Paint.Style.STROKE; strokeWidth = 1.0f }
@@ -581,21 +627,21 @@ object PdfCertificateGenerator {
 
         val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = styles.primaryColor
-            textSize = 6.8f
+            textSize = 6.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val hzBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 15.5f
+            textSize = 14f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 6.2f
+            textSize = 5.9f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val descPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(65, 70, 75)
-            textSize = 5.8f
+            textSize = 5.5f
         }
 
         // --- RIQUADRO SINISTRO: FREQUENZA PRINCIPALE (F0) ---
@@ -604,11 +650,11 @@ object PdfCertificateGenerator {
         canvas.drawRoundRect(x1, startY, x1 + boxW, startY + boxH, 5f, 5f, goldStroke)
 
         val title1 = "FREQUENZA PRINCIPALE (F0)"
-        canvas.drawText(title1, x1 + (boxW - labelPaint.measureText(title1)) / 2f, startY + 10.5f, labelPaint)
+        canvas.drawText(title1, x1 + (boxW - labelPaint.measureText(title1)) / 2f, startY + 9.5f, labelPaint)
 
         hzBigPaint.color = styles.warmGoldText
         val f0Text = String.format(Locale.US, "%.2f Hz", ac.fundamentalHz)
-        canvas.drawText(f0Text, x1 + (boxW - hzBigPaint.measureText(f0Text)) / 2f, startY + 26.5f, hzBigPaint)
+        canvas.drawText(f0Text, x1 + (boxW - hzBigPaint.measureText(f0Text)) / 2f, startY + 23.5f, hzBigPaint)
 
         val noteStr = if (ac.preferredReference == TuningReference.HZ_432) {
             String.format(Locale.US, "%s  (432 Hz: %+.1f cents)", ac.noteName432, ac.centsDeviation432)
@@ -618,11 +664,11 @@ object PdfCertificateGenerator {
         val pill1W = pillTextPaint.measureText(noteStr) + 14f
         val pill1Left = x1 + (boxW - pill1W) / 2f
         val pill1Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.accentGold; style = Paint.Style.FILL }
-        canvas.drawRoundRect(pill1Left, startY + 30.5f, pill1Left + pill1W, startY + 40.5f, 3f, 3f, pill1Paint)
-        canvas.drawText(noteStr, pill1Left + 7f, startY + 37.5f, pillTextPaint)
+        canvas.drawRoundRect(pill1Left, startY + 27f, pill1Left + pill1W, startY + 36.5f, 3f, 3f, pill1Paint)
+        canvas.drawText(noteStr, pill1Left + 7f, startY + 33.8f, pillTextPaint)
 
         val desc1 = "Suono di radicamento profondo (Hum), onda fondamentale dominante"
-        canvas.drawText(desc1, x1 + (boxW - descPaint.measureText(desc1)) / 2f, startY + 49f, descPaint)
+        canvas.drawText(desc1, x1 + (boxW - descPaint.measureText(desc1)) / 2f, startY + 44f, descPaint)
 
         // --- RIQUADRO DESTRO: FREQUENZA SECONDARIA (F1) ---
         val x2 = MARGIN + boxW + gap
@@ -630,12 +676,12 @@ object PdfCertificateGenerator {
         canvas.drawRoundRect(x2, startY, x2 + boxW, startY + boxH, 5f, 5f, tealStroke)
 
         val title2 = "FREQUENZA SECONDARIA (F1)"
-        canvas.drawText(title2, x2 + (boxW - labelPaint.measureText(title2)) / 2f, startY + 10.5f, labelPaint)
+        canvas.drawText(title2, x2 + (boxW - labelPaint.measureText(title2)) / 2f, startY + 9.5f, labelPaint)
 
         hzBigPaint.color = styles.tealColor
         val hasF1 = ac.secondaryHz > 0.0
         val f1Text = if (hasF1) String.format(Locale.US, "%.2f Hz", ac.secondaryHz) else "Non rilevata"
-        canvas.drawText(f1Text, x2 + (boxW - hzBigPaint.measureText(f1Text)) / 2f, startY + 26.5f, hzBigPaint)
+        canvas.drawText(f1Text, x2 + (boxW - hzBigPaint.measureText(f1Text)) / 2f, startY + 23.5f, hzBigPaint)
 
         val p2 = ac.partials.firstOrNull { it.index == 2 }
         val pill2Str = if (hasF1 && ac.fundamentalHz > 0.0) {
@@ -648,13 +694,13 @@ object PdfCertificateGenerator {
         val pill2W = pillTextPaint.measureText(pill2Str) + 14f
         val pill2Left = x2 + (boxW - pill2W) / 2f
         val pill2Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = styles.tealColor; style = Paint.Style.FILL }
-        canvas.drawRoundRect(pill2Left, startY + 30.5f, pill2Left + pill2W, startY + 40.5f, 3f, 3f, pill2Paint)
-        canvas.drawText(pill2Str, pill2Left + 7f, startY + 37.5f, pillTextPaint)
+        canvas.drawRoundRect(pill2Left, startY + 27f, pill2Left + pill2W, startY + 36.5f, 3f, 3f, pill2Paint)
+        canvas.drawText(pill2Str, pill2Left + 7f, startY + 33.8f, pillTextPaint)
 
         val desc2 = "Primo modo di bordo (Prime), brillantezza armonica consonante"
-        canvas.drawText(desc2, x2 + (boxW - descPaint.measureText(desc2)) / 2f, startY + 49f, descPaint)
+        canvas.drawText(desc2, x2 + (boxW - descPaint.measureText(desc2)) / 2f, startY + 44f, descPaint)
 
-        return startY + boxH + 7f
+        return startY + boxH + 6f
     }
 
     fun generateHarmonicSetCertificate(
