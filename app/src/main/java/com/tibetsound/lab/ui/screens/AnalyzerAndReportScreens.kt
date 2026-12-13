@@ -168,17 +168,17 @@ fun AnalyzerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(0.85f)) {
-                        Text("Diapason Riferimento", style = MaterialTheme.typography.labelMedium)
+                        Text("Diapason Riferimento Hz", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
                                 selected = preferredTuning == TuningReference.HZ_432,
                                 onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_432) },
-                                label = { Text("432 Hz") }
+                                label = { Text("432") }
                             )
                             FilterChip(
                                 selected = preferredTuning == TuningReference.HZ_440,
                                 onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_440) },
-                                label = { Text("440 Hz") }
+                                label = { Text("440") }
                             )
                         }
                     }
