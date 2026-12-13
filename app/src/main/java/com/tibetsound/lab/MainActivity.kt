@@ -54,15 +54,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tibetsound.lab.data.local.BowlAgeCategory
-import com.tibetsound.lab.data.local.BowlTypology
-import com.tibetsound.lab.data.local.BowlUsageCategory
 import com.tibetsound.lab.data.local.SingingBowlEntity
-import com.tibetsound.lab.domain.scoring.AlloyType
-import com.tibetsound.lab.domain.scoring.CraftsmanshipType
-import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.ExcitationMode
-import com.tibetsound.lab.export.CertificateTemplate
 import com.tibetsound.lab.export.PdfCertificateGenerator
 import com.tibetsound.lab.ui.components.PdfPreviewDialog
 import com.tibetsound.lab.ui.screens.AcousticReportScreen
@@ -202,101 +195,6 @@ private fun launchPdfPrintJob(
         )
     } catch (e: Exception) {
         onError("Impossibile avviare la stampa: " + e.message)
-    }
-}
-
-private fun printCertificateDirectly(
-    scope: CoroutineScope,
-    context: Context,
-    vm: MainViewModel,
-    bowl: SingingBowlEntity?,
-    template: CertificateTemplate
-) {
-    scope.launch(Dispatchers.IO) {
-        try {
-            val exportDir = File(context.applicationContext.filesDir, "exports").apply { mkdirs() }
-            if (bowl != null) {
-                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
-                PdfCertificateGenerator.generateCertificate(
-                    bowl = bowl,
-                    outputPdfFile = pdfFile,
-                    template = template
-                )
-                withContext(Dispatchers.Main) {
-                    launchPdfPrintJob(
-                        context = context,
-                        pdfFile = pdfFile,
-                        documentName = "Certificato " + template.label + " " + bowl.catalogCode,
-                        onError = { vm.reportErrorMessage(it) }
-                    )
-                }
-                return@launch
-            }
-
-            val perc = vm.percussionSessionResult.value?.first
-            val rim = vm.rimmingSessionResult.value?.first
-            val primary = perc ?: rim ?: vm.latestAnalysis.value
-            if (primary == null) {
-                withContext(Dispatchers.Main) {
-                    vm.reportErrorMessage("Nessun dato di analisi disponibile per stampare il certificato.")
-                }
-                return@launch
-            }
-
-            val report = vm.latestQualityReport.value ?: QualityScorer.evaluate(
-                acoustic = primary,
-                diameterMm = 210.0,
-                weightGrams = 1100.0,
-                craftsmanship = CraftsmanshipType.HAND_HAMMERED,
-                alloy = AlloyType.SEVEN_METALS_BRONZE,
-                strictness = vm.evaluationStrictness.value,
-                sessionDurationSec = 30.0
-            )
-            val tempBowl = SingingBowlEntity(
-                catalogCode = "ANTEPRIMA-LIVE",
-                name = "Campana in Analisi",
-                createdAtTimestamp = System.currentTimeMillis(),
-                diameterMm = 210.0,
-                heightMm = 95.0,
-                weightGrams = 1100.0,
-                rimThicknessMm = 3.5,
-                bowlTypology = BowlTypology.THADOBATI,
-                ageCategory = BowlAgeCategory.ANTICA,
-                alloyType = AlloyType.SEVEN_METALS_BRONZE,
-                craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
-                originRegion = "Nepal / Himalaya",
-                estimatedEra = "Rilevazione Strumentale",
-                purchasePriceEur = 0.0,
-                estimatedValueEur = 0.0,
-                conditionNotes = "",
-                usageCategory = BowlUsageCategory.entries.first(),
-                photoPaths = emptyList(),
-                percussionWavPath = perc?.wavFilePath,
-                rimmingWavPath = rim?.wavFilePath,
-                percussionAnalysis = perc,
-                rimmingAnalysis = rim,
-                qualityReport = report,
-                totalQualityScore = vm.combinedEvaluation.value?.combinedScore ?: report.totalScore
-            )
-            val pdfFile = File(exportDir, "Certificato_Anteprima_" + template.name.lowercase() + ".pdf")
-            PdfCertificateGenerator.generateCertificate(
-                bowl = tempBowl,
-                outputPdfFile = pdfFile,
-                template = template
-            )
-            withContext(Dispatchers.Main) {
-                launchPdfPrintJob(
-                    context = context,
-                    pdfFile = pdfFile,
-                    documentName = "Certificato " + template.label + " (Anteprima)",
-                    onError = { vm.reportErrorMessage(it) }
-                )
-            }
-        } catch (e: Exception) {
-            withContext(Dispatchers.Main) {
-                vm.reportErrorMessage("Errore preparazione stampa certificato: " + e.message)
-            }
-        }
     }
 }
 
@@ -549,15 +447,6 @@ private fun TibetSoundRootApp(
                                 } else {
                                     vm.previewCurrentSessionCertificatePdf()
                                 }
-                            },
-                            onPrintCertificateClick = {
-                                printCertificateDirectly(
-                                    scope = scope,
-                                    context = context,
-                                    vm = vm,
-                                    bowl = selectedBowl,
-                                    template = selectedCertificateTemplate
-                                )
                             },
                             onArchiveBowlClick = { showSaveDialog = true }
                         )
