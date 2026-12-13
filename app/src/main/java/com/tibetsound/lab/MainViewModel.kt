@@ -129,6 +129,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _previewPdfState = MutableStateFlow<Pair<File, String>?>(null)
     val previewPdfState: StateFlow<Pair<File, String>?> = _previewPdfState
 
+    // Opzione "allega foto" dei certificati (valida solo per campane in archivio con foto)
+    private val _includeCertificatePhoto = MutableStateFlow(true)
+    val includeCertificatePhoto: StateFlow<Boolean> = _includeCertificatePhoto
+
+    private val _previewPhotoAvailable = MutableStateFlow(false)
+    val previewPhotoAvailable: StateFlow<Boolean> = _previewPhotoAvailable
+
+    private var previewBowlForPhotoOption: SingingBowlEntity? = null
+
     private val _savedBowlEvent = MutableSharedFlow<SingingBowlEntity>(extraBufferCapacity = 1)
     val savedBowlEvent: SharedFlow<SingingBowlEntity> = _savedBowlEvent
 
@@ -798,14 +807,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
+        val hasPhoto = bowl.photoPaths.any { File(it).exists() }
+        val attachPhoto = hasPhoto && _includeCertificatePhoto.value
+        previewBowlForPhotoOption = bowl
+        _previewPhotoAvailable.value = hasPhoto
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
+                val suffix = if (hasPhoto && !attachPhoto) "_senzafoto" else ""
+                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + suffix + ".pdf")
                 PdfCertificateGenerator.generateCertificate(
                     bowl = bowl,
                     outputPdfFile = pdfFile,
-                    template = template
+                    template = template,
+                    includePhoto = attachPhoto
                 )
                 if (pdfFile.exists() && pdfFile.length() > 0L) {
                     _previewPdfState.value = pdfFile to ("Certificato " + template.label + " " + bowl.catalogCode)
@@ -818,12 +833,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Attiva/disattiva l'allegato foto e rigenera l'anteprima del certificato aperto. */
+    fun setIncludeCertificatePhoto(include: Boolean) {
+        _includeCertificatePhoto.value = include
+        previewBowlForPhotoOption?.let { previewCertificatePdf(it) }
+    }
+
     fun previewCurrentSessionCertificatePdf() {
         val existingBowl = _selectedBowlForReport.value
         if (existingBowl != null) {
             previewCertificatePdf(existingBowl)
             return
         }
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
         val primary = perc ?: rim ?: _latestAnalysis.value
@@ -889,6 +912,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewCatalogPdf() {
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val bowls = dao.getAllBowlsSnapshot()
@@ -911,6 +936,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previewHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
@@ -929,6 +956,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closePdfPreview() {
         _previewPdfState.value = null
+        _previewPhotoAvailable.value = false
+        previewBowlForPhotoOption = null
     }
 
     fun reportErrorMessage(message: String) {
@@ -950,7 +979,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 PdfCertificateGenerator.generateCertificate(
                     bowl = bowl,
                     outputPdfFile = pdfFile,
-                    template = template
+                    template = template,
+                    includePhoto = _includeCertificatePhoto.value
                 )
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato " + template.label + " " + bowl.catalogCode)
