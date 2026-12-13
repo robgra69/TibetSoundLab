@@ -25,7 +25,7 @@ enum class EvaluationStrictness(
     ),
     PROFESSIONAL(
         label = "2. Professionale (Oculata)",
-        shortLabel = "Professionale",
+        shortLabel = "Professional",
         description = "Valuta tenuta nell'intervallo, riduzione in dB, durata effettiva di sessione, Q-factor ed EDT.",
         sustainTargetMultiplier = 1.00,
         scorePenaltyOffset = 4.0
