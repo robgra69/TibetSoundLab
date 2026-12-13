@@ -1,4 +1,4 @@
- package com.tibetsound.lab
+package com.tibetsound.lab
 
 import android.Manifest
 import android.app.Activity
@@ -73,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,7 @@ import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.ui.screens.AcousticReportScreen
 import com.tibetsound.lab.ui.screens.AnalyzerScreen
 import com.tibetsound.lab.ui.screens.ParametricGuideScreen
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 private val AppColorScheme = darkColorScheme(
@@ -174,6 +176,11 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
     val oscilloscopeCycles by vm.oscilloscopeCycles.collectAsStateWithLifecycle()
     val keepScreenOn by vm.keepScreenOn.collectAsStateWithLifecycle()
 
+    var manualDurationEnabled by remember { mutableStateOf(false) }
+    var autoStopOnMinThreshold by remember { mutableStateOf(false) }
+    var minSilenceThresholdDb by remember { mutableDoubleStateOf(-58.0) }
+    var minSilenceHoldSec by remember { mutableDoubleStateOf(4.0) }
+
     val isCalibrating by vm.isCalibrating.collectAsStateWithLifecycle()
     val isRecording by vm.isRecording.collectAsStateWithLifecycle()
     val latestAnalysis by vm.latestAnalysis.collectAsStateWithLifecycle()
@@ -203,6 +210,32 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
 
     var showSaveDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(isRecording, manualDurationEnabled, autoStopOnMinThreshold, minSilenceThresholdDb, minSilenceHoldSec) {
+        if (!isRecording || !manualDurationEnabled || !autoStopOnMinThreshold) return@LaunchedEffect
+
+        val pollMs = 200L
+        var belowThresholdSec = 0.0
+        val initialGraceSec = 3.0
+
+        while (isRecording && manualDurationEnabled && autoStopOnMinThreshold) {
+            delay(pollMs)
+            if (liveTelemetry.elapsedSec >= initialGraceSec) {
+                if (liveRmsDb < minSilenceThresholdDb) {
+                    belowThresholdSec += pollMs / 1000.0
+                    if (belowThresholdSec >= minSilenceHoldSec) {
+                        vm.stopRecordingEarly()
+                        snackbarHostState.showSnackbar(
+                            "Rilevazione fermata automaticamente sotto ${String.format(Locale.US, "%.0f", minSilenceThresholdDb)} dB"
+                        )
+                        break
+                    }
+                } else {
+                    belowThresholdSec = 0.0
+                }
+            }
+        }
+    }
 
     LaunchedEffect(statusMessage) {
         statusMessage?.let {
@@ -280,7 +313,22 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                         else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     },
                     onStopEarlyClick = { vm.stopRecordingEarly() },
-                    onResetSessionClick = { vm.resetSessionMeasurements() }
+                    onResetSessionClick = { vm.resetSessionMeasurements() },
+                    manualDurationEnabled = manualDurationEnabled,
+                    autoStopOnMinThreshold = autoStopOnMinThreshold,
+                    minSilenceThresholdDb = minSilenceThresholdDb,
+                    minSilenceHoldSec = minSilenceHoldSec,
+                    onManualDurationChange = { enabled ->
+                        manualDurationEnabled = enabled
+                        if (!enabled) autoStopOnMinThreshold = false
+                    },
+                    onAutoStopMinThresholdChange = { enabled ->
+                        autoStopOnMinThreshold = enabled
+                    },
+                    onMinThresholdConfigChange = { thresholdDb, holdSec ->
+                        minSilenceThresholdDb = thresholdDb
+                        minSilenceHoldSec = holdSec
+                    }
                 )
 
                 1 -> {
