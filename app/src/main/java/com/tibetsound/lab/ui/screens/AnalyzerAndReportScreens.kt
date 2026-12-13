@@ -308,7 +308,9 @@ fun AnalyzerScreen(
                                     Text(
                                         text = level.shortLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal
+                                        fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 },
                                 modifier = Modifier.weight(1f)
@@ -335,7 +337,7 @@ fun AnalyzerScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (hasPercussionDone || hasRimmingDone) {
+                        if (hasPercussionDone || hasRimmingDone || latestAnalysis != null) {
                             TextButton(
                                 onClick = onResetSessionClick,
                                 enabled = !isRecording,
@@ -1025,7 +1027,9 @@ fun AcousticReportScreen(
                                 Text(
                                     text = level.shortLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             },
                             modifier = Modifier.weight(1f)
