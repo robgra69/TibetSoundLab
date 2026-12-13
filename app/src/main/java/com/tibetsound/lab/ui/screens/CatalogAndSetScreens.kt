@@ -29,6 +29,7 @@ import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.dsp.TuningReference
+import com.tibetsound.lab.ui.components.BowlPhotoSelectorSection
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ln
@@ -87,6 +88,7 @@ fun CatalogScreen(
     onReanalyzeBowl: (SingingBowlEntity) -> Unit,
     onExportPdf: (SingingBowlEntity) -> Unit,
     onExportCatalogPdf: () -> Unit = {},
+    onPrintCatalogPdf: () -> Unit = onExportCatalogPdf,
     onExportCsv: () -> Unit,
     onExportZip: () -> Unit,
     onImportJsonClick: () -> Unit
@@ -162,22 +164,46 @@ fun CatalogScreen(
                         }
                     }
 
-                    Button(
-                        onClick = onExportCatalogPdf,
-                        enabled = bowls.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GoldAccent,
-                            contentColor = Color(0xFF1A1405)
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Anteprima & Stampa Archivio PDF (A4 Orizzontale)",
-                            fontWeight = FontWeight.Bold
-                        )
+                        OutlinedButton(
+                            onClick = onExportCatalogPdf,
+                            enabled = bowls.isNotEmpty(),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Anteprima",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Button(
+                            onClick = onPrintCatalogPdf,
+                            enabled = bowls.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = GoldAccent,
+                                contentColor = Color(0xFF1A1405)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Stampa",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
 
                     Row(
@@ -650,6 +676,8 @@ fun CompatibilityAndSetScreen(
 
 @Composable
 fun SaveBowlDialog(
+    initialPhotoPaths: List<String> = emptyList(),
+    onPhotoError: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onConfirmSave: (
         name: String,
@@ -666,7 +694,8 @@ fun SaveBowlDialog(
         purchasePrice: Double,
         estimatedValue: Double,
         category: BowlUsageCategory,
-        notes: String
+        notes: String,
+        photoPaths: List<String>
     ) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
@@ -684,6 +713,7 @@ fun SaveBowlDialog(
     var estimatedValueText by remember { mutableStateOf("0") }
     var selectedCategory by remember { mutableStateOf(BowlUsageCategory.entries.first()) }
     var notes by remember { mutableStateOf("") }
+    var photoPaths by remember(initialPhotoPaths) { mutableStateOf(initialPhotoPaths) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -694,7 +724,7 @@ fun SaveBowlDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 430.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -704,6 +734,12 @@ fun SaveBowlDialog(
                     label = { Text("Denominazione / Nome Campana") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
+                )
+
+                BowlPhotoSelectorSection(
+                    photoPaths = photoPaths,
+                    onPhotosChanged = { photoPaths = it },
+                    onError = onPhotoError
                 )
 
                 Text("Epoca:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
@@ -835,7 +871,8 @@ fun SaveBowlDialog(
                         purchase,
                         estVal,
                         selectedCategory,
-                        notes.trim()
+                        notes.trim(),
+                        photoPaths
                     )
                 }
             ) {
