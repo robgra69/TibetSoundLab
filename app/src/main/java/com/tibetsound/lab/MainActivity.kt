@@ -145,7 +145,7 @@ fun TibetSoundLabAppRoot(vm: MainViewModel = viewModel()) {
                     selected = currentTab == 3,
                     onClick = { currentTab = 3 },
                     icon = { Icon(Icons.Default.Hub, contentDescription = null) },
-                    label = { Text("Set & Accordi") }
+                    label = { Text("Confronti") }
                 )
                 NavigationBarItem(
                     selected = currentTab == 4,
