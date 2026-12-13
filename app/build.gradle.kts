@@ -10,11 +10,17 @@ val keystorePath = System.getenv("KEYSTORE_FILE")
 val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
 val keyAliasName = System.getenv("KEY_ALIAS")
 val keyPasswordValue = System.getenv("KEY_PASSWORD")
-val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+
+val resolvedKeystoreFile = keystorePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { path ->
+        listOf(rootProject.file(path), file(path)).firstOrNull { it.exists() }
+    }
+
+val hasReleaseSigning = resolvedKeystoreFile != null &&
     !keystorePassword.isNullOrBlank() &&
     !keyAliasName.isNullOrBlank() &&
-    !keyPasswordValue.isNullOrBlank() &&
-    file(keystorePath).exists()
+    !keyPasswordValue.isNullOrBlank()
 
 android {
     namespace = "com.tibetsound.lab"
@@ -24,14 +30,14 @@ android {
         applicationId = "com.tibetsound.lab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystorePath!!)
+                storeFile = resolvedKeystoreFile
                 storePassword = keystorePassword
                 keyAlias = keyAliasName
                 keyPassword = keyPasswordValue
