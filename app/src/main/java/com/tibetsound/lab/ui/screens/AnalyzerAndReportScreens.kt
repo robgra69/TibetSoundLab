@@ -638,7 +638,6 @@ fun RealTimeChartsDashboard(
                     }
                 }
 
-                // Riquadro grafico con i box F0, F1 e F2 integrati all'interno
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1154,12 +1153,10 @@ private fun SpectrumWithPeaksCanvas(
         val topMargin = 48.dp.toPx()
         val plotHeight = (h - topMargin).coerceAtLeast(24f)
 
-        // Griglia orizzontale (-15 dB, -30 dB, -45 dB)
         for (i in 1..3) {
             val y = topMargin + plotHeight * (i / 4f)
             drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, y), Offset(w, y), 1f)
         }
-        // Griglia verticale logaritmica (4 settori)
         for (j in 1..3) {
             val gx = w * (j / 4f)
             drawLine(Color.White.copy(alpha = 0.06f), Offset(gx, topMargin), Offset(gx, h), 1f)
@@ -1167,8 +1164,6 @@ private fun SpectrumWithPeaksCanvas(
 
         if (spectrumPoints.size < 2) return@Canvas
 
-        // Campionamento ad alta risoluzione sull'intervallo selezionato [minHz..maxHz]
-        // La sorgente spectrumPoints copre logaritmicamente 35..6500 Hz
         val srcLogMin = ln(35.0)
         val srcLogMax = ln(6500.0)
         val viewLogMin = ln(minHz.coerceAtLeast(35.0))
@@ -1409,6 +1404,46 @@ private fun SonogramCanvas(
     }
 }
 
+private data class CombinedCardPalette(
+    val borderColor: Color,
+    val badgeColor: Color,
+    val badgeTextColor: Color,
+    val titleAccentColor: Color
+)
+
+private fun combinedEvaluationPalette(score: Int): CombinedCardPalette = when {
+    score >= 88 -> CombinedCardPalette(
+        borderColor = BronzeGold,
+        badgeColor = BronzeGold,
+        badgeTextColor = Color(0xFF1A1405),
+        titleAccentColor = WarmAmber
+    )
+    score >= 76 -> CombinedCardPalette(
+        borderColor = SageGreen,
+        badgeColor = SageGreen,
+        badgeTextColor = Color(0xFF0B1F11),
+        titleAccentColor = SageGreen
+    )
+    score >= 64 -> CombinedCardPalette(
+        borderColor = TealCyan,
+        badgeColor = TealCyan,
+        badgeTextColor = Color(0xFF071D22),
+        titleAccentColor = TealCyan
+    )
+    score >= 50 -> CombinedCardPalette(
+        borderColor = WarmAmber,
+        badgeColor = WarmAmber,
+        badgeTextColor = Color(0xFF1F1604),
+        titleAccentColor = WarmAmber
+    )
+    else -> CombinedCardPalette(
+        borderColor = CoralBeat,
+        badgeColor = CoralBeat,
+        badgeTextColor = Color(0xFF230C06),
+        titleAccentColor = CoralBeat
+    )
+}
+
 @Composable
 fun AcousticReportScreen(
     analysis: AcousticAnalysisResult,
@@ -1428,7 +1463,8 @@ fun AcousticReportScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(16.dp)
+            .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -1472,34 +1508,114 @@ fun AcousticReportScreen(
             combinedEvaluation = combinedEvaluation
         )
 
+        // Barra azioni rapide subito sotto la scheda sintetica (sempre raggiungibile senza scorrere in fondo)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onArchiveBowlClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BronzeGold,
+                    contentColor = Color(0xFF1A1405)
+                ),
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Archivia", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+            }
+            OutlinedButton(
+                onClick = onExportPdfClick,
+                modifier = Modifier.weight(1f).height(46.dp),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Certificato PDF", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            }
+        }
+
         combinedEvaluation?.let { comb ->
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            val palette = combinedEvaluationPalette(comb.combinedScore)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.5.dp, palette.borderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.tertiary) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = palette.badgeColor) {
                             Text(
                                 text = comb.combinedScore.toString() + "/100",
                                 style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onTertiary,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = palette.badgeTextColor,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                             )
                         }
-                        Column {
-                            Text("VALUTAZIONE COMBINATA (A + B)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(comb.overallTier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "VALUTAZIONE COMBINATA (A + B)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.titleAccentColor,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = comb.overallTier,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
                             Text(
                                 text = "Percussione: " + comb.percussionScore + "/100  •  Sfregamento: " + comb.rimmingScore + "/100",
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.bodySmall,
+                                color = LabelMuted
                             )
                         }
                     }
-                    Text(comb.combinedTechnicalVerdict, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = comb.combinedTechnicalVerdict,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LabelBright
+                    )
                     comb.mergedAspects.forEach { asp ->
-                        AspectScoreItem(asp)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ObsidianInnerBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = asp.aspectName,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = asp.score.toString() + "/100",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.titleAccentColor
+                                    )
+                                }
+                                Text(
+                                    text = asp.technicalComment,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LabelMuted
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1617,6 +1733,8 @@ fun AcousticReportScreen(
             Spacer(Modifier.width(8.dp))
             Text("Genera Certificato Acustico PDF")
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -1633,14 +1751,19 @@ fun FinalExecutiveSummaryCard(
     val percScore = percussionResult?.second?.totalScore
     val rimScore = rimmingResult?.second?.totalScore
 
-    val baseNote = if (analysis.preferredReference == TuningReference.HZ_432) {
-        analysis.noteName432
+    val baseNote = AudioAnalyzerEngine.formatFrequencyAsNote(
+        freqHz = analysis.fundamentalHz,
+        tuning = analysis.preferredReference,
+        includeCents = true
+    )
+    val secNote = if (analysis.secondaryHz > 0.0) {
+        AudioAnalyzerEngine.formatFrequencyAsNote(
+            freqHz = analysis.secondaryHz,
+            tuning = analysis.preferredReference,
+            includeCents = true
+        )
     } else {
-        analysis.noteName440
-    }
-    val secPartial = analysis.partials.firstOrNull { it.index == 2 }
-    val secNote = secPartial?.let {
-        if (analysis.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+        null
     }
 
     val scoreStabilita = (qualityReport.pitchStabilityScore / 10.0).coerceIn(0.0, 10.0)
