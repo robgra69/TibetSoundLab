@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,6 +69,9 @@ fun PdfPreviewDialog(
     onShareOrPrintClick: (File) -> Unit,
     onPrintClick: (File) -> Unit = onShareOrPrintClick
 ) {
+    val configuration = LocalConfiguration.current
+    val maxDialogHeight = configuration.screenHeightDp.dp
+
     var pageCount by remember(pdfFile) { mutableIntStateOf(0) }
     var currentPageIndex by remember(pdfFile) { mutableIntStateOf(0) }
     var renderedBitmap by remember(pdfFile) { mutableStateOf<Bitmap?>(null) }
@@ -143,193 +148,207 @@ fun PdfPreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(10.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight()
-                        .background(Color(0xFF141B22))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "ANTEPRIMA DOCUMENTO PDF",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFD4AF37),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Chiudi",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f, fill = true)
-                        .fillMaxWidth()
-                        .background(Color(0xFF263238))
-                        .padding(12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(color = Color(0xFFD4AF37))
-                    } else {
-                        renderedBitmap?.let { bmp ->
-                            if (!bmp.isRecycled) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(rememberScrollState()),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = "Pagina ${currentPageIndex + 1}",
-                                        contentScale = ContentScale.FillWidth,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(6.dp))
-                                    )
-                                }
-                            }
-                        } ?: Text(
-                            text = if (!fileReady) {
-                                "File PDF non trovato o vuoto:\n${pdfFile.absolutePath}"
-                            } else {
-                                "Impossibile caricare l'anteprima PDF."
-                            },
-                            color = Color.White
-                        )
-                    }
-                }
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 8.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight()
-                ) {
-                    Column(
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxDialogHeight - 24.dp)
+                    .fillMaxSize(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .wrapContentHeight()
+                            .background(Color(0xFF141B22))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (pageCount > 1) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                IconButton(
-                                    onClick = { if (currentPageIndex > 0) currentPageIndex-- },
-                                    enabled = currentPageIndex > 0
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronLeft,
-                                        contentDescription = "Pagina precedente"
-                                    )
-                                }
-                                Text(
-                                    text = "Pag. ${currentPageIndex + 1} / $pageCount",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                IconButton(
-                                    onClick = { if (currentPageIndex < pageCount - 1) currentPageIndex++ },
-                                    enabled = currentPageIndex < pageCount - 1
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Pagina successiva"
-                                    )
-                                }
-                            }
-                        } else {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Pagina ${if (pageCount > 0) "1 / $pageCount" else "0 / 0"}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "ANTEPRIMA DOCUMENTO PDF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFD4AF37),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Chiudi",
+                                tint = Color.White
+                            )
+                        }
+                    }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .weight(1f, fill = true)
+                            .fillMaxWidth()
+                            .background(Color(0xFF263238))
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(color = Color(0xFFD4AF37))
+                        } else {
+                            renderedBitmap?.let { bmp ->
+                                if (!bmp.isRecycled) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(rememberScrollState()),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = "Pagina ${currentPageIndex + 1}",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                        )
+                                    }
+                                }
+                            } ?: Text(
+                                text = if (!fileReady) {
+                                    "File PDF non trovato o vuoto:\n${pdfFile.absolutePath}"
+                                } else {
+                                    "Impossibile caricare l'anteprima PDF."
+                                },
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 8.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .wrapContentHeight()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = { onPrintClick(pdfFile) },
-                                enabled = !isLoading && fileReady,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Print,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
+                            if (pageCount > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = { if (currentPageIndex > 0) currentPageIndex-- },
+                                        enabled = currentPageIndex > 0,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronLeft,
+                                            contentDescription = "Pagina precedente"
+                                        )
+                                    }
+                                    Text(
+                                        text = "Pag. ${currentPageIndex + 1} / $pageCount",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = { if (currentPageIndex < pageCount - 1) currentPageIndex++ },
+                                        enabled = currentPageIndex < pageCount - 1,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Pagina successiva"
+                                        )
+                                    }
+                                }
+                            } else {
                                 Text(
-                                    text = "Stampa",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    text = "Pagina ${if (pageCount > 0) "1 / $pageCount" else "0 / 0"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 
-                            Button(
-                                onClick = { onShareOrPrintClick(pdfFile) },
-                                enabled = !isLoading && fileReady,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFD4AF37),
-                                    contentColor = Color(0xFF1A1405)
-                                ),
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Condividi",
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                OutlinedButton(
+                                    onClick = { onPrintClick(pdfFile) },
+                                    enabled = !isLoading && fileReady,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Print,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Stampa",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { onShareOrPrintClick(pdfFile) },
+                                    enabled = !isLoading && fileReady,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFFD4AF37),
+                                        contentColor = Color(0xFF1A1405)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Condividi",
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
