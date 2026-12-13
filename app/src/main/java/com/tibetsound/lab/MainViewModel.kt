@@ -460,7 +460,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         purchasePrice: Double,
         estimatedValue: Double,
         category: BowlUsageCategory,
-        notes: String
+        notes: String,
+        photoPaths: List<String>? = null
     ) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
@@ -533,6 +534,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else existingBowl?.percussionAnalysis
                 val resolvedRimAc = rim
                     ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else existingBowl?.rimmingAnalysis
+                val resolvedPhotos = (photoPaths ?: existingBowl?.photoPaths ?: emptyList())
+                    .filter { path -> File(path).exists() }
+                    .distinct()
 
                 val entity = SingingBowlEntity(
                     id = existingBowl?.id ?: 0L,
@@ -553,7 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     estimatedValueEur = estimatedValue,
                     conditionNotes = notes,
                     usageCategory = category,
-                    photoPaths = existingBowl?.photoPaths ?: emptyList(),
+                    photoPaths = resolvedPhotos,
                     percussionWavPath = resolvedPercAc?.wavFilePath ?: existingBowl?.percussionWavPath,
                     rimmingWavPath = resolvedRimAc?.wavFilePath ?: existingBowl?.rimmingWavPath,
                     percussionAnalysis = resolvedPercAc,
@@ -803,7 +807,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputPdfFile = pdfFile,
                     template = template
                 )
-                _previewPdfState.value = pdfFile to ("Certificato " + template.label + " " + bowl.catalogCode)
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato " + template.label + " " + bowl.catalogCode)
+                } else {
+                    _statusMessage.value = "Il file PDF generato è vuoto."
+                }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF: " + e.message
             }
@@ -869,7 +877,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputPdfFile = pdfFile,
                     template = template
                 )
-                _previewPdfState.value = pdfFile to ("Certificato " + template.label + " (Anteprima)")
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato " + template.label + " (Anteprima)")
+                } else {
+                    _statusMessage.value = "Il file PDF di anteprima è vuoto."
+                }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione certificato: " + e.message
             }
@@ -887,7 +899,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
                 PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
+                } else {
+                    _statusMessage.value = "Il file PDF del catalogo è vuoto."
+                }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione catalogo PDF: " + e.message
             }
@@ -900,7 +916,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val pdfFile = File(exportDir, "Certificato_SetArmonico_" + setDesign.targetCount + "Campane.pdf")
                 PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to ("Certificato Set Armonico (" + setDesign.targetCount + " campane)")
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato Set Armonico (" + setDesign.targetCount + " campane)")
+                } else {
+                    _statusMessage.value = "Il file PDF del set armonico è vuoto."
+                }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF set: " + e.message
             }
