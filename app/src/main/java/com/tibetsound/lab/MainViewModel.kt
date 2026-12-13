@@ -674,7 +674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 purchasePriceEur = 0.0,
                 estimatedValueEur = 0.0,
                 conditionNotes = "",
-                usageCategory = BowlUsageCategory.TERAPIA_SONORA,
+                usageCategory = BowlUsageCategory.entries.first(),
                 photoPaths = emptyList(),
                 percussionWavPath = perc?.wavFilePath,
                 rimmingWavPath = rim?.wavFilePath,
