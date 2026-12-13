@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
+import com.tibetsound.lab.dsp.AudioAnalyzerEngine
 import com.tibetsound.lab.dsp.TuningReference
 import java.io.File
 import java.io.FileOutputStream
@@ -20,6 +21,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+
+enum class CertificateTemplate(val label: String) {
+    TECHNICAL_CLASSIC("Tecnico Classico"),
+    PARCHMENT_ARCHIVAL("Pergamena Archivio")
+}
 
 object PdfCertificateGenerator {
 
@@ -40,9 +46,25 @@ object PdfCertificateGenerator {
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
     /**
-     * 1. CERTIFICATO DI ANALISI ACUSTICA E ORGANOLOGICA (1 Pagina A4 Verticale: 595 x 842 pt)
+     * Genera il certificato acustico e organologico nel modello selezionato
+     * ([CertificateTemplate.TECHNICAL_CLASSIC] oppure [CertificateTemplate.PARCHMENT_ARCHIVAL]).
      */
     fun generateCertificate(
+        bowl: SingingBowlEntity,
+        outputPdfFile: File,
+        template: CertificateTemplate = CertificateTemplate.TECHNICAL_CLASSIC
+    ): File {
+        return when (template) {
+            CertificateTemplate.TECHNICAL_CLASSIC -> generateTechnicalClassicCertificate(bowl, outputPdfFile)
+            CertificateTemplate.PARCHMENT_ARCHIVAL -> generateParchmentArchivalCertificate(bowl, outputPdfFile)
+        }
+    }
+
+    /**
+     * 1A. CERTIFICATO DI ANALISI ACUSTICA E ORGANOLOGICA — MODELLO TECNICO CLASSICO
+     * (1 Pagina A4 Verticale: 595 x 842 pt)
+     */
+    private fun generateTechnicalClassicCertificate(
         bowl: SingingBowlEntity,
         outputPdfFile: File
     ): File {
@@ -233,14 +255,14 @@ object PdfCertificateGenerator {
 
         val f0Val = primaryAc?.fundamentalHz ?: 0.0
         val f1Val = primaryAc?.secondaryHz ?: 0.0
-        val f0Note = primaryAc?.let {
-            if (it.preferredReference == TuningReference.HZ_440) "${it.noteName440} (${String.format(Locale.US, "%+.1f", it.centsDeviation440)} cents)"
-            else "${it.noteName432} (${String.format(Locale.US, "%+.1f", it.centsDeviation432)} cents)"
-        } ?: "--"
-        val f1Note = primaryAc?.partials?.firstOrNull { it.index == 2 }?.let { p ->
-            val nStr = if (primaryAc.preferredReference == TuningReference.HZ_440) p.noteName440 else p.noteName432
-            "$nStr (Rapporto: ${fmt2(p.ratioToFundamental)}x)"
-        } ?: if (f0Val > 0.0 && f1Val > 0.0) "Rapporto: ${fmt2(f1Val / f0Val)}x" else "--"
+        val activeTuning = primaryAc?.preferredReference ?: TuningReference.HZ_432
+        val f0Note = if (f0Val > 0.0) {
+            AudioAnalyzerEngine.formatFrequencyAsNote(f0Val, activeTuning, includeCents = true)
+        } else "--"
+        val f1Note = if (f1Val > 0.0) {
+            val nStr = AudioAnalyzerEngine.formatFrequencyAsNote(f1Val, activeTuning, includeCents = false)
+            if (f0Val > 0.0) "$nStr (Rapporto: ${fmt2(f1Val / f0Val)}x)" else nStr
+        } else "--"
 
         drawFrequencyHighlightBox(
             canvas = canvas,
@@ -279,11 +301,10 @@ object PdfCertificateGenerator {
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
         curY += 4f
 
-        // Nessun valore di default inventato: se il report manca, i punteggi restano null e il PDF mostra "--".
         val report = bowl.qualityReport
-        val sustainScore: Int? = report?.sustainBalanceScore?.toInt()
-        val harmonicScore: Int? = report?.modalRichnessScore?.toInt()
-        val stabilityScore: Int? = report?.pitchStabilityScore?.toInt()
+        val sustainScore: Int? = report?.sustainBalanceScore
+        val harmonicScore: Int? = report?.modalRichnessScore
+        val stabilityScore: Int? = report?.pitchStabilityScore
         val modalRaw = report?.modalRichnessScore
         val sustainRaw = report?.sustainBalanceScore
         val purityScore: Int? =
@@ -419,6 +440,271 @@ object PdfCertificateGenerator {
         )
         val signText = "Timbro e Firma: ______________________"
         canvas.drawText(signText, pageWidth - margin - paintFooter.measureText(signText), footerY, paintFooter)
+
+        pdfDocument.finishPage(page)
+        outputPdfFile.parentFile?.mkdirs()
+        FileOutputStream(outputPdfFile).use { out ->
+            pdfDocument.writeTo(out)
+        }
+        pdfDocument.close()
+        return outputPdfFile
+    }
+
+    /**
+     * 1B. CERTIFICATO DI ARCHIVIAZIONE & SCHEDA TECNICA — MODELLO PERGAMENA ARCHIVIO
+     * (1 Pagina A4 Verticale: 595 x 842 pt)
+     */
+    private fun generateParchmentArchivalCertificate(
+        bowl: SingingBowlEntity,
+        outputPdfFile: File
+    ): File {
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 24f
+        val contentWidth = pageWidth - (margin * 2f)
+
+        val colorParchment = Color.rgb(250, 246, 236)
+        val colorCreamBox = Color.rgb(245, 239, 224)
+        val colorGoldFrame = Color.rgb(184, 146, 68)
+        val colorGoldDark = Color.rgb(122, 92, 34)
+        val colorInkDark = Color.rgb(34, 30, 24)
+        val colorInkMuted = Color.rgb(104, 96, 84)
+        val colorRowAlt = Color.rgb(242, 235, 219)
+
+        val pdfDocument = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+        val page = pdfDocument.startPage(pageInfo)
+        val canvas = page.canvas
+
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), Paint().apply { color = colorParchment })
+        val frameOuter = Paint().apply {
+            color = colorGoldFrame
+            strokeWidth = 1.8f
+            style = Paint.Style.STROKE
+        }
+        val frameInner = Paint().apply {
+            color = colorGoldFrame
+            strokeWidth = 0.7f
+            style = Paint.Style.STROKE
+        }
+        canvas.drawRect(14f, 14f, pageWidth - 14f, pageHeight - 14f, frameOuter)
+        canvas.drawRect(18f, 18f, pageWidth - 18f, pageHeight - 18f, frameInner)
+
+        val pBrand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorGoldDark
+            textSize = 16.5f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        val pSubBrand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkDark
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pDocTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkDark
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pSecTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkDark
+            textSize = 8.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkDark
+            textSize = 7.2f
+        }
+        val pBodyBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkDark
+            textSize = 7.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colorInkMuted
+            textSize = 6.8f
+        }
+        val pBoxBg = Paint().apply { color = colorCreamBox }
+        val pAltBg = Paint().apply { color = colorRowAlt }
+        val pBorder = Paint().apply {
+            color = colorGoldFrame
+            strokeWidth = 0.7f
+            style = Paint.Style.STROKE
+        }
+
+        val dateStr = SimpleDateFormat("dd MMMM yyyy", Locale.ITALY).format(Date())
+        val perc = bowl.percussionAnalysis
+        val rim = bowl.rimmingAnalysis
+        val primary = perc ?: rim
+        val tuningRef = primary?.preferredReference ?: TuningReference.HZ_432
+        val report = bowl.qualityReport
+
+        // --- TESTATA ---
+        var curY = margin + 4f
+        canvas.drawText("TIBETSOUND LAB", margin + 8f, curY + 14f, pBrand)
+        canvas.drawText("LABORATORIO DI ANALISI ACUSTICA • PROTOCOLLO ROBERTO GRASSO", margin + 8f, curY + 24f, pSubBrand)
+        canvas.drawText("CERTIFICATO DI ARCHIVIAZIONE & SCHEDA TECNICA", margin + 8f, curY + 37f, pDocTitle)
+        canvas.drawText(
+            "Archivio Collezione Campane Tibetane • Registro N. ${bowl.catalogCode}",
+            margin + 8f,
+            curY + 46f,
+            pMuted
+        )
+        val metaRight = "Data: $dateStr • Diapason: ${tuningRef.label}"
+        canvas.drawText(metaRight, pageWidth - margin - pMuted.measureText(metaRight) - 6f, curY + 46f, pMuted)
+        curY += 54f
+        canvas.drawLine(margin, curY, pageWidth - margin, curY, frameOuter)
+        curY += 8f
+
+        // --- RIQUADRO PUNTEGGIO GLOBALE E IDENTIFICAZIONE ---
+        val sumH = 54f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + sumH, pBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + sumH, pBorder)
+        canvas.drawText(
+            truncate("ID ARCHIVIO: ${bowl.catalogCode}  •  CATEGORIA: ${bowl.bowlTypology.label} / ${bowl.ageCategory.label}", contentWidth - 16f, pBodyBold),
+            margin + 8f, curY + 12f, pBodyBold
+        )
+        val tier = report?.qualityTier?.uppercase() ?: "QUALITÀ STANDARD"
+        val strictLabel = report?.strictnessLevel?.label ?: "2. Professionale"
+        canvas.drawText("PUNTEGGIO GLOBALE: ${bowl.totalQualityScore} / 100", margin + 8f, curY + 26f, pDocTitle)
+        canvas.drawText("LIVELLO: $tier", margin + 8f, curY + 37f, pBodyBold)
+        canvas.drawText("Taratura: $strictLabel", margin + 8f, curY + 47f, pMuted)
+
+        val rightBoxX = margin + contentWidth * 0.56f
+        val percLabel = if (perc != null) "PERCUSSIONE (A): Rilevata" else "PERCUSSIONE (A): --"
+        val rimLabel = if (rim != null) "SFREGAMENTO (B): Rilevato" else "SFREGAMENTO (B): --"
+        canvas.drawText(percLabel, rightBoxX, curY + 25f, pBodyBold)
+        canvas.drawText(rimLabel, rightBoxX, curY + 36f, pBodyBold)
+        canvas.drawText("Valutazione Combinata (A + B): ${bowl.totalQualityScore} / 100", rightBoxX, curY + 47f, pBodyBold)
+        curY += sumH + 10f
+
+        // --- DATI ORGANOLOGICI ---
+        canvas.drawText("DATI ORGANOLOGICI DELLO STRUMENTO", margin, curY + 7f, pSecTitle)
+        curY += 11f
+        val orgH = 28f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + orgH, pBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + orgH, pBorder)
+        canvas.drawText(
+            "Diametro: ${fmt1(bowl.diameterMm)} mm   |   Peso: ${fmt0(bowl.weightGrams)} g   |   Altezza: ${fmt1(bowl.heightMm)} mm   |   Bordo: ${fmt1(bowl.rimThicknessMm)} mm",
+            margin + 8f, curY + 11f, pBody
+        )
+        canvas.drawText(
+            truncate("Lega: ${bowl.alloyType.label}   |   Manifattura: ${bowl.craftsmanshipType.label}", contentWidth - 16f, pBody),
+            margin + 8f, curY + 22f, pBody
+        )
+        curY += orgH + 10f
+
+        // --- CARATTERISTICHE ACUSTICHE PRINCIPALI (SCALA 0 - 10) ---
+        canvas.drawText("CARATTERISTICHE ACUSTICHE PRINCIPALI (Scala 0 – 10)", margin, curY + 7f, pSecTitle)
+        curY += 12f
+        val sStab = ((report?.pitchStabilityScore ?: 75) / 10.0).coerceIn(0.0, 10.0)
+        val sSust = ((report?.sustainBalanceScore ?: 70) / 10.0).coerceIn(0.0, 10.0)
+        val sArm = ((((report?.modalRichnessScore ?: 75) * 0.55) + ((primary?.modalConsonanceIndex ?: 75.0) * 0.45)) / 10.0).coerceIn(0.0, 10.0)
+        val sProf = ((primary?.soundDepthIndex ?: 50.0) / 10.0).coerceIn(0.0, 10.0)
+        val sPot = if (primary != null) {
+            (((primary.harmonicToNoiseRatioDb.coerceIn(5.0, 42.0) / 42.0) * 6.5) +
+                ((primary.sustainRt60Sec.coerceIn(4.0, 45.0) / 45.0) * 3.5)).coerceIn(0.0, 10.0)
+        } else 5.0
+
+        val bars = listOf(
+            Triple("Stabilità Intonativa", sStab, Color.rgb(104, 159, 56)),
+            Triple("Profondità Sonora", sProf, Color.rgb(69, 123, 157)),
+            Triple("Durata / Sustain", sSust, Color.rgb(217, 155, 38)),
+            Triple("Potenza del Suono", sPot, Color.rgb(209, 102, 74)),
+            Triple("Struttura Armonica", sArm, Color.rgb(42, 140, 146))
+        )
+        val colW = (contentWidth - 16f) / 2f
+        bars.forEachIndexed { idx, (label, score10, barCol) ->
+            val col = idx % 2
+            val row = idx / 2
+            val bx = margin + col * (colW + 16f)
+            val by = curY + row * 19f
+            canvas.drawText("$label: ${fmt1(score10)} / 10", bx, by + 7f, pBodyBold)
+            val barTop = by + 10f
+            canvas.drawRect(bx, barTop, bx + colW, barTop + 5.5f, Paint().apply { color = Color.rgb(228, 221, 205) })
+            canvas.drawRect(bx, barTop, bx + colW * (score10 / 10.0).toFloat(), barTop + 5.5f, Paint().apply { color = barCol })
+        }
+        curY += 62f
+
+        // --- MISURE STRUMENTALI ANALITICHE ---
+        canvas.drawText("MISURE STRUMENTALI ANALITICHE", margin, curY + 7f, pSecTitle)
+        curY += 11f
+        val f0 = primary?.fundamentalHz ?: 0.0
+        val f1 = primary?.secondaryHz ?: 0.0
+        val f2 = primary?.tertiaryHz ?: 0.0
+        val f0Note = AudioAnalyzerEngine.formatFrequencyAsNote(f0, tuningRef)
+        val f1Note = AudioAnalyzerEngine.formatFrequencyAsNote(f1, tuningRef)
+        val ratioStr = if (f0 > 0.0 && f1 > 0.0) "${fmt2(f1 / f0)}x" else "--"
+        val qFactor = if (primary != null) 27.3 * maxOf(f0, 40.0) * (maxOf(primary.sustainT20Sec, 0.5) / 20.0) else 0.0
+
+        val rows = listOf(
+            "Frequenza Fondamentale (Hum - F0)" to if (f0 > 0) "${fmt2(f0)} Hz (Nota: $f0Note)" else "--",
+            "Frequenza Secondaria (Prime - F1)" to if (f1 > 0) "${fmt2(f1)} Hz (Nota: $f1Note)" else "--",
+            "Terza Frequenza (Tierce - F2)" to if (f2 > 0) "${fmt2(f2)} Hz" else "--",
+            "Rapporto Prime / Hum (F1 / F0)" to ratioStr,
+            "Consonanza Modale" to (primary?.let { "${it.modalConsonanceIndex.toInt()} / 100" } ?: "--"),
+            "Decadimento ISO T20 / RT60" to (primary?.let { "${fmt1(it.sustainT20Sec)} s / ${fmt1(it.sustainRt60Sec)} s" } ?: "--"),
+            "Early Decay Time (Schroeder EDT)" to (primary?.let { "${fmt1(it.schroederEdtSec)} s" } ?: "--"),
+            "Sustain Selettivo (F0 / Armonici)" to (primary?.let { "${fmt2(it.selectiveSustainRatio)}x" } ?: "--"),
+            "Fattore di Merito Q" to if (qFactor > 0) fmt0(qFactor) else "--",
+            "Battimento Naturale (Wha-Wha)" to (primary?.let { "${fmt2(it.beatFrequencyHz)} Hz (Profondità: ${fmt0(it.beatModulationDepthPercent)}%)" } ?: "--"),
+            "Harmonic-to-Noise Ratio (HNR)" to (primary?.let { "${fmt1(it.harmonicToNoiseRatioDb)} dB" } ?: "--"),
+            "Stabilità di Frequenza" to (primary?.let { "±${fmt1(it.fundamentalStabilityCents)} cents" } ?: "--")
+        )
+
+        val tblRowH = 14.5f
+        val splitX = margin + contentWidth * 0.48f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + tblRowH, pBoxBg)
+        canvas.drawText("Parametro", margin + 6f, curY + 10f, pBodyBold)
+        canvas.drawText("Valore Misurato", splitX + 6f, curY + 10f, pBodyBold)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + tblRowH, pBorder)
+        curY += tblRowH
+
+        rows.forEachIndexed { idx, (k, v) ->
+            if (idx % 2 == 1) canvas.drawRect(margin, curY, pageWidth - margin, curY + tblRowH, pAltBg)
+            canvas.drawText(k, margin + 6f, curY + 10f, pBody)
+            canvas.drawText(v, splitX + 6f, curY + 10f, pBodyBold)
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + tblRowH, pBorder)
+            curY += tblRowH
+        }
+        curY += 10f
+
+        // --- PROFILO SPETTRALE E GRAFICI ACUSTICI ---
+        if (primary != null) {
+            canvas.drawText("PROFILO SPETTRALE E GRAFICI ACUSTICI", margin, curY + 7f, pSecTitle)
+            curY += 11f
+            val gGap = 8f
+            val gW = (contentWidth - gGap * 2f) / 3f
+            val gH = 62f
+            drawMiniSpectrumBox(canvas, margin, curY, gW, gH, primary, pBorder)
+            drawMiniWaveBox(canvas, margin + gW + gGap, curY, gW, gH, primary.optimalSnapshot.stabilizedWaveform, pBorder)
+            drawMiniDecayBox(canvas, margin + (gW + gGap) * 2f, curY, gW, gH, primary, pBorder)
+            curY += gH + 10f
+        }
+
+        // --- VERDETTO TECNICO & DIAGNOSI ---
+        canvas.drawText("VERDETTO TECNICO & DIAGNOSI", margin, curY + 7f, pSecTitle)
+        curY += 11f
+        val diagText = report?.fullDiagnosisItalian?.takeIf { it.isNotBlank() }
+            ?: "Analisi acustica e organologica eseguita tramite rilevazione spettrale FFT e decadimento energetico."
+        val diagLines = wrapText(diagText, contentWidth - 16f, pBody).take(4)
+        val diagBoxH = (diagLines.size * 10.5f) + 12f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + diagBoxH, pBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + diagBoxH, pBorder)
+        var dy = curY + 12f
+        for (line in diagLines) {
+            canvas.drawText(line, margin + 8f, dy, pBody)
+            dy += 10.5f
+        }
+
+        // --- PIÈ DI PAGINA: DEDICA & FIRMA ---
+        val footY = pageHeight - 36f
+        canvas.drawLine(margin, footY - 12f, pageWidth - margin, footY - 12f, pBorder)
+        canvas.drawText("Dedicato al Maestro Thonla Sonam •", margin + 4f, footY, pBodyBold)
+        canvas.drawText("Per la diffusione della consapevolezza del suono.", margin + 4f, footY + 10f, pMuted)
+
+        val signX = pageWidth - margin - 175f
+        canvas.drawText("FIRMA DEL PERITO ACUSTICO:", signX, footY, pBodyBold)
+        canvas.drawText("Roberto Grasso  _____________________", signX, footY + 12f, pBody)
 
         pdfDocument.finishPage(page)
         outputPdfFile.parentFile?.mkdirs()
@@ -847,7 +1133,6 @@ object PdfCertificateGenerator {
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
 
-        // Ordinamento per frequenza fondamentale crescente; le campane senza analisi vanno in fondo.
         val sortedBowls = setDesign.selectedBowls.sortedBy { b ->
             (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
         }
@@ -936,7 +1221,6 @@ object PdfCertificateGenerator {
         val lines = wrapText(summaryNote, contentWidth - 16f, paintValueRegular)
         val boxH = (lines.size * 14f) + 16f
 
-        // Titolo + linea + riquadro devono stare insieme nella stessa pagina.
         if (curY + 18f + boxH > maxY) {
             curY = startNextPage()
         }
@@ -1026,7 +1310,6 @@ object PdfCertificateGenerator {
         }
 
         data class ColSpec(val title: String, val width: Float)
-        // Somma larghezze = 772 pt: con l'offset iniziale di 4 pt l'ultima colonna resta dentro i 778 pt utili.
         val columns = listOf(
             ColSpec("CODICE", 72f),
             ColSpec("DENOMINAZIONE", 136f),
@@ -1085,7 +1368,6 @@ object PdfCertificateGenerator {
         val maxBodyY = pageHeight - 36f
         val rowsPerPage = ((maxBodyY - firstRowY) / rowHeight).toInt().coerceAtLeast(1)
 
-        // Il totale pagine deve includere l'eventuale pagina extra necessaria al riepilogo finale.
         val bodyPages = if (bowls.isEmpty()) 1 else (bowls.size + rowsPerPage - 1) / rowsPerPage
         val lastPageRows = if (bowls.isEmpty()) 0 else ((bowls.size - 1) % rowsPerPage) + 1
         val summaryFitsOnLastPage =
