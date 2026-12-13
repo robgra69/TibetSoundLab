@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,7 +68,10 @@ fun PdfPreviewDialog(
     title: String,
     onDismiss: () -> Unit,
     onShareClick: (File) -> Unit,
-    onPrintClick: (File) -> Unit
+    onPrintClick: (File) -> Unit,
+    showPhotoOption: Boolean = false,
+    includePhoto: Boolean = true,
+    onIncludePhotoChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
 
@@ -280,6 +284,32 @@ fun PdfPreviewDialog(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            if (showPhotoOption) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Allega la foto della campana",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Riquadro foto con didascalia nel certificato",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = includePhoto,
+                                        onCheckedChange = onIncludePhotoChange,
+                                        enabled = !isLoading
+                                    )
+                                }
                             }
 
                             Row(
