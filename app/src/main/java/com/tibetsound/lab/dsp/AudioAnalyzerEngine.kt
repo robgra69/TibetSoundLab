@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
@@ -16,6 +18,13 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.*
+
+/**
+ * Errore di registrazione o di analisi con messaggio già pronto da mostrare all'utente.
+ * Va intercettato dal chiamante di [AudioAnalyzerEngine.recordAndAnalyze],
+ * [AudioAnalyzerEngine.analyzeSignal] e [AudioAnalyzerEngine.calibrateNoiseFloor].
+ */
+class AudioAnalysisException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 @Serializable
 enum class ExcitationMode(val label: String) {
@@ -106,7 +115,12 @@ data class AcousticAnalysisResult(
     val acousticMorphologyProfile: String,
     val hasMetallicBuzzOrCrack: Boolean,
     val spectrumDisplayPoints: List<Float>,
-    val optimalSnapshot: LiveVisualTelemetry
+    val optimalSnapshot: LiveVisualTelemetry,
+    /**
+     * Misure che non è stato possibile ottenere e sono state stimate o sostituite da un valore neutro.
+     * Valore di default vuoto: compatibile con i JSON già salvati.
+     */
+    val analysisWarnings: List<String> = emptyList()
 )
 
 class AudioAnalyzerEngine {
@@ -121,6 +135,22 @@ class AudioAnalyzerEngine {
         const val SONOGRAM_BINS = 120
         const val SONOGRAM_COLS = 110
         const val SPECTRUM_DISPLAY_POINTS = 320
+
+        /** Sotto 1 s di audio non ha senso né registrare né analizzare. */
+        const val MIN_ANALYSIS_SAMPLES = SAMPLE_RATE
+
+        // Inviluppo a banda stretta per la misura del battimento (wha-wha): 441 campioni = 10 ms -> 100 Hz.
+        private const val ENVELOPE_STEP = 441
+        private const val ENVELOPE_RATE_HZ = 100.0
+        private const val MOD_MIN_SECONDS = 6
+        private const val MOD_MAX_SECONDS = 10
+        private const val MOD_TREND_HALF_WIDTH = 150      // 1,5 s per lato: toglie il decadimento, lascia il battimento
+        private const val MOD_MIN_FRAMES = 550            // 5,5 s utili sopra -30 dB
+        private const val MOD_MIN_COHERENCE = 0.2
+
+        // Valori neutri usati (e segnalati in analysisWarnings) solo quando la misura non è possibile.
+        private const val DEFAULT_STABILITY_CENTS = 1.2
+        private const val DEFAULT_CONSONANCE = 75.0
 
         private val NOTE_NAMES = arrayOf(
             "Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"
@@ -197,27 +227,81 @@ class AudioAnalyzerEngine {
         manualStopRequested = true
     }
 
+    // ------------------------------------------------------------------
+    // Gestione AudioRecord
+    // ------------------------------------------------------------------
+
+    /**
+     * Crea un AudioRecord inizializzato: prova prima la sorgente UNPROCESSED (API 24+),
+     * poi MIC. Se nessuna funziona lancia [AudioAnalysisException].
+     */
+    @SuppressLint("MissingPermission")
+    private fun createAudioRecord(bufferBytes: Int): AudioRecord {
+        val sources = ArrayList<Int>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            sources.add(MediaRecorder.AudioSource.UNPROCESSED)
+        }
+        sources.add(MediaRecorder.AudioSource.MIC)
+
+        for (source in sources) {
+            try {
+                val candidate = AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes
+                )
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) return candidate
+                candidate.release()
+            } catch (e: SecurityException) {
+                throw AudioAnalysisException("Permesso del microfono negato.", e)
+            } catch (ignored: IllegalArgumentException) {
+                // sorgente non supportata: prova la successiva
+            } catch (ignored: UnsupportedOperationException) {
+                // sorgente non supportata: prova la successiva
+            }
+        }
+        throw AudioAnalysisException("Microfono non disponibile: controlla il permesso di registrazione audio.")
+    }
+
+    private fun startRecordingChecked(recorder: AudioRecord) {
+        recorder.startRecording()
+        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            throw AudioAnalysisException("Impossibile avviare la registrazione (microfono occupato da un'altra app?).")
+        }
+    }
+
+    private fun releaseRecorder(recorder: AudioRecord) {
+        try {
+            if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()
+        } catch (ignored: IllegalStateException) {
+            // già fermo
+        }
+        recorder.release()
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun calibrateNoiseFloor(durationMs: Long = 2000L): Double = withContext(Dispatchers.IO) {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.UNPROCESSED,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf, 4096)
-        )
+        if (minBuf <= 0) {
+            throw AudioAnalysisException("Parametri audio non supportati da questo dispositivo.")
+        }
+        val recorder = createAudioRecord(maxOf(minBuf, 4096))
         val buffer = ShortArray(2048)
         var sumSq = 0.0
         var count = 0L
         val endTime = System.currentTimeMillis() + durationMs
 
-        recorder.startRecording()
         try {
+            startRecordingChecked(recorder)
             while (isActive && System.currentTimeMillis() < endTime) {
                 val read = recorder.read(buffer, 0, buffer.size)
+                if (read < 0) {
+                    throw AudioAnalysisException("Errore di lettura dal microfono (codice $read).")
+                }
                 if (read > 0) {
                     for (i in 0 until read) {
                         val norm = buffer[i] / 32768.0
@@ -227,13 +311,12 @@ class AudioAnalyzerEngine {
                 }
             }
         } finally {
-            recorder.stop()
-            recorder.release()
+            releaseRecorder(recorder)
         }
         val rms = if (count > 0) sqrt(sumSq / count) else 1e-5
         val db = 20.0 * log10(maxOf(rms, 1e-6))
-        calibratedNoiseFloorDb = db
-        db
+        setNoiseFloorDb(db)
+        calibratedNoiseFloorDb
     }
 
     @SuppressLint("MissingPermission")
@@ -257,13 +340,10 @@ class AudioAnalyzerEngine {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
         )
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.UNPROCESSED,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf * 2, 8192)
-        )
+        if (minBuf <= 0) {
+            throw AudioAnalysisException("Parametri audio non supportati da questo dispositivo.")
+        }
+        val recorder = createAudioRecord(maxOf(minBuf * 2, 8192))
 
         val readBuf = ShortArray(2048)
         val ringBuffer = FloatArray(LIVE_FFT_SIZE)
@@ -281,11 +361,14 @@ class AudioAnalyzerEngine {
         var bestSnapshotScore = -1.0
         var bestSnapshot = LiveVisualTelemetry()
 
-        recorder.startRecording()
         try {
+            startRecordingChecked(recorder)
             while (isActive && !manualStopRequested && writePos < totalSamplesTarget) {
                 val toRead = minOf(readBuf.size, totalSamplesTarget - writePos)
                 val read = recorder.read(readBuf, 0, toRead)
+                if (read < 0) {
+                    throw AudioAnalysisException("Errore di lettura dal microfono (codice $read).")
+                }
                 if (read > 0) {
                     var blockSq = 0.0
                     for (i in 0 until read) {
@@ -379,20 +462,32 @@ class AudioAnalyzerEngine {
                 }
             }
         } finally {
-            recorder.stop()
-            recorder.release()
+            releaseRecorder(recorder)
         }
 
-        val actualSamples = if (writePos > 0) allSamples.copyOf(writePos) else allSamples
+        // Se il coroutine è stato annullato non ha senso proseguire con l'analisi pesante.
+        ensureActive()
+
+        if (writePos < MIN_ANALYSIS_SAMPLES) {
+            throw AudioAnalysisException("Registrazione troppo breve o vuota: servono almeno 1 secondo di audio.")
+        }
+
+        val actualSamples = allSamples.copyOf(writePos)
         writeWavFile(outputWavFile, actualSamples, SAMPLE_RATE)
 
-        val result = analyzeSignal(
-            signal = actualSamples,
-            wavFilePath = outputWavFile.absolutePath,
-            requestedMode = requestedMode,
-            preferredTuning = preferredTuning,
-            capturedSnapshot = if (bestSnapshot.f0Hz > 0.0) bestSnapshot else _liveTelemetry.value
-        )
+        val result = try {
+            analyzeSignal(
+                signal = actualSamples,
+                wavFilePath = outputWavFile.absolutePath,
+                requestedMode = requestedMode,
+                preferredTuning = preferredTuning,
+                capturedSnapshot = if (bestSnapshot.f0Hz > 0.0) bestSnapshot else _liveTelemetry.value
+            )
+        } catch (e: AudioAnalysisException) {
+            // Analisi fallita: non lasciare un WAV orfano sul disco.
+            outputWavFile.delete()
+            throw e
+        }
         _liveTelemetry.value = result.optimalSnapshot
         result
     }
@@ -404,6 +499,10 @@ class AudioAnalyzerEngine {
         preferredTuning: TuningReference = TuningReference.HZ_432,
         capturedSnapshot: LiveVisualTelemetry? = null
     ): AcousticAnalysisResult {
+        if (signal.size < MIN_ANALYSIS_SAMPLES) {
+            throw AudioAnalysisException("Segnale troppo breve per l'analisi: servono almeno 1 secondo di audio.")
+        }
+        val warnings = ArrayList<String>()
         val durationSec = signal.size.toDouble() / SAMPLE_RATE
 
         val hop = 1024
@@ -445,6 +544,12 @@ class AudioAnalyzerEngine {
         val binHz = SAMPLE_RATE.toDouble() / OFFLINE_FFT_SIZE
 
         val (f0Hz, f1Hz, f2Hz) = extractHierarchicalBowlFrequencies(magSpectrum, binHz)
+        if (f0Hz <= 0.0) {
+            throw AudioAnalysisException(
+                "Nessuna frequenza fondamentale rilevata: registrazione silenziosa o troppo rumorosa. " +
+                    "Avvicina il microfono alla campana e ripeti la misura."
+            )
+        }
 
         val note432 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_432.a4Hz)
         val note440 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_440.a4Hz)
@@ -461,25 +566,51 @@ class AudioAnalyzerEngine {
             peakAbsDb = peakAbsDb
         )
 
-        val (stabilityCents, pitchSeries) = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
+        val stability = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
+        val stabilityCents = stability?.first ?: DEFAULT_STABILITY_CENTS
+        val pitchSeries: List<Float> = stability?.second ?: emptyList()
+        if (stability == null) {
+            warnings.add("Stabilità intonativa non misurabile: valore indicativo.")
+        }
 
         val decayDbCurve = frameRms.drop(peakFrame).map { r ->
             (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
         }
         val schroederCurve = computeSchroederCurve(decayDbCurve, peakAbsDb)
         val frameStepSec = hop.toDouble() / SAMPLE_RATE
-        val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
+        val iso = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
+            ?: throw AudioAnalysisException(
+                "Decadimento non misurabile: dopo il picco il segnale registrato è troppo breve."
+            )
+        warnings.addAll(iso.warnings)
+        val t20Sec = iso.t20Sec
+        val t30Sec = iso.t30Sec
+        val rt60Sec = iso.rt60Sec
+        val edtSec = iso.edtSec
 
         val f0Rt60 = partials.firstOrNull { it.index == 1 }?.decayRt60Sec ?: rt60Sec
-        val highRt60 = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }.average()
-            .let { if (it.isNaN() || it <= 0.1) rt60Sec * 0.8 else it }
+        val highMeasured = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }
+        val highRt60 = if (highMeasured.isNotEmpty()) {
+            highMeasured.average()
+        } else {
+            warnings.add("Sustain selettivo stimato: RT60 dei modi superiori non misurabile.")
+            rt60Sec * 0.8
+        }
         val selectiveSustainRatio = (f0Rt60 / maxOf(highRt60, 0.5)).coerceIn(0.4, 3.5)
 
-        val (beatHz, beatDepthPct, beatCoherence, beatSeries) = analyzeNaturalBeatWhaWha(
-            signal, sustainStartSample, f0Hz, f1Hz
-        )
+        val beatResult = analyzeNaturalBeatWhaWha(signal, sustainStartSample, f0Hz, f1Hz)
+        val beatHz = beatResult?.first ?: 0.0
+        val beatDepthPct = beatResult?.second ?: 0.0
+        val beatCoherence = beatResult?.third ?: 0.0
+        val beatSeries: List<Float> = beatResult?.fourth ?: emptyList()
+        if (beatResult == null) {
+            warnings.add("Battimento (wha-wha) non misurabile: servono almeno 6 s di sustain dopo l'attacco.")
+        }
 
-        val modalConsonance = computeModalConsonance(partials)
+        val modalConsonance = computeModalConsonance(partials) ?: run {
+            warnings.add("Consonanza modale non calcolabile (un solo modo rilevato): valore neutro.")
+            DEFAULT_CONSONANCE
+        }
         val (bandBalance, depthIndex, centroidHz, flatness, hnrDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
         val bloomRatio = if (f1Hz > 0 && f0Hz > 0) {
             val m0 = magAtFreq(magSpectrum, binHz, f0Hz)
@@ -563,7 +694,8 @@ class AudioAnalyzerEngine {
             acousticMorphologyProfile = morphology,
             hasMetallicBuzzOrCrack = buzzDetected,
             spectrumDisplayPoints = finalSpectrumPts,
-            optimalSnapshot = finalSnapshot
+            optimalSnapshot = finalSnapshot,
+            analysisWarnings = warnings.toList()
         )
     }
 
@@ -957,6 +1089,10 @@ class AudioAnalyzerEngine {
         }
     }
 
+    /**
+     * RT60 del singolo parziale. Restituisce null (non un valore stimato) se il decadimento
+     * a banda stretta non è misurabile.
+     */
     private fun estimatePartialDecayRt60(
         signal: FloatArray,
         startSample: Int,
@@ -987,50 +1123,36 @@ class AudioAnalyzerEngine {
             envDb.add((20.0 * log10(maxOf(r / peak, 1e-5))).toFloat().coerceIn(-70f, 0f))
         }
         val sch = computeSchroederCurve(envDb, peakAbsDb)
-        val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb)
-        return rt60.coerceIn(1.0, 360.0)
+        val metrics = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb) ?: return null
+        if (!metrics.t20Measured) return null
+        return metrics.rt60Sec.coerceIn(1.0, 360.0)
     }
 
+    /**
+     * Battimento del singolo parziale: (frequenza Hz, profondità %) oppure (null, null)
+     * se non c'è una modulazione periodica misurabile.
+     */
     private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
-        if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 3) return null to null
-        val len = minOf(SAMPLE_RATE * 8, signal.size - startSample)
-        val sub = signal.copyOfRange(startSample, startSample + len)
-        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 6.0)
-
-        val envStep = 441
-        val env = ArrayList<Float>()
-        var pos = 0
-        var maxEnv = 1e-5
-        val rawEnv = ArrayList<Double>()
-        while (pos + envStep <= filtered.size) {
-            var s = 0.0
-            for (i in 0 until envStep) {
-                val v = filtered[pos + i].toDouble()
-                s += v * v
-            }
-            val r = sqrt(s / envStep)
-            if (r > maxEnv) maxEnv = r
-            rawEnv.add(r)
-            pos += envStep
-        }
-        for (r in rawEnv) env.add((r / maxEnv).toFloat())
-        val beatHz = estimateLiveBeatHz(env, 100.0)
-        val minE = env.drop(10).take(env.size / 2).minOrNull() ?: 0f
-        val maxE = env.drop(10).take(env.size / 2).maxOrNull() ?: 1f
-        val depthPct = (((maxE - minE) / maxOf(maxE, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
-        return (if (beatHz > 0.15) beatHz else null) to depthPct
+        val env = narrowbandEnvelope(signal, startSample, freqHz, q = 6.0) ?: return null to null
+        val mod = measureEnvelopeModulation(env) ?: return null to null
+        if (mod.beatHz <= 0.0) return null to null
+        return mod.beatHz to mod.depthPercent
     }
 
+    /**
+     * Stabilità del pitch nel tempo: (deviazione standard in cents, serie in cents)
+     * oppure null se il segnale è troppo corto per misurarla.
+     */
     private fun measurePitchStabilityOverTime(
         signal: FloatArray,
         startSample: Int,
         refF0: Double
-    ): Pair<Double, List<Float>> {
-        if (refF0 <= 0.0 || signal.size - startSample < 8192) return 1.2 to listOf(0f, 0f)
+    ): Pair<Double, List<Float>>? {
+        if (refF0 <= 0.0 || signal.size - startSample < 8192) return null
         val winSize = 16384
         val effectiveStart = if (signal.size - startSample >= winSize) startSample else maxOf(0, signal.size - winSize)
         val available = signal.size - effectiveStart
-        if (available < 8192) return 1.2 to listOf(0f, 0f)
+        if (available < 8192) return null
 
         val actualWin = if (available >= winSize) winSize else 8192
         val step = maxOf(2048, (available - actualWin) / 48)
@@ -1048,49 +1170,168 @@ class AudioAnalyzerEngine {
             }
             pos += step
         }
-        if (centsList.size < 2) return 1.2 to listOf(0f, 0f)
+        if (centsList.size < 2) return null
         val mean = centsList.average()
         val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.15, 25.0)
         return stdDev to centsList
     }
 
+    // ------------------------------------------------------------------
+    // Battimento / wha-wha
+    // ------------------------------------------------------------------
+
+    private class ModulationResult(
+        val beatHz: Double,
+        val depthPercent: Double,
+        val coherence: Double
+    )
+
+    /**
+     * Inviluppo RMS a banda stretta (passo 10 ms) del segnale attorno a [freqHz].
+     * Restituisce null se dopo [startSample] ci sono meno di [MOD_MIN_SECONDS] secondi di audio.
+     */
+    private fun narrowbandEnvelope(
+        signal: FloatArray,
+        startSample: Int,
+        freqHz: Double,
+        q: Double
+    ): DoubleArray? {
+        if (freqHz <= 0.0) return null
+        val available = signal.size - startSample
+        if (available < SAMPLE_RATE * MOD_MIN_SECONDS) return null
+
+        val len = minOf(SAMPLE_RATE * MOD_MAX_SECONDS, available)
+        val sub = signal.copyOfRange(startSample, startSample + len)
+        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q)
+
+        val frames = len / ENVELOPE_STEP
+        val env = DoubleArray(frames)
+        for (f in 0 until frames) {
+            val base = f * ENVELOPE_STEP
+            var s = 0.0
+            for (i in 0 until ENVELOPE_STEP) {
+                val v = filtered[base + i].toDouble()
+                s += v * v
+            }
+            env[f] = sqrt(s / ENVELOPE_STEP)
+        }
+        return env
+    }
+
+    /**
+     * Misura la modulazione periodica (battimento) di un inviluppo, separandola dal decadimento.
+     *
+     * 1. Si usa solo la parte dell'inviluppo sopra -30 dB dal massimo (oltre c'è rumore).
+     * 2. Il decadimento si toglie nel dominio logaritmico sottraendo una media mobile (1,5 s per lato);
+     *    i bordi, dove la media è distorta, vengono scartati.
+     * 3. Frequenza e profondità sono calcolate sulla STESSA finestra residua.
+     * 4. La coerenza è la prominenza del picco di modulazione nello spettro (0..1), non una costante.
+     *    Se non c'è un picco netto (coerenza < [MOD_MIN_COHERENCE]) il risultato è "nessun battimento".
+     *
+     * La soglia di coerenza è empirica: va verificata su registrazioni reali.
+     */
+    private fun measureEnvelopeModulation(env: DoubleArray): ModulationResult? {
+        val skip = 5 // scarta il transitorio iniziale del filtro
+        val n0 = env.size
+        if (n0 < MOD_MIN_FRAMES + skip) return null
+
+        // media mobile a 5 punti per togliere l'ondulazione dovuta al ciclo del segnale
+        val sm = DoubleArray(n0) { i ->
+            val a = maxOf(0, i - 2)
+            val b = minOf(n0 - 1, i + 2)
+            var s = 0.0
+            for (k in a..b) s += env[k]
+            s / (b - a + 1)
+        }
+
+        var maxE = 0.0
+        for (i in skip until n0) if (sm[i] > maxE) maxE = sm[i]
+        if (maxE <= 1e-9) return null
+
+        val cutoff = maxE * 0.0316 // -30 dB
+        var end = n0
+        for (i in skip until n0) {
+            if (sm[i] < cutoff) {
+                end = i
+                break
+            }
+        }
+        val m = end - skip
+        if (m < MOD_MIN_FRAMES) return null
+
+        val logEnv = DoubleArray(m) { ln(maxOf(sm[it + skip], 1e-9)) }
+        val w = MOD_TREND_HALF_WIDTH
+        val prefix = DoubleArray(m + 1)
+        for (i in 0 until m) prefix[i + 1] = prefix[i] + logEnv[i]
+
+        val central = DoubleArray(m - 2 * w)
+        for (i in w until m - w) {
+            val trend = (prefix[i + w + 1] - prefix[i - w]) / (2 * w + 1)
+            central[i - w] = logEnv[i] - trend
+        }
+
+        // Profondità: scarto 5°-95° percentile del residuo, espresso come (hi - lo) / hi sull'ampiezza.
+        val sorted = central.sortedArray()
+        val p05 = sorted[(sorted.size * 0.05).toInt()]
+        val p95 = sorted[minOf(sorted.size - 1, (sorted.size * 0.95).toInt())]
+        val depth = ((1.0 - exp(p05 - p95)) * 100.0).coerceIn(0.0, 100.0)
+
+        // Frequenza di modulazione: FFT con zero-padding del residuo, picco in 0,2..8 Hz.
+        val meanC = central.average()
+        var nfft = 1024
+        while (nfft < central.size * 4) nfft *= 2
+        val re = DoubleArray(nfft)
+        val im = DoubleArray(nfft)
+        for (i in central.indices) {
+            val hann = 0.5 * (1.0 - cos(2.0 * PI * i / maxOf(1, central.size - 1)))
+            re[i] = (central[i] - meanC) * hann
+        }
+        FftMath.fft(re, im)
+
+        val binHz = ENVELOPE_RATE_HZ / nfft
+        val minBin = maxOf(1, ceil(0.2 / binHz).toInt())
+        val maxBin = minOf(nfft / 2 - 2, (8.0 / binHz).toInt())
+        if (maxBin <= minBin + 2) return null
+
+        val mags = DoubleArray(maxBin - minBin + 1) { hypot(re[minBin + it], im[minBin + it]) }
+        var bestIdx = 0
+        for (i in mags.indices) if (mags[i] > mags[bestIdx]) bestIdx = i
+        val peak = mags[bestIdx]
+        val median = mags.sortedArray()[mags.size / 2]
+        val ratio = peak / maxOf(median, 1e-12)
+        val coherence = ((ratio - 2.0) / 10.0).coerceIn(0.0, 1.0)
+
+        if (coherence < MOD_MIN_COHERENCE) {
+            return ModulationResult(0.0, 0.0, coherence)
+        }
+
+        val b = minBin + bestIdx
+        val y0 = hypot(re[b - 1], im[b - 1])
+        val y2 = hypot(re[b + 1], im[b + 1])
+        val denom = y0 - 2.0 * peak + y2
+        val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
+        val beatHz = (b + delta) * binHz
+
+        return ModulationResult(beatHz, depth, coherence)
+    }
+
+    /**
+     * Wha-wha della fondamentale: (frequenza Hz, profondità %, coerenza 0..1, inviluppo normalizzato)
+     * oppure null se il sustain registrato è troppo breve per misurarlo.
+     */
     private fun analyzeNaturalBeatWhaWha(
         signal: FloatArray,
         startSample: Int,
         f0Hz: Double,
         f1Hz: Double
-    ): Quadruple<Double, Double, Double, List<Float>> {
+    ): Quadruple<Double, Double, Double, List<Float>>? {
         val target = if (f0Hz > 0.0) f0Hz else f1Hz
-        if (target <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) {
-            return Quadruple(0.0, 0.0, 0.5, listOf(0.5f, 0.5f))
-        }
-        val len = minOf(SAMPLE_RATE * 10, signal.size - startSample)
-        val sub = signal.copyOfRange(startSample, startSample + len)
-        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), target, q = 5.0)
+        val env = narrowbandEnvelope(signal, startSample, target, q = 5.0) ?: return null
+        val mod = measureEnvelopeModulation(env) ?: return null
 
-        val envStep = 441
-        val rawEnv = ArrayList<Double>()
-        var pos = 0
-        while (pos + envStep <= filtered.size) {
-            var s = 0.0
-            for (i in 0 until envStep) {
-                val v = filtered[pos + i].toDouble()
-                s += v * v
-            }
-            rawEnv.add(sqrt(s / envStep))
-            pos += envStep
-        }
-        val maxE = rawEnv.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
-        val normEnv = rawEnv.map { (it / maxE).toFloat() }
-        val beatHz = estimateLiveBeatHz(normEnv, 100.0)
-
-        val activeSlice = normEnv.take(minOf(normEnv.size, 400))
-        val hi = activeSlice.maxOrNull() ?: 1f
-        val lo = activeSlice.minOrNull() ?: 0f
-        val depthPct = (((hi - lo) / maxOf(hi, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
-        val coherence = if (beatHz in 0.3..8.0 && depthPct > 10.0) 0.88 else 0.65
-
-        return Quadruple(beatHz, depthPct, coherence, normEnv.take(120))
+        val maxE = (env.maxOrNull() ?: 1e-6).coerceAtLeast(1e-6)
+        val series = env.take(120).map { (it / maxE).toFloat() }
+        return Quadruple(mod.beatHz, mod.depthPercent, mod.coherence, series)
     }
 
     private fun estimateLiveBeatHz(envelope: List<Float>, envSampleRate: Double): Double {
@@ -1147,12 +1388,27 @@ class AudioAnalyzerEngine {
         }
     }
 
+    private class IsoDecayMetrics(
+        val t20Sec: Double,
+        val t30Sec: Double,
+        val rt60Sec: Double,
+        val edtSec: Double,
+        /** true se T20 deriva da una regressione reale e non da una stima. */
+        val t20Measured: Boolean,
+        val warnings: List<String>
+    )
+
+    /**
+     * Metriche di decadimento dalla curva di Schroeder. Restituisce null se la curva è troppo corta.
+     * Quando una pendenza non è misurabile il valore viene stimato dagli altri e la stima è segnalata in [IsoDecayMetrics.warnings].
+     */
     private fun computeIsoDecayMetrics(
         schroederDb: List<Float>,
         stepSec: Double,
         peakAbsDb: Double = -12.0
-    ): Quadruple<Double, Double, Double, Double> {
-        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 11.4, 2.0)
+    ): IsoDecayMetrics? {
+        if (schroederDb.size < 6 || stepSec <= 0.0) return null
+        val warnings = ArrayList<String>()
 
         val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
         val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
@@ -1189,14 +1445,17 @@ class AudioAnalyzerEngine {
         val edtSec = if (slopeEdt != null) {
             (-60.0 / slopeEdt).coerceIn(0.8, 180.0)
         } else {
+            warnings.add("EDT stimato: pendenza iniziale non misurabile.")
             (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 120.0)
         }
 
         val slopeT20 = linearRegressionSlopeDbPerSec(-5.0f, -25.0f)
             ?: linearRegressionSlopeDbPerSec(-3.0f, -18.0f)
+        val t20Measured = slopeT20 != null
         val t20Sec = if (slopeT20 != null) {
             (-20.0 / slopeT20).coerceIn(1.0, 140.0)
         } else {
+            warnings.add("T20 stimato dall'EDT: dinamica del segnale insufficiente.")
             (edtSec * 0.36).coerceIn(1.2, 110.0)
         }
 
@@ -1204,15 +1463,17 @@ class AudioAnalyzerEngine {
         val t30Sec = if (slopeT30 != null) {
             (-30.0 / slopeT30).coerceIn(1.5, 210.0)
         } else {
+            warnings.add("T30 stimato dal T20: dinamica del segnale insufficiente.")
             (t20Sec * 1.48).coerceIn(1.8, 195.0)
         }
 
         val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 360.0)
-        return Quadruple(t20Sec, t30Sec, rt60Sec, edtSec)
+        return IsoDecayMetrics(t20Sec, t30Sec, rt60Sec, edtSec, t20Measured, warnings)
     }
 
-    private fun computeModalConsonance(partials: List<HarmonicPartial>): Double {
-        if (partials.size < 2) return 75.0
+    /** Indice di consonanza modale 40..99, oppure null se c'è un solo modo (nulla da confrontare). */
+    private fun computeModalConsonance(partials: List<HarmonicPartial>): Double? {
+        if (partials.size < 2) return null
         val idealRatios = listOf(2.0, 2.5, 2.667, 2.756, 3.0, 4.0, 5.0, 5.404, 6.0, 8.0, 8.93)
         var scoreSum = 0.0
         var count = 0
@@ -1223,7 +1484,7 @@ class AudioAnalyzerEngine {
             scoreSum += pScore
             count++
         }
-        return if (count > 0) (scoreSum / count).coerceIn(40.0, 99.0) else 78.0
+        return (scoreSum / count).coerceIn(40.0, 99.0)
     }
 
     private fun computeSpectralMetrics(
@@ -1283,11 +1544,12 @@ class AudioAnalyzerEngine {
     }
 
     private fun classifyMorphology(f0: Double, f1: Double, rt60: Double, beatDepth: Double): String {
-        val ratio = if (f0 > 0 && f1 > 0) f1 / f0 else 2.75
+        // Se F1 non è stato rilevato il rapporto è sconosciuto: non si assume il valore "classico".
+        val ratio: Double? = if (f0 > 0 && f1 > 0) f1 / f0 else null
         return when {
             f0 < 135.0 && rt60 > 45.0 -> "Grave Profondo / Risonanza Somatica Lunga"
-            ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
-            ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
+            ratio != null && ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
+            ratio != null && ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
             f0 > 320.0 -> "Acuto Cristallino / Alta Proiezione Armonica"
             else -> "Timbro Armonico Complesso"
         }
