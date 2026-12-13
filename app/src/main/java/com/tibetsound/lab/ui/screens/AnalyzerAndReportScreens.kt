@@ -126,7 +126,7 @@ fun AnalyzerScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "1. Tecnica di Eccitazione",
+                    text = "1. Tecnica di Attivazione",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
