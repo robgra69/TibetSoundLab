@@ -1,1333 +1,2189 @@
-package com.tibetsound.lab.dsp
+package com.tibetsound.lab.ui.screens
 
-import android.annotation.SuppressLint
-import android.media.AudioFormat
-import android.media.AudioRecord
-import android.media.MediaRecorder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import java.io.File
-import java.io.RandomAccessFile
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.tibetsound.lab.domain.scoring.AspectEvaluation
+import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
+import com.tibetsound.lab.domain.scoring.QualityReport
+import com.tibetsound.lab.dsp.*
 import java.util.Locale
-import kotlin.math.*
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.max
 
-@Serializable
-enum class ExcitationMode(val label: String) {
-    PERCUSSION("A) Percussione"),
-    RIMMING("B) Sfregamento")
+private val ObsidianCardBg = Color(0xFF141B22)
+private val ObsidianInnerBg = Color(0xFF1B252F)
+private val BronzeGold = Color(0xFFD4AF37)
+private val WarmAmber = Color(0xFFFFD54F)
+private val TealCyan = Color(0xFF4DD0E1)
+private val SageGreen = Color(0xFF81C784)
+private val CoralBeat = Color(0xFFFF8A65)
+private val LabelMuted = Color(0xFFB0BEC5)
+private val LabelBright = Color(0xFFECEFF1)
+
+private enum class SpectrumFrequencyRange(
+    val shortLabel: String,
+    val fullLabel: String,
+    val minHz: Double,
+    val maxHz: Double,
+    val axisTicks: List<String>
+) {
+    STANDARD_40_1200(
+        shortLabel = "40 – 1200 Hz",
+        fullLabel = "40 – 1200 Hz (Standard)",
+        minHz = 40.0,
+        maxHz = 1200.0,
+        axisTicks = listOf("40 Hz", "95 Hz", "220 Hz", "510 Hz", "1200 Hz")
+    ),
+    DEEP_35_600(
+        shortLabel = "35 – 600 Hz",
+        fullLabel = "35 – 600 Hz (Gravi / Hum)",
+        minHz = 35.0,
+        maxHz = 600.0,
+        axisTicks = listOf("35 Hz", "72 Hz", "145 Hz", "295 Hz", "600 Hz")
+    ),
+    EXTENDED_40_2500(
+        shortLabel = "40 – 2500 Hz",
+        fullLabel = "40 – 2500 Hz (Esteso)",
+        minHz = 40.0,
+        maxHz = 2500.0,
+        axisTicks = listOf("40 Hz", "110 Hz", "315 Hz", "890 Hz", "2.5 kHz")
+    ),
+    FULL_35_6500(
+        shortLabel = "35 – 6500 Hz",
+        fullLabel = "35 – 6500 Hz (Spettro Completo)",
+        minHz = 35.0,
+        maxHz = 6500.0,
+        axisTicks = listOf("35 Hz", "150 Hz", "600 Hz", "2.5 kHz", "6.5 kHz")
+    )
 }
 
-@Serializable
-enum class TuningReference(val a4Hz: Double, val label: String) {
-    HZ_432(432.0, "432 Hz"),
-    HZ_440(440.0, "440 Hz")
-}
-
-@Serializable
-data class SpectralBandBalance(
-    val subWarmthPercent: Double,
-    val bodyMidPercent: Double,
-    val shimmerHighPercent: Double
-)
-
-@Serializable
-data class HarmonicPartial(
-    val index: Int,
-    val modalLabel: String,
-    val frequencyHz: Double,
-    val ratioToFundamental: Double,
-    val magnitudeLinear: Double,
-    val relativeDb: Double,
-    val noteName432: String,
-    val centsDeviation432: Double,
-    val noteName440: String,
-    val centsDeviation440: Double,
-    val beatFrequencyHz: Double? = null,
-    val beatDepthPercent: Double? = null,
-    val decayRt60Sec: Double? = null
-)
-
-@Serializable
-data class LiveVisualTelemetry(
-    val elapsedSec: Float = 0f,
-    val remainingSec: Float = 0f,
-    val f0Hz: Double = 0.0,
-    val f1Hz: Double = 0.0,
-    val f2Hz: Double = 0.0,
-    val liveBeatHz: Double = 0.0,
-    val spectrumPoints: List<Float> = emptyList(),
-    val stabilizedWaveform: List<Float> = emptyList(),
-    val decayCurveDb: List<Float> = emptyList(),
-    val schroederCurveDb: List<Float> = emptyList(),
-    val pitchStabilityCentsSeries: List<Float> = emptyList(),
-    val beatEnvelopeSeries: List<Float> = emptyList(),
-    val sonogramHistory: List<List<Float>> = emptyList()
-)
-
-@Serializable
-data class AcousticAnalysisResult(
-    val wavFilePath: String,
-    val sampleRate: Int,
-    val durationSec: Double,
-    val detectedExcitationMode: ExcitationMode,
-    val preferredReference: TuningReference,
-    val fundamentalHz: Double,
-    val secondaryHz: Double,
-    val tertiaryHz: Double,
-    val fundamentalStabilityCents: Double,
-    val noteName432: String,
-    val centsDeviation432: Double,
-    val noteName440: String,
-    val centsDeviation440: Double,
-    val closerReference: TuningReference,
-    val partials: List<HarmonicPartial>,
-    val sustainRt60Sec: Double,
-    val sustainT20Sec: Double,
-    val sustainT30Sec: Double,
-    val schroederEdtSec: Double,
-    val selectiveSustainRatio: Double,
-    val modalConsonanceIndex: Double,
-    val soundDepthIndex: Double,
-    val beatFrequencyHz: Double,
-    val beatModulationDepthPercent: Double,
-    val beatPhaseCoherence: Double,
-    val harmonicToNoiseRatioDb: Double,
-    val spectralCentroidHz: Double,
-    val spectralBloomRatio: Double,
-    val inharmonicityIndex: Double,
-    val spectralFlatness: Double,
-    val bandBalance: SpectralBandBalance,
-    val acousticMorphologyProfile: String,
-    val hasMetallicBuzzOrCrack: Boolean,
-    val spectrumDisplayPoints: List<Float>,
-    val optimalSnapshot: LiveVisualTelemetry
-)
-
-class AudioAnalyzerEngine {
-
-    companion object {
-        const val SAMPLE_RATE = 44100
-        const val LIVE_FFT_SIZE = 16384
-        const val OFFLINE_FFT_SIZE = 65536
-        const val MIN_BOWL_FREQ = 38.0
-        const val MAX_BOWL_FREQ = 6500.0
-        const val MAX_MANUAL_DURATION_SEC = 180
-        const val SONOGRAM_BINS = 120
-        const val SONOGRAM_COLS = 110
-        const val SPECTRUM_DISPLAY_POINTS = 320
-    }
-
-    private val _liveTelemetry = MutableStateFlow(LiveVisualTelemetry())
-    val liveTelemetry: StateFlow<LiveVisualTelemetry> = _liveTelemetry
-
-    private val _liveRmsDb = MutableStateFlow(-90.0)
-    val liveRmsDb: StateFlow<Double> = _liveRmsDb
-
-    @Volatile
-    private var oscilloscopeCycles: Int = 3
-
-    @Volatile
-    private var manualStopRequested: Boolean = false
-
-    @Volatile
-    private var calibratedNoiseFloorDb: Double = -68.0
-
-    private var smoothedSpectrum: FloatArray? = null
-    private var smoothedWaveform: FloatArray? = null
-    private var lockedFundamentalHz: Double = 0.0
-
-    fun setOscilloscopeCycles(cycles: Int) {
-        oscilloscopeCycles = cycles.coerceIn(1, 12)
-    }
-
-    fun setNoiseFloorDb(db: Double) {
-        calibratedNoiseFloorDb = db.coerceIn(-90.0, -25.0)
-    }
-
-    fun resetManualStopFlag() {
-        manualStopRequested = false
-    }
-
-    fun requestManualStop() {
-        manualStopRequested = true
-    }
-
-    @SuppressLint("MissingPermission")
-    suspend fun calibrateNoiseFloor(durationMs: Long = 2000L): Double = withContext(Dispatchers.IO) {
-        val minBuf = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+@Composable
+fun AnalyzerScreen(
+    telemetry: LiveVisualTelemetry,
+    liveRmsDb: Double,
+    noiseFloorDb: Double,
+    selectedMode: ExcitationMode,
+    preferredTuning: TuningReference,
+    strictness: EvaluationStrictness,
+    testDurationSec: Int,
+    manualDurationEnabled: Boolean = false,
+    autoStopOnMinThreshold: Boolean = false,
+    minSilenceThresholdDb: Double = -58.0,
+    minSilenceHoldSec: Double = 4.0,
+    oscilloscopeCycles: Int,
+    keepScreenOn: Boolean,
+    hasPercussionDone: Boolean,
+    hasRimmingDone: Boolean,
+    isCalibrating: Boolean,
+    isRecording: Boolean,
+    latestAnalysis: AcousticAnalysisResult?,
+    onModeChange: (ExcitationMode) -> Unit,
+    onTuningChange: (TuningReference) -> Unit,
+    onStrictnessChange: (EvaluationStrictness) -> Unit,
+    onDurationChange: (Int) -> Unit,
+    onManualDurationChange: (Boolean) -> Unit = {},
+    onAutoStopMinThresholdChange: (Boolean) -> Unit = {},
+    onMinThresholdConfigChange: (Double, Double) -> Unit = { _, _ -> },
+    onCyclesChange: (Int) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
+    onCalibrateClick: () -> Unit,
+    onRecordClick: () -> Unit,
+    onStopEarlyClick: () -> Unit,
+    onResetSessionClick: () -> Unit,
+    onOpenReportClick: () -> Unit = {},
+    onArchiveBowlClick: () -> Unit = {}
+) {
+    val isFinalFrozen = !isRecording && (latestAnalysis != null || telemetry.f0Hz > 0.0)
+    val effectiveTelemetry = if (!isRecording && latestAnalysis != null) {
+        latestAnalysis.optimalSnapshot.copy(
+            f0Hz = if (latestAnalysis.fundamentalHz > 0.0) latestAnalysis.fundamentalHz else latestAnalysis.optimalSnapshot.f0Hz,
+            f1Hz = if (latestAnalysis.secondaryHz > 0.0) latestAnalysis.secondaryHz else latestAnalysis.optimalSnapshot.f1Hz,
+            f2Hz = if (latestAnalysis.tertiaryHz > 0.0) latestAnalysis.tertiaryHz else latestAnalysis.optimalSnapshot.f2Hz,
+            spectrumPoints = if (latestAnalysis.spectrumDisplayPoints.isNotEmpty()) latestAnalysis.spectrumDisplayPoints else latestAnalysis.optimalSnapshot.spectrumPoints
         )
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.UNPROCESSED,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf, 4096)
-        )
-        val buffer = ShortArray(2048)
-        var sumSq = 0.0
-        var count = 0L
-        val endTime = System.currentTimeMillis() + durationMs
+    } else {
+        telemetry
+    }
 
-        recorder.startRecording()
-        try {
-            while (isActive && System.currentTimeMillis() < endTime) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    for (i in 0 until read) {
-                        val norm = buffer[i] / 32768.0
-                        sumSq += norm * norm
-                        count++
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "TIBETSOUND LAB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BronzeGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Laboratorio Acustico",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Analisi Modale, Spettrale e Consonanza Armonica",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LabelMuted
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.BrightnessHigh,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = if (keepScreenOn) WarmAmber else Color.Gray
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("Schermo ON", style = MaterialTheme.typography.labelSmall, color = Color.White)
                     }
+                    Switch(
+                        checked = keepScreenOn,
+                        onCheckedChange = onKeepScreenOnChange
+                    )
                 }
             }
-        } finally {
-            recorder.stop()
-            recorder.release()
         }
-        val rms = if (count > 0) sqrt(sumSq / count) else 1e-5
-        val db = 20.0 * log10(maxOf(rms, 1e-6))
-        calibratedNoiseFloorDb = db
-        db
-    }
 
-    @SuppressLint("MissingPermission")
-    suspend fun recordAndAnalyze(
-        outputWavFile: File,
-        durationSec: Int = 30,
-        requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
-        preferredTuning: TuningReference = TuningReference.HZ_432
-    ): AcousticAnalysisResult = withContext(Dispatchers.IO) {
-        val isManualMode = durationSec <= 0
-        val effectiveMaxSec = if (isManualMode) MAX_MANUAL_DURATION_SEC else durationSec
-        val totalSamplesTarget = SAMPLE_RATE * effectiveMaxSec
-        val allSamples = FloatArray(totalSamplesTarget)
-        var writePos = 0
+        ElevatedCard(
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "1. Tecnica di Attivazione",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedMode == ExcitationMode.PERCUSSION,
+                        onClick = { if (!isRecording) onModeChange(ExcitationMode.PERCUSSION) },
+                        label = {
+                            Text(
+                                text = if (hasPercussionDone) "A) Percussione ✓" else "A) Percussione",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedMode == ExcitationMode.RIMMING,
+                        onClick = { if (!isRecording) onModeChange(ExcitationMode.RIMMING) },
+                        label = {
+                            Text(
+                                text = if (hasRimmingDone) "B) Sfregamento ✓" else "B) Sfregamento",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
 
-        manualStopRequested = false
-        smoothedSpectrum = null
-        smoothedWaveform = null
-        lockedFundamentalHz = 0.0
-
-        val minBuf = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-        )
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.UNPROCESSED,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuf * 2, 8192)
-        )
-
-        val readBuf = ShortArray(2048)
-        val ringBuffer = FloatArray(LIVE_FFT_SIZE)
-        var ringWriteIdx = 0
-        var samplesSinceLastUpdate = 0
-        val updateStepSamples = SAMPLE_RATE / 15
-
-        val decayDbHistory = ArrayList<Float>(effectiveMaxSec * 15)
-        val pitchCentsHistory = ArrayList<Float>(effectiveMaxSec * 15)
-        val beatEnvHistory = ArrayList<Float>(effectiveMaxSec * 15)
-        val sonogramHistory = ArrayList<List<Float>>(SONOGRAM_COLS)
-
-        var peakRmsDb = -90.0
-        var refF0 = 0.0
-        var bestSnapshotScore = -1.0
-        var bestSnapshot = LiveVisualTelemetry()
-
-        recorder.startRecording()
-        try {
-            while (isActive && !manualStopRequested && writePos < totalSamplesTarget) {
-                val toRead = minOf(readBuf.size, totalSamplesTarget - writePos)
-                val read = recorder.read(readBuf, 0, toRead)
-                if (read > 0) {
-                    var blockSq = 0.0
-                    for (i in 0 until read) {
-                        val s = readBuf[i] / 32768f
-                        allSamples[writePos++] = s
-                        ringBuffer[ringWriteIdx] = s
-                        ringWriteIdx = (ringWriteIdx + 1) % LIVE_FFT_SIZE
-                        blockSq += s * s
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(0.85f)) {
+                        Text("Diapason Hz", style = MaterialTheme.typography.labelMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = preferredTuning == TuningReference.HZ_432,
+                                onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_432) },
+                                label = { Text("432") }
+                            )
+                            FilterChip(
+                                selected = preferredTuning == TuningReference.HZ_440,
+                                onClick = { if (!isRecording) onTuningChange(TuningReference.HZ_440) },
+                                label = { Text("440") }
+                            )
+                        }
                     }
-                    val rms = sqrt(blockSq / read)
-                    val rmsDb = 20.0 * log10(maxOf(rms.toDouble(), 1e-6))
-                    _liveRmsDb.value = rmsDb
-                    if (rmsDb > peakRmsDb) peakRmsDb = rmsDb
 
-                    samplesSinceLastUpdate += read
-                    if (samplesSinceLastUpdate >= updateStepSamples && writePos >= LIVE_FFT_SIZE / 2) {
-                        samplesSinceLastUpdate = 0
-                        val linearWindow = FloatArray(LIVE_FFT_SIZE)
-                        for (i in 0 until LIVE_FFT_SIZE) {
-                            linearWindow[i] = ringBuffer[(ringWriteIdx + i) % LIVE_FFT_SIZE]
-                        }
-
-                        val (f0, f1, f2) = detectBowlModalFrequencies(linearWindow, SAMPLE_RATE, lockedFundamentalHz)
-                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 3.0)) {
-                            lockedFundamentalHz = if (lockedFundamentalHz == 0.0) f0
-                            else (lockedFundamentalHz * 0.72 + f0 * 0.28)
-                        }
-
-                        val activeF0 = if (lockedFundamentalHz > 0.0) lockedFundamentalHz else f0
-                        val specPts = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, SPECTRUM_DISPLAY_POINTS)
-                        val wavePts = extractLockedOscilloscopeWaveform(
-                            linearWindow,
-                            SAMPLE_RATE,
-                            activeF0,
-                            oscilloscopeCycles
+                    Column(modifier = Modifier.weight(1.35f)) {
+                        Text(
+                            text = if (manualDurationEnabled) "Durata Rilevazione (Man)" else "Durata Rilevazione (s)",
+                            style = MaterialTheme.typography.labelMedium
                         )
-
-                        val relDb = (rmsDb - peakRmsDb).toFloat().coerceIn(-70f, 0f)
-                        decayDbHistory.add(relDb)
-
-                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 4.0)) {
-                            if (refF0 == 0.0) refF0 = f0
-                            val centsDiff = (1200.0 * ln(f0 / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
-                            pitchCentsHistory.add(centsDiff)
-                        } else if (pitchCentsHistory.isNotEmpty()) {
-                            pitchCentsHistory.add(pitchCentsHistory.last())
-                        }
-
-                        val normEnv = ((rmsDb + 65.0) / 55.0).toFloat().coerceIn(0f, 1f)
-                        beatEnvHistory.add(normEnv)
-
-                        val sonoSlice = computeLogDecibelSpectrum(
-                            samples = linearWindow,
-                            sampleRate = SAMPLE_RATE,
-                            numPoints = SONOGRAM_BINS,
-                            applyTemporalSmoothing = false,
-                            dynamicRangeDb = 54.0
-                        )
-                        if (sonogramHistory.size >= SONOGRAM_COLS) sonogramHistory.removeAt(0)
-                        sonogramHistory.add(sonoSlice)
-
-                        val schroederLive = computeSchroederCurve(decayDbHistory, peakRmsDb)
-                        val liveBeat = estimateLiveBeatHz(beatEnvHistory, 15.0)
-
-                        val elapsed = writePos / SAMPLE_RATE.toFloat()
-                        val remaining = if (isManualMode) 0f else maxOf(0f, durationSec - elapsed)
-
-                        val telemetry = LiveVisualTelemetry(
-                            elapsedSec = elapsed,
-                            remainingSec = remaining,
-                            f0Hz = activeF0,
-                            f1Hz = f1,
-                            f2Hz = f2,
-                            liveBeatHz = liveBeat,
-                            spectrumPoints = specPts,
-                            stabilizedWaveform = wavePts,
-                            decayCurveDb = decayDbHistory.toList(),
-                            schroederCurveDb = schroederLive,
-                            pitchStabilityCentsSeries = pitchCentsHistory.toList(),
-                            beatEnvelopeSeries = beatEnvHistory.toList(),
-                            sonogramHistory = sonogramHistory.toList()
-                        )
-                        _liveTelemetry.value = telemetry
-
-                        val snapQuality = (rmsDb + 70.0) + (if (f0 > 0.0) 25.0 else 0.0) + (if (f1 > 0.0) 15.0 else 0.0)
-                        if (elapsed >= 0.8f && snapQuality > bestSnapshotScore) {
-                            bestSnapshotScore = snapQuality
-                            bestSnapshot = telemetry
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(15, 30, 45, 60).forEach { sec ->
+                                FilterChip(
+                                    selected = !manualDurationEnabled && testDurationSec == sec,
+                                    enabled = !isRecording && !manualDurationEnabled,
+                                    onClick = { onDurationChange(sec) },
+                                    label = { Text(sec.toString() + "s", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
                         }
                     }
                 }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Durata Manuale (Avvio / Stop manuale)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (manualDurationEnabled) {
+                                        "Registra finché non premi Stop o scatta la soglia minima."
+                                    } else {
+                                        "Usa durata fissa (" + testDurationSec + "s) oppure attiva il flag per durata libera."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = manualDurationEnabled,
+                                enabled = !isRecording,
+                                onCheckedChange = onManualDurationChange
+                            )
+                        }
+
+                        if (manualDurationEnabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Spegnimento automatico su soglia minima",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Ferma dopo " + String.format(Locale.US, "%.0f", minSilenceHoldSec) + "s sotto " +
+                                            String.format(Locale.US, "%.0f", minSilenceThresholdDb) + " dB",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = autoStopOnMinThreshold,
+                                    enabled = !isRecording,
+                                    onCheckedChange = onAutoStopMinThresholdChange
+                                )
+                            }
+
+                            if (autoStopOnMinThreshold) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Soglia:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    listOf(-65.0, -58.0, -52.0).forEach { th ->
+                                        FilterChip(
+                                            selected = minSilenceThresholdDb == th,
+                                            enabled = !isRecording,
+                                            onClick = { onMinThresholdConfigChange(th, minSilenceHoldSec) },
+                                            label = {
+                                                Text(
+                                                    text = String.format(Locale.US, "%.0f", th) + " dB",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Severità Valutazione Sustain", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        EvaluationStrictness.entries.forEach { level ->
+                            FilterChip(
+                                selected = strictness == level,
+                                onClick = { onStrictnessChange(level) },
+                                label = {
+                                    Text(
+                                        text = level.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text(
+                        text = strictness.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Rumore: " + String.format(Locale.US, "%.1f", noiseFloorDb) + " dB  •  RMS: " + String.format(Locale.US, "%.1f", liveRmsDb) + " dB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (hasPercussionDone || hasRimmingDone || latestAnalysis != null) {
+                            TextButton(
+                                onClick = onResetSessionClick,
+                                enabled = !isRecording,
+                                contentPadding = PaddingValues(horizontal = 8.dp)
+                            ) {
+                                Text("Azzera", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onCalibrateClick,
+                            enabled = !isCalibrating && !isRecording,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isCalibrating) "Calibro..." else "Calibra", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
-        } finally {
-            recorder.stop()
-            recorder.release()
         }
 
-        val actualSamples = if (writePos > 0) allSamples.copyOf(writePos) else allSamples
-        writeWavFile(outputWavFile, actualSamples, SAMPLE_RATE)
-
-        val result = analyzeSignal(
-            signal = actualSamples,
-            wavFilePath = outputWavFile.absolutePath,
-            requestedMode = requestedMode,
-            preferredTuning = preferredTuning,
-            capturedSnapshot = if (bestSnapshot.f0Hz > 0.0) bestSnapshot else _liveTelemetry.value
-        )
-        _liveTelemetry.value = result.optimalSnapshot
-        result
-    }
-
-    fun analyzeSignal(
-        signal: FloatArray,
-        wavFilePath: String,
-        requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
-        preferredTuning: TuningReference = TuningReference.HZ_432,
-        capturedSnapshot: LiveVisualTelemetry? = null
-    ): AcousticAnalysisResult {
-        val durationSec = signal.size.toDouble() / SAMPLE_RATE
-
-        val hop = 1024
-        val frameRms = ArrayList<Double>()
-        var idx = 0
-        while (idx + hop <= signal.size) {
-            var s = 0.0
-            for (i in 0 until hop) {
-                val v = signal[idx + i].toDouble()
-                s += v * v
+        if (isRecording) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (manualDurationEnabled) {
+                    LinearProgressIndicator(
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Text(
+                        text = "Durata Manuale • Trascorso: " + String.format(Locale.US, "%.0f", telemetry.elapsedSec) + "s" +
+                            if (autoStopOnMinThreshold) " • Auto-stop < " + String.format(Locale.US, "%.0f", minSilenceThresholdDb) + " dB" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val progress = (telemetry.elapsedSec / testDurationSec.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
+                Button(
+                    onClick = onStopEarlyClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Stop, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (manualDurationEnabled) {
+                            "Ferma Rilevazione Manuale (" + String.format(Locale.US, "%.0f", telemetry.elapsedSec) + "s)"
+                        } else {
+                            "Spegni Microfono e Fissa Risultati (-" + String.format(Locale.US, "%.0f", telemetry.remainingSec) + "s)"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
-            frameRms.add(sqrt(s / hop))
-            idx += hop
-        }
-
-        var peakFrame = 0
-        var maxRms = 0.0
-        for (i in frameRms.indices) {
-            if (frameRms[i] > maxRms) {
-                maxRms = frameRms[i]
-                peakFrame = i
-            }
-        }
-        val peakAbsDb = 20.0 * log10(maxOf(maxRms, 1e-6))
-
-        // Finestra di analisi ad alta risoluzione (65536 campioni = ~1.48s) centrata sul cuore del sustain
-        val preferredStart = (peakFrame * hop) + (SAMPLE_RATE * 0.45).toInt()
-        val sustainStartSample = when {
-            signal.size <= OFFLINE_FFT_SIZE -> 0
-            preferredStart + OFFLINE_FFT_SIZE <= signal.size -> preferredStart
-            else -> maxOf(0, (signal.size - OFFLINE_FFT_SIZE) / 2)
-        }
-        val analysisWindow = FloatArray(OFFLINE_FFT_SIZE)
-        val copyLen = minOf(OFFLINE_FFT_SIZE, signal.size - sustainStartSample)
-        if (copyLen > 0) {
-            System.arraycopy(signal, sustainStartSample, analysisWindow, 0, copyLen)
-        }
-
-        val magSpectrum = computeCompensatedMagnitudeSpectrum(analysisWindow, SAMPLE_RATE)
-        val binHz = SAMPLE_RATE.toDouble() / OFFLINE_FFT_SIZE
-
-        val (f0Hz, f1Hz, f2Hz) = extractHierarchicalBowlFrequencies(magSpectrum, binHz)
-
-        val note432 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_432.a4Hz)
-        val note440 = frequencyToNoteAndCents(f0Hz, TuningReference.HZ_440.a4Hz)
-        val closerRef = if (abs(note432.second) <= abs(note440.second)) TuningReference.HZ_432 else TuningReference.HZ_440
-
-        val partials = extractModalPartials(
-            magSpectrum = magSpectrum,
-            binHz = binHz,
-            f0Hz = f0Hz,
-            f1Hz = f1Hz,
-            f2Hz = f2Hz,
-            signal = signal,
-            sustainStartSample = sustainStartSample,
-            peakAbsDb = peakAbsDb
-        )
-
-        val (stabilityCents, pitchSeries) = measurePitchStabilityOverTime(signal, sustainStartSample, f0Hz)
-
-        val decayDbCurve = frameRms.drop(peakFrame).map { r ->
-            (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
-        }
-        val schroederCurve = computeSchroederCurve(decayDbCurve, peakAbsDb)
-        val frameStepSec = hop.toDouble() / SAMPLE_RATE
-        val (t20Sec, t30Sec, rt60Sec, edtSec) = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
-
-        val f0Rt60 = partials.firstOrNull { it.index == 1 }?.decayRt60Sec ?: rt60Sec
-        val highRt60 = partials.filter { it.index >= 2 }.mapNotNull { it.decayRt60Sec }.average()
-            .let { if (it.isNaN() || it <= 0.1) rt60Sec * 0.8 else it }
-        val selectiveSustainRatio = (f0Rt60 / maxOf(highRt60, 0.5)).coerceIn(0.4, 3.5)
-
-        val (beatHz, beatDepthPct, beatCoherence, beatSeries) = analyzeNaturalBeatWhaWha(
-            signal, sustainStartSample, f0Hz, f1Hz
-        )
-
-        val modalConsonance = computeModalConsonance(partials)
-        val (bandBalance, depthIndex, centroidHz, flatness, hnrDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
-        val bloomRatio = if (f1Hz > 0 && f0Hz > 0) {
-            val m0 = magAtFreq(magSpectrum, binHz, f0Hz)
-            val m1 = magAtFreq(magSpectrum, binHz, f1Hz)
-            (m1 / maxOf(m0, 1e-6)).coerceIn(0.05, 5.0)
-        } else 1.0
-
-        val inharmonicity = partials.drop(1).map { p ->
-            val nearestHarmonic = round(p.ratioToFundamental).coerceAtLeast(1.0)
-            abs(1200.0 * ln(p.ratioToFundamental / nearestHarmonic) / ln(2.0))
-        }.average().let { if (it.isNaN()) 0.0 else it }
-
-        val buzzDetected = hnrDb < 14.0 && flatness > 0.18
-        val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
-
-        // Spettro definitivo ad alta risoluzione direttamente dallo spettro 65536 FFT compensato
-        val finalSpectrumPts = buildHighResLogSpectrumFromMag(
-            mag = magSpectrum,
-            binHz = binHz,
-            numPoints = SPECTRUM_DISPLAY_POINTS,
-            dynamicRangeDb = 66.0
-        )
-
-        smoothedWaveform = null
-        val waveformSliceStart = minOf(maxOf(0, signal.size - 16384), sustainStartSample)
-        val waveformSliceEnd = minOf(signal.size, waveformSliceStart + 16384)
-        val waveformWindow = if (waveformSliceEnd - waveformSliceStart >= 512) {
-            signal.copyOfRange(waveformSliceStart, waveformSliceEnd)
         } else {
-            analysisWindow
+            Button(
+                onClick = onRecordClick,
+                enabled = !isCalibrating,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.Mic, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (manualDurationEnabled) {
+                        "Avvia Test " + selectedMode.label + " (Manuale)"
+                    } else {
+                        "Avvia Test " + selectedMode.label + " (" + testDurationSec + "s)"
+                    },
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
         }
-        val finalWaveformPts = extractLockedOscilloscopeWaveform(waveformWindow, SAMPLE_RATE, f0Hz, oscilloscopeCycles)
 
-        val offlineSonogram = buildOfflineSonogram(signal, SAMPLE_RATE, SONOGRAM_COLS, SONOGRAM_BINS)
+        if (latestAnalysis != null && !isRecording) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenReportClick,
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Summarize, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Report Completo", maxLines = 1, softWrap = false)
+                }
+                Button(
+                    onClick = onArchiveBowlClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BronzeGold,
+                        contentColor = Color(0xFF1A1405)
+                    ),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Archivia Campana", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                }
+            }
+        }
 
-        val finalSnapshot = (capturedSnapshot ?: LiveVisualTelemetry()).copy(
-            f0Hz = f0Hz,
-            f1Hz = f1Hz,
-            f2Hz = f2Hz,
-            liveBeatHz = beatHz,
-            spectrumPoints = finalSpectrumPts,
-            stabilizedWaveform = finalWaveformPts,
-            decayCurveDb = if (decayDbCurve.size >= 2) decayDbCurve else (capturedSnapshot?.decayCurveDb ?: emptyList()),
-            schroederCurveDb = if (schroederCurve.size >= 2) schroederCurve else (capturedSnapshot?.schroederCurveDb ?: emptyList()),
-            pitchStabilityCentsSeries = if (pitchSeries.size >= 2) pitchSeries else (capturedSnapshot?.pitchStabilityCentsSeries ?: emptyList()),
-            beatEnvelopeSeries = if (beatSeries.size >= 2) beatSeries else (capturedSnapshot?.beatEnvelopeSeries ?: emptyList()),
-            sonogramHistory = if (offlineSonogram.size >= 8) offlineSonogram else (capturedSnapshot?.sonogramHistory ?: emptyList())
-        )
-
-        return AcousticAnalysisResult(
-            wavFilePath = wavFilePath,
-            sampleRate = SAMPLE_RATE,
-            durationSec = durationSec,
-            detectedExcitationMode = requestedMode,
-            preferredReference = preferredTuning,
-            fundamentalHz = f0Hz,
-            secondaryHz = f1Hz,
-            tertiaryHz = f2Hz,
-            fundamentalStabilityCents = stabilityCents,
-            noteName432 = note432.first,
-            centsDeviation432 = note432.second,
-            noteName440 = note440.first,
-            centsDeviation440 = note440.second,
-            closerReference = closerRef,
-            partials = partials,
-            sustainRt60Sec = rt60Sec,
-            sustainT20Sec = t20Sec,
-            sustainT30Sec = t30Sec,
-            schroederEdtSec = edtSec,
-            selectiveSustainRatio = selectiveSustainRatio,
-            modalConsonanceIndex = modalConsonance,
-            soundDepthIndex = depthIndex,
-            beatFrequencyHz = beatHz,
-            beatModulationDepthPercent = beatDepthPct,
-            beatPhaseCoherence = beatCoherence,
-            harmonicToNoiseRatioDb = hnrDb,
-            spectralCentroidHz = centroidHz,
-            spectralBloomRatio = bloomRatio,
-            inharmonicityIndex = inharmonicity,
-            spectralFlatness = flatness,
-            bandBalance = bandBalance,
-            acousticMorphologyProfile = morphology,
-            hasMetallicBuzzOrCrack = buzzDetected,
-            spectrumDisplayPoints = finalSpectrumPts,
-            optimalSnapshot = finalSnapshot
+        RealTimeChartsDashboard(
+            telemetry = effectiveTelemetry,
+            isFrozen = isFinalFrozen,
+            analysisForComments = if (!isRecording) latestAnalysis else null,
+            oscilloscopeCycles = oscilloscopeCycles,
+            onCyclesChange = onCyclesChange
         )
     }
+}
 
-    private fun buildHighResLogSpectrumFromMag(
-        mag: DoubleArray,
-        binHz: Double,
-        numPoints: Int,
-        dynamicRangeDb: Double = 64.0
-    ): List<Float> {
-        val minBin = maxOf(1, (35.0 / binHz).toInt())
-        val maxBin = minOf(mag.size - 1, (6500.0 / binHz).toInt())
-        var maxMag = 1e-6
-        for (b in minBin..maxBin) {
-            if (mag[b] > maxMag) maxMag = mag[b]
+@Composable
+fun RealTimeChartsDashboard(
+    telemetry: LiveVisualTelemetry,
+    isFrozen: Boolean,
+    analysisForComments: AcousticAnalysisResult? = null,
+    oscilloscopeCycles: Int,
+    onCyclesChange: (Int) -> Unit
+) {
+    var selectedRange by remember { mutableStateOf(SpectrumFrequencyRange.STANDARD_40_1200) }
+    var rangeMenuExpanded by remember { mutableStateOf(false) }
+
+    val displayF0 = if (isFrozen && analysisForComments != null && analysisForComments.fundamentalHz > 0.0) {
+        analysisForComments.fundamentalHz
+    } else {
+        telemetry.f0Hz
+    }
+    val displayF1 = if (isFrozen && analysisForComments != null && analysisForComments.secondaryHz > 0.0) {
+        analysisForComments.secondaryHz
+    } else {
+        telemetry.f1Hz
+    }
+    val displayF2 = if (isFrozen && analysisForComments != null && analysisForComments.tertiaryHz > 0.0) {
+        analysisForComments.tertiaryHz
+    } else {
+        telemetry.f2Hz
+    }
+    val displaySpectrum = if (isFrozen && analysisForComments != null && analysisForComments.spectrumDisplayPoints.isNotEmpty()) {
+        analysisForComments.spectrumDisplayPoints
+    } else {
+        telemetry.spectrumPoints
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // GRAFICO 1: Spettro Frequenze con box F0/F1/F2 interni e tendina intervallo
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.65f) else Color(0xFF263238)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "1. SPETTRO FREQUENZE (SCALA LOG)",
+                            color = LabelMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isFrozen) "Valori definitivi rilevati" else "Rilevazione in tempo reale",
+                            color = if (isFrozen) WarmAmber else TealCyan,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+
+                    Box {
+                        Surface(
+                            onClick = { rangeMenuExpanded = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = ObsidianInnerBg,
+                            border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = selectedRange.shortLabel,
+                                    color = WarmAmber,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = "Seleziona intervallo frequenze",
+                                    tint = WarmAmber,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = rangeMenuExpanded,
+                            onDismissRequest = { rangeMenuExpanded = false }
+                        ) {
+                            SpectrumFrequencyRange.entries.forEach { rangeOption ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = rangeOption.fullLabel,
+                                            fontWeight = if (rangeOption == selectedRange) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedRange = rangeOption
+                                        rangeMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Riquadro grafico con i box F0, F1 e F2 integrati all'interno
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(190.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF0E141A))
+                ) {
+                    SpectrumWithPeaksCanvas(
+                        spectrumPoints = displaySpectrum,
+                        f0Hz = displayF0,
+                        f1Hz = displayF1,
+                        f2Hz = displayF2,
+                        minHz = selectedRange.minHz,
+                        maxHz = selectedRange.maxHz,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PeakValueBadge(
+                            tag = "F0 Hum",
+                            value = if (displayF0 > 0.0) String.format(Locale.US, "%.1f Hz", displayF0) else "--",
+                            tint = WarmAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeakValueBadge(
+                            tag = "F1 Prime",
+                            value = if (displayF1 > 0.0) String.format(Locale.US, "%.1f Hz", displayF1) else "--",
+                            tint = TealCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeakValueBadge(
+                            tag = "F2 Tierce",
+                            value = if (displayF2 > 0.0) String.format(Locale.US, "%.1f Hz", displayF2) else "--",
+                            tint = SageGreen,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    selectedRange.axisTicks.forEach { tick ->
+                        AxisLabelText(tick)
+                    }
+                }
+
+                if (isFrozen) {
+                    ChartDiagnosticCommentBox(buildSpectrumComment(telemetry, analysisForComments))
+                }
+            }
+        }
+
+        // GRAFICO 2: Oscillogramma
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "2. FORMA ONDA STABILIZZATA",
+                            color = LabelMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Ampiezza: +1.0 / 0.0 / -1.0  •  Finestra: " + oscilloscopeCycles + " cicli F0",
+                            color = TealCyan,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(1, 2, 4, 8).forEach { c ->
+                            val selected = oscilloscopeCycles == c
+                            Surface(
+                                onClick = { onCyclesChange(c) },
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (selected) WarmAmber else Color(0xFF263238)
+                            ) {
+                                Text(
+                                    text = c.toString() + "c",
+                                    color = if (selected) Color.Black else Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                OscilloscopeCanvas(
+                    waveform = telemetry.stabilizedWaveform,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E141A))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("Inizio finestra")
+                    AxisLabelText("Asse zero (0.0)")
+                    AxisLabelText("Fine finestra (" + oscilloscopeCycles + " cicli)")
+                }
+
+                if (isFrozen) {
+                    ChartDiagnosticCommentBox(buildWaveformComment(oscilloscopeCycles, analysisForComments))
+                }
+            }
+        }
+
+        // GRAFICO 3: Decadimento & Schroeder
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "3. DECADIMENTO & SCHROEDER",
+                        color = LabelMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Soglie: -5 dB / -25 dB",
+                        color = LabelMuted,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LegendDotLabel(color = WarmAmber, text = "Schroeder (integrale)")
+                    LegendDotLabel(color = TealCyan, text = "Inviluppo dB")
+                }
+
+                DecayAndSchroederCanvas(
+                    decayDb = telemetry.decayCurveDb,
+                    schroederDb = telemetry.schroederCurveDb,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(125.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E141A))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("0 dB (Picco)")
+                    AxisLabelText("-5 dB / -25 dB (T20)")
+                    AxisLabelText("-70 dB (Fondo)")
+                }
+
+                if (isFrozen) {
+                    ChartDiagnosticCommentBox(buildDecayComment(analysisForComments))
+                }
+            }
+        }
+
+        // GRAFICO 4: Stabilità & Battimento
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "4. STABILITÀ TONALE & WHA-WHA",
+                        color = LabelMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (telemetry.liveBeatHz > 0.0) {
+                            "Battimento: " + String.format(Locale.US, "%.2f Hz", telemetry.liveBeatHz)
+                        } else {
+                            "Battimento: --"
+                        },
+                        color = CoralBeat,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LegendDotLabel(color = SageGreen, text = "Pitch (±15 cents)")
+                    LegendDotLabel(color = CoralBeat, text = "Inviluppo Wha-Wha")
+                }
+
+                StabilityAndBeatCanvas(
+                    pitchCents = telemetry.pitchStabilityCentsSeries,
+                    beatEnvelope = telemetry.beatEnvelopeSeries,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E141A))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("+15c / 0c / -15c")
+                    AxisLabelText("Andamento temporale")
+                    AxisLabelText("Modulazione 0–100%")
+                }
+
+                if (isFrozen) {
+                    ChartDiagnosticCommentBox(buildStabilityAndBeatComment(telemetry, analysisForComments))
+                }
+            }
+        }
+
+        // GRAFICO 5: Sonogramma Spettrale Verticale (Waterfall)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "5. SONOGRAMMA WATERFALL (TEMPO ↓)",
+                        color = LabelMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Alto = Recente  Basso = Prec.",
+                        color = TealCyan,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    LegendDotLabel(color = Color(0xFFFFF59D), text = "Energia alta")
+                    LegendDotLabel(color = Color(0xFFD84315), text = "Media")
+                    LegendDotLabel(color = Color(0xFF1E88E5), text = "Debole")
+                }
+
+                SonogramCanvas(
+                    frames = telemetry.sonogramHistory,
+                    f0Hz = displayF0,
+                    f1Hz = displayF1,
+                    f2Hz = displayF2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(155.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF0E141A))
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("35 Hz")
+                    AxisLabelText("150 Hz")
+                    AxisLabelText("600 Hz")
+                    AxisLabelText("2.5 kHz")
+                    AxisLabelText("6.5 kHz")
+                }
+
+                if (isFrozen) {
+                    ChartDiagnosticCommentBox(buildSonogramComment(analysisForComments))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeakValueBadge(
+    tag: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = ObsidianCardBg.copy(alpha = 0.88f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(
+                text = tag,
+                color = LabelMuted,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = value,
+                color = tint,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendDotLabel(color: Color, text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(color)
+        )
+        Text(
+            text = text,
+            color = LabelBright,
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+@Composable
+private fun AxisLabelText(text: String) {
+    Text(
+        text = text,
+        color = LabelMuted,
+        style = MaterialTheme.typography.labelSmall
+    )
+}
+
+@Composable
+private fun ChartDiagnosticCommentBox(comment: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = ObsidianInnerBg,
+        border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.25f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Default.Insights,
+                contentDescription = null,
+                tint = WarmAmber,
+                modifier = Modifier.size(16.dp).padding(top = 2.dp)
+            )
+            Text(
+                text = comment,
+                color = LabelBright,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+private fun buildSpectrumComment(telemetry: LiveVisualTelemetry, ac: AcousticAnalysisResult?): String {
+    val f0 = ac?.fundamentalHz ?: telemetry.f0Hz
+    val f1 = ac?.secondaryHz ?: telemetry.f1Hz
+    val f2 = ac?.tertiaryHz ?: telemetry.f2Hz
+    val ratio1 = if (f0 > 0 && f1 > 0) String.format(Locale.US, "%.2f", f1 / f0) else "-"
+    val noteInfo = ac?.let {
+        if (it.preferredReference == TuningReference.HZ_432)
+            " (" + it.noteName432 + ", " + String.format(Locale.US, "%+.1f", it.centsDeviation432) + "c @ 432 Hz)"
+        else
+            " (" + it.noteName440 + ", " + String.format(Locale.US, "%+.1f", it.centsDeviation440) + "c @ 440 Hz)"
+    } ?: ""
+    return buildString {
+        append("La fondamentale (Hum) si attesta a " + String.format(Locale.US, "%.2f", f0) + " Hz" + noteInfo + ". ")
+        if (f1 > 0) append("Il primo sovratono (Prime) emerge a " + String.format(Locale.US, "%.1f", f1) + " Hz (rapporto " + ratio1 + "x)")
+        if (f2 > 0) append(" affiancato dal terzo modo a " + String.format(Locale.US, "%.1f", f2) + " Hz. ")
+        ac?.let {
+            append("Consonanza modale complessiva: " + it.modalConsonanceIndex.toInt() + "/100.")
+        }
+    }
+}
+
+private fun buildWaveformComment(cycles: Int, ac: AcousticAnalysisResult?): String {
+    val hnr = ac?.harmonicToNoiseRatioDb
+    val buzz = ac?.hasMetallicBuzzOrCrack ?: false
+    return buildString {
+        append("Visualizzazione agganciata su " + cycles + " cicli della fondamentale: ")
+        if (buzz) {
+            append("si osservano micro-increspature ad alta frequenza sovrapposte alla portante principale.")
+        } else {
+            append("il profilo sinusoidale risulta pulito, simmetrico e privo di distorsioni o fratture metalliche")
+            if (hnr != null) append(" (rapporto segnale/rumore HNR = " + String.format(Locale.US, "%.1f", hnr) + " dB).")
+        }
+    }
+}
+
+private fun buildDecayComment(ac: AcousticAnalysisResult?): String {
+    if (ac == null) return "La curva di Schroeder mostra la pendenza logaritmica di estinzione dell'energia acustica."
+    return buildString {
+        append("Decadimento lineare ISO T20 = " + String.format(Locale.US, "%.1f", ac.sustainT20Sec) + " s, ")
+        append("estrapolazione RT60 = " + String.format(Locale.US, "%.1f", ac.sustainRt60Sec) + " s e Early Decay Time (EDT) = " + String.format(Locale.US, "%.1f", ac.schroederEdtSec) + " s. ")
+        append(
+            if (ac.selectiveSustainRatio >= 1.05)
+                "Sustain selettivo eccellente (" + String.format(Locale.US, "%.2f", ac.selectiveSustainRatio) + "x): dopo il transiente iniziale sopravvive a lungo l'onda grave fondamentale."
+            else
+                "Sustain selettivo equilibrato (" + String.format(Locale.US, "%.2f", ac.selectiveSustainRatio) + "x) tra fondamentale e sovratoni."
+        )
+    }
+}
+
+private fun buildStabilityAndBeatComment(telemetry: LiveVisualTelemetry, ac: AcousticAnalysisResult?): String {
+    val beatHz = ac?.beatFrequencyHz ?: telemetry.liveBeatHz
+    val depth = ac?.beatModulationDepthPercent ?: 0.0
+    val stab = ac?.fundamentalStabilityCents ?: 0.0
+    return buildString {
+        append("La frequenza base mantiene una precisione entro ±" + String.format(Locale.US, "%.1f", stab) + " cents. ")
+        if (depth >= 8.0 && beatHz > 0.2) {
+            append("Il battimento binaurale naturale (Wha-Wha) pulsa a " + String.format(Locale.US, "%.2f", beatHz) + " Hz con profondità del " + String.format(Locale.US, "%.0f", depth) + "%, ")
+            append(
+                if (beatHz <= 4.5) "ideale per indurre rallentamento cerebrale (onde Alpha/Theta) e rilassamento profondo."
+                else "generando una modulazione vibrante e dinamica."
+            )
+        } else {
+            append("Emissione estremamente ferma e lineare con battimento minimo (suono continuo puro).")
+        }
+    }
+}
+
+private fun buildSonogramComment(ac: AcousticAnalysisResult?): String {
+    if (ac == null) return "Il sonogramma waterfall mostra la discesa verticale degli armonici nel tempo, allineati alle frequenze dello spettro."
+    return buildString {
+        append("La cascata tempo-frequenza (scorrimento verticale dall'alto verso il basso) evidenzia il bilanciamento spettrale: ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.subWarmthPercent) + "% sub-radicamento a sinistra, ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.bodyMidPercent) + "% corpo centrale e ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.shimmerHighPercent) + "% brillantezza acuta a destra. ")
+        append("Le scie verticali più lunghe e luminose indicano i modi vibrazionali più longevi.")
+    }
+}
+
+@Composable
+private fun SpectrumWithPeaksCanvas(
+    spectrumPoints: List<Float>,
+    f0Hz: Double,
+    f1Hz: Double,
+    f2Hz: Double,
+    minHz: Double,
+    maxHz: Double,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val topMargin = 48.dp.toPx()
+        val plotHeight = (h - topMargin).coerceAtLeast(24f)
+
+        // Griglia orizzontale (-15 dB, -30 dB, -45 dB)
+        for (i in 1..3) {
+            val y = topMargin + plotHeight * (i / 4f)
+            drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, y), Offset(w, y), 1f)
+        }
+        // Griglia verticale logaritmica (4 settori)
+        for (j in 1..3) {
+            val gx = w * (j / 4f)
+            drawLine(Color.White.copy(alpha = 0.06f), Offset(gx, topMargin), Offset(gx, h), 1f)
+        }
+
+        if (spectrumPoints.size < 2) return@Canvas
+
+        // Campionamento ad alta risoluzione sull'intervallo selezionato [minHz..maxHz]
+        // La sorgente spectrumPoints copre logaritmicamente 35..6500 Hz
+        val srcLogMin = ln(35.0)
+        val srcLogMax = ln(6500.0)
+        val viewLogMin = ln(minHz.coerceAtLeast(35.0))
+        val viewLogMax = ln(maxHz.coerceAtMost(6500.0))
+        val sampleCount = 280
+
+        val strokePath = Path()
+        val fillPath = Path()
+        fillPath.moveTo(0f, h)
+
+        for (i in 0 until sampleCount) {
+            val t = i.toDouble() / (sampleCount - 1)
+            val freq = exp(viewLogMin + (viewLogMax - viewLogMin) * t)
+            val srcNorm = ((ln(freq) - srcLogMin) / (srcLogMax - srcLogMin)).coerceIn(0.0, 1.0)
+            val exactIdx = srcNorm * (spectrumPoints.size - 1)
+            val idx0 = exactIdx.toInt().coerceIn(0, spectrumPoints.size - 2)
+            val frac = (exactIdx - idx0).toFloat()
+            val amp = (spectrumPoints[idx0] * (1f - frac) + spectrumPoints[idx0 + 1] * frac).coerceIn(0f, 1f)
+
+            val x = (t * w).toFloat()
+            val y = h - (amp * plotHeight * 0.94f)
+            if (i == 0) strokePath.moveTo(x, y) else strokePath.lineTo(x, y)
+            fillPath.lineTo(x, y)
+        }
+        fillPath.lineTo(w, h)
+        fillPath.close()
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(BronzeGold.copy(alpha = 0.44f), Color.Transparent),
+                startY = topMargin,
+                endY = h
+            )
+        )
+        drawPath(
+            path = strokePath,
+            color = WarmAmber,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        val markers = listOf(
+            f0Hz to WarmAmber,
+            f1Hz to TealCyan,
+            f2Hz to SageGreen
+        )
+        for ((freq, col) in markers) {
+            if (freq in minHz..maxHz) {
+                val normX = ((ln(freq) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f)
+                val x = normX * w
+                drawLine(
+                    color = col.copy(alpha = 0.85f),
+                    start = Offset(x, topMargin),
+                    end = Offset(x, h),
+                    strokeWidth = 1.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OscilloscopeCanvas(waveform: List<Float>, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val midY = h / 2f
+
+        drawLine(Color.White.copy(alpha = 0.18f), Offset(0f, midY), Offset(w, midY), 1f)
+        drawLine(Color.White.copy(alpha = 0.08f), Offset(w / 2f, 0f), Offset(w / 2f, h), 1f)
+        drawLine(Color.White.copy(alpha = 0.06f), Offset(0f, h * 0.25f), Offset(w, h * 0.25f), 1f)
+        drawLine(Color.White.copy(alpha = 0.06f), Offset(0f, h * 0.75f), Offset(w, h * 0.75f), 1f)
+
+        if (waveform.size < 2) return@Canvas
+        val path = Path()
+        for (i in waveform.indices) {
+            val x = w * i / (waveform.size - 1)
+            val y = midY - (waveform[i].coerceIn(-1f, 1f) * (h * 0.42f))
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(
+            path = path,
+            color = TealCyan,
+            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+private fun DecayAndSchroederCanvas(
+    decayDb: List<Float>,
+    schroederDb: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        val y5 = h * (5f / 70f)
+        val y25 = h * (25f / 70f)
+        drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, y5), Offset(w, y5), 1f)
+        drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, y25), Offset(w, y25), 1f)
+
+        if (decayDb.size >= 2) {
+            val pathRaw = Path()
+            for (i in decayDb.indices) {
+                val x = w * i / (decayDb.size - 1)
+                val norm = ((decayDb[i].coerceIn(-70f, 0f) + 70f) / 70f)
+                val y = h - norm * h
+                if (i == 0) pathRaw.moveTo(x, y) else pathRaw.lineTo(x, y)
+            }
+            drawPath(pathRaw, TealCyan.copy(alpha = 0.65f), style = Stroke(width = 1.5.dp.toPx()))
+        }
+
+        if (schroederDb.size >= 2) {
+            val pathSch = Path()
+            for (i in schroederDb.indices) {
+                val x = w * i / (schroederDb.size - 1)
+                val norm = ((schroederDb[i].coerceIn(-70f, 0f) + 70f) / 70f)
+                val y = h - norm * h
+                if (i == 0) pathSch.moveTo(x, y) else pathSch.lineTo(x, y)
+            }
+            drawPath(pathSch, WarmAmber, style = Stroke(width = 2.4.dp.toPx()))
+        }
+    }
+}
+
+@Composable
+private fun StabilityAndBeatCanvas(
+    pitchCents: List<Float>,
+    beatEnvelope: List<Float>,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val midY = h / 2f
+
+        drawLine(Color.White.copy(alpha = 0.18f), Offset(0f, midY), Offset(w, midY), 1f)
+        drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, h * 0.25f), Offset(w, h * 0.25f), 1f)
+        drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, h * 0.75f), Offset(w, h * 0.75f), 1f)
+
+        if (beatEnvelope.size >= 2) {
+            val beatPath = Path()
+            for (i in beatEnvelope.indices) {
+                val x = w * i / (beatEnvelope.size - 1)
+                val y = h - (beatEnvelope[i].coerceIn(0f, 1f) * (h * 0.85f))
+                if (i == 0) beatPath.moveTo(x, y) else beatPath.lineTo(x, y)
+            }
+            drawPath(
+                path = beatPath,
+                color = CoralBeat.copy(alpha = 0.85f),
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+
+        if (pitchCents.size >= 2) {
+            val maxAbsCents = max(15f, pitchCents.maxOf { abs(it) })
+            val pitchPath = Path()
+            for (i in pitchCents.indices) {
+                val x = w * i / (pitchCents.size - 1)
+                val norm = (pitchCents[i].coerceIn(-maxAbsCents, maxAbsCents) / maxAbsCents)
+                val y = midY - norm * (h * 0.42f)
+                if (i == 0) pitchPath.moveTo(x, y) else pitchPath.lineTo(x, y)
+            }
+            drawPath(
+                path = pitchPath,
+                color = SageGreen,
+                style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SonogramCanvas(
+    frames: List<List<Float>>,
+    f0Hz: Double = 0.0,
+    f1Hz: Double = 0.0,
+    f2Hz: Double = 0.0,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+
+        for (i in 1..3) {
+            val gy = h * i / 4f
+            drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, gy), Offset(w, gy), 1f)
+        }
+
+        if (frames.isNotEmpty()) {
+            val timeRows = frames.size
+            val freqCols = frames.first().size
+            if (freqCols > 0) {
+                val cellW = w / freqCols.toFloat()
+                val cellH = h / timeRows.toFloat()
+
+                for (t in 0 until timeRows) {
+                    val frameData = frames[timeRows - 1 - t]
+                    val y = t * cellH
+                    for (f in 0 until frameData.size) {
+                        val v = frameData[f].coerceIn(0f, 1f)
+                        if (v > 0.08f) {
+                            val color = when {
+                                v > 0.78f -> Color(0xFFFFF59D)
+                                v > 0.55f -> Color(0xFFFFB300)
+                                v > 0.32f -> Color(0xFFD84315)
+                                else -> Color(0xFF1E88E5).copy(alpha = v * 1.8f)
+                            }
+                            val x = f * cellW
+                            drawRect(
+                                color = color,
+                                topLeft = Offset(x, y),
+                                size = Size(cellW + 0.5f, cellH + 0.5f)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         val logMin = ln(35.0)
         val logMax = ln(6500.0)
-        val out = FloatArray(numPoints)
-
-        for (i in 0 until numPoints) {
-            val fCenter = exp(logMin + (logMax - logMin) * (i.toDouble() / (numPoints - 1)))
-            val fStart = exp(logMin + (logMax - logMin) * (maxOf(0.0, i - 0.5) / (numPoints - 1)))
-            val fEnd = exp(logMin + (logMax - logMin) * (minOf(numPoints - 1.0, i + 0.5) / (numPoints - 1)))
-
-            val bStart = maxOf(1, (fStart / binHz).toInt())
-            val bEnd = minOf(mag.size - 1, maxOf(bStart, (fEnd / binHz).toInt()))
-
-            val sampleMag = if (bEnd > bStart) {
-                var peakInBin = 0.0
-                for (b in bStart..bEnd) {
-                    if (mag[b] > peakInBin) peakInBin = mag[b]
-                }
-                peakInBin
-            } else {
-                // Interpolazione lineare tra bin adiacenti alle basse frequenze per una curva fluida e precisa
-                val exactBin = (fCenter / binHz).coerceIn(1.0, (mag.size - 2).toDouble())
-                val b0 = exactBin.toInt()
-                val frac = exactBin - b0
-                mag[b0] * (1.0 - frac) + mag[b0 + 1] * frac
+        val markers = listOf(
+            f0Hz to WarmAmber,
+            f1Hz to TealCyan,
+            f2Hz to SageGreen
+        )
+        for ((freq, col) in markers) {
+            if (freq in 35.0..6500.0) {
+                val normX = ((ln(freq) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
+                val x = normX * w
+                drawLine(col.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, h), 1.dp.toPx())
             }
-
-            val dbRel = 20.0 * log10(maxOf(sampleMag / maxMag, 1e-5))
-            val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
-            out[i] = normalized.pow(1.12f)
         }
-        return out.toList()
     }
+}
 
-    private fun buildOfflineSonogram(
-        signal: FloatArray,
-        sampleRate: Int,
-        cols: Int,
-        bins: Int
-    ): List<List<Float>> {
-        val winSize = 8192
-        if (signal.size < winSize) return emptyList()
-        val result = ArrayList<List<Float>>(cols)
-        val maxStart = signal.size - winSize
-        val step = maxOf(1, maxStart / maxOf(1, cols - 1))
-        var pos = 0
-        while (pos <= maxStart && result.size < cols) {
-            val slice = signal.copyOfRange(pos, pos + winSize)
-            result.add(
-                computeLogDecibelSpectrum(
-                    samples = slice,
-                    sampleRate = sampleRate,
-                    numPoints = bins,
-                    applyTemporalSmoothing = false,
-                    dynamicRangeDb = 54.0
+@Composable
+fun AcousticReportScreen(
+    analysis: AcousticAnalysisResult,
+    qualityReport: QualityReport,
+    strictness: EvaluationStrictness,
+    onStrictnessChange: (EvaluationStrictness) -> Unit,
+    percussionResult: Pair<AcousticAnalysisResult, QualityReport>?,
+    rimmingResult: Pair<AcousticAnalysisResult, QualityReport>?,
+    combinedEvaluation: CombinedModeEvaluation?,
+    oscilloscopeCycles: Int,
+    onCyclesChange: (Int) -> Unit,
+    onSelectModeReport: (ExcitationMode) -> Unit,
+    onExportPdfClick: () -> Unit,
+    onArchiveBowlClick: () -> Unit = {}
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Livello Taratura Sustain & Valutazione",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
                 )
-            )
-            pos += step
-        }
-        return result
-    }
-
-    private fun computeCompensatedMagnitudeSpectrum(samples: FloatArray, sampleRate: Int): DoubleArray {
-        val n = samples.size
-        val real = DoubleArray(n)
-        val imag = DoubleArray(n)
-        for (i in 0 until n) {
-            val hann = 0.5 * (1.0 - cos(2.0 * PI * i / (n - 1)))
-            real[i] = samples[i] * hann
-        }
-        FftMath.fft(real, imag)
-
-        val half = n / 2
-        val mag = DoubleArray(half)
-        val binHz = sampleRate.toDouble() / n
-        for (i in 1 until half) {
-            val freq = i * binHz
-            val rawMag = hypot(real[i], imag[i]) / (n * 0.25)
-            val lowFreqBoost = if (freq in 35.0..220.0) {
-                1.0 + 0.95 * ((220.0 - freq) / 185.0).pow(1.4)
-            } else {
-                1.0
-            }
-            mag[i] = rawMag * lowFreqBoost
-        }
-        return mag
-    }
-
-    private fun extractHierarchicalBowlFrequencies(
-        mag: DoubleArray,
-        binHz: Double,
-        hintF0: Double = 0.0
-    ): Triple<Double, Double, Double> {
-        val peaks = findProminentSpectralPeaks(mag, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 18)
-        if (peaks.isEmpty()) return Triple(0.0, 0.0, 0.0)
-
-        val lowBandPeaks = peaks.filter { it.first in 40.0..950.0 }
-        var dominantF0 = if (hintF0 > 0.0) {
-            lowBandPeaks.minByOrNull { abs(it.first - hintF0) }
-                ?.takeIf { abs(it.first - hintF0) / hintF0 < 0.04 }
-                ?.first ?: (lowBandPeaks.maxByOrNull { it.second }?.first ?: peaks.first().first)
-        } else {
-            lowBandPeaks.maxByOrNull { it.second }?.first ?: peaks.first().first
-        }
-
-        val subHumCandidate = peaks.filter { p ->
-            val ratio = dominantF0 / p.first
-            p.first >= MIN_BOWL_FREQ && ratio in 2.30..3.25 && p.second >= magAtFreq(mag, binHz, dominantF0) * 0.14
-        }.maxByOrNull { it.second }
-
-        if (subHumCandidate != null) {
-            dominantF0 = subHumCandidate.first
-        }
-
-        val f1PrimaryBand = peaks.filter { p ->
-            val r = p.first / dominantF0
-            r in 2.25..3.45
-        }.maxByOrNull { it.second }
-
-        val f1ExtendedBand = f1PrimaryBand ?: peaks.filter { p ->
-            val r = p.first / dominantF0
-            r in 1.85..4.30 && abs(p.first - dominantF0) > 15.0
-        }.maxByOrNull { it.second }
-
-        val f1Hz = f1ExtendedBand?.first ?: 0.0
-
-        val f2Hz = peaks.filter { p ->
-            val r = p.first / dominantF0
-            r in 4.35..6.80 && (f1Hz == 0.0 || abs(p.first - f1Hz) > 25.0)
-        }.maxByOrNull { it.second }?.first ?: 0.0
-
-        return Triple(dominantF0, f1Hz, f2Hz)
-    }
-
-    private fun detectBowlModalFrequencies(
-        samples: FloatArray,
-        sampleRate: Int,
-        hintF0: Double
-    ): Triple<Double, Double, Double> {
-        val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
-        val binHz = sampleRate.toDouble() / samples.size
-        return extractHierarchicalBowlFrequencies(mag, binHz, hintF0)
-    }
-
-    private fun findProminentSpectralPeaks(
-        mag: DoubleArray,
-        binHz: Double,
-        minHz: Double,
-        maxHz: Double,
-        maxPeaks: Int
-    ): List<Pair<Double, Double>> {
-        val minBin = maxOf(3, (minHz / binHz).toInt())
-        val maxBin = minOf(mag.size - 4, (maxHz / binHz).toInt())
-        if (maxBin <= minBin) return emptyList()
-
-        val candidates = ArrayList<Pair<Double, Double>>()
-        val minSepBins = maxOf(3, (12.0 / binHz).toInt())
-
-        for (i in minBin..maxBin) {
-            val v = mag[i]
-            if (v > mag[i - 1] && v >= mag[i + 1] && v > mag[i - 2] && v >= mag[i + 2]) {
-                val radius = maxOf(6, (35.0 / binHz).toInt())
-                var localSum = 0.0
-                var localCount = 0
-                for (k in maxOf(1, i - radius)..minOf(mag.size - 1, i + radius)) {
-                    if (abs(k - i) > 2) {
-                        localSum += mag[k]
-                        localCount++
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    EvaluationStrictness.entries.forEach { level ->
+                        FilterChip(
+                            selected = strictness == level,
+                            onClick = { onStrictnessChange(level) },
+                            label = {
+                                Text(
+                                    text = level.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (strictness == level) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
-                val localNoise = if (localCount > 0) localSum / localCount else 1e-9
-                if (v > localNoise * 3.2 && v > 1e-4) {
-                    val y0 = ln(maxOf(mag[i - 1], 1e-12))
-                    val y1 = ln(maxOf(v, 1e-12))
-                    val y2 = ln(maxOf(mag[i + 1], 1e-12))
-                    val denom = (y0 - 2.0 * y1 + y2)
-                    val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
-                    val exactFreq = (i + delta) * binHz
-                    candidates.add(exactFreq to v)
+                Text(
+                    text = strictness.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        FinalExecutiveSummaryCard(
+            analysis = analysis,
+            qualityReport = qualityReport,
+            percussionResult = percussionResult,
+            rimmingResult = rimmingResult,
+            combinedEvaluation = combinedEvaluation
+        )
+
+        combinedEvaluation?.let { comb ->
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.tertiary) {
+                            Text(
+                                text = comb.combinedScore.toString() + "/100",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                        Column {
+                            Text("VALUTAZIONE COMBINATA (A + B)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text(comb.overallTier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Percussione: " + comb.percussionScore + "/100  •  Sfregamento: " + comb.rimmingScore + "/100",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    Text(comb.combinedTechnicalVerdict, style = MaterialTheme.typography.bodyMedium)
+                    comb.mergedAspects.forEach { asp ->
+                        AspectScoreItem(asp)
+                    }
                 }
             }
         }
 
-        val sorted = candidates.sortedByDescending { it.second }
-        val filtered = ArrayList<Pair<Double, Double>>()
-        for (cand in sorted) {
-            if (filtered.none { abs(it.first - cand.first) < (minSepBins * binHz) }) {
-                filtered.add(cand)
-                if (filtered.size >= maxPeaks) break
+        if (percussionResult != null && rimmingResult != null) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = analysis.detectedExcitationMode == ExcitationMode.PERCUSSION,
+                    onClick = { onSelectModeReport(ExcitationMode.PERCUSSION) },
+                    label = { Text("A) Percussione (" + percussionResult.second.totalScore + "/100)") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = analysis.detectedExcitationMode == ExcitationMode.RIMMING,
+                    onClick = { onSelectModeReport(ExcitationMode.RIMMING) },
+                    label = { Text("B) Sfregamento (" + rimmingResult.second.totalScore + "/100)") },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
-        return filtered
-    }
 
-    private fun computeLogDecibelSpectrum(
-        samples: FloatArray,
-        sampleRate: Int,
-        numPoints: Int,
-        applyTemporalSmoothing: Boolean = true,
-        dynamicRangeDb: Double = 64.0
-    ): List<Float> {
-        val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
-        val binHz = sampleRate.toDouble() / samples.size
-        val current = buildHighResLogSpectrumFromMag(mag, binHz, numPoints, dynamicRangeDb).toFloatArray()
-
-        if (!applyTemporalSmoothing) return current.toList()
-
-        val prev = smoothedSpectrum
-        val out = if (prev != null && prev.size == numPoints) {
-            FloatArray(numPoints) { idx ->
-                val alpha = if (current[idx] > prev[idx]) 0.65f else 0.38f
-                prev[idx] * (1f - alpha) + current[idx] * alpha
-            }
-        } else {
-            current
-        }
-        smoothedSpectrum = out
-        return out.toList()
-    }
-
-    private fun extractLockedOscilloscopeWaveform(
-        samples: FloatArray,
-        sampleRate: Int,
-        fundamentalHz: Double,
-        cycles: Int,
-        displayPoints: Int = 260
-    ): List<Float> {
-        if (samples.size < 256) return List(displayPoints) { 0f }
-
-        val targetFreq = if (fundamentalHz in MIN_BOWL_FREQ..1500.0) fundamentalHz else 220.0
-        val periodSamples = sampleRate.toDouble() / targetFreq
-        val neededSamples = (periodSamples * cycles).toInt().coerceIn(48, samples.size / 2)
-
-        val tailStart = maxOf(0, samples.size - (neededSamples * 4))
-        val rawTail = samples.copyOfRange(tailStart, samples.size)
-
-        val filtered = applyBandpassFilter(rawTail, sampleRate.toDouble(), targetFreq, q = 1.4)
-
-        val searchStart = filtered.size / 4
-        val searchEnd = maxOf(searchStart + 1, filtered.size - neededSamples - 2)
-        var triggerPos = searchStart.toDouble()
-        var bestSlope = -1.0
-
-        for (i in searchStart until searchEnd) {
-            if (filtered[i] <= 0f && filtered[i + 1] > 0f) {
-                val slope = (filtered[i + 1] - filtered[i]).toDouble()
-                if (slope > bestSlope) {
-                    bestSlope = slope
-                    val frac = (-filtered[i] / maxOf(filtered[i + 1] - filtered[i], 1e-8f)).toDouble()
-                    triggerPos = i + frac
+        if (qualityReport.aspectEvaluations.isNotEmpty()) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Valutazione Diversificata per Singolo Parametro", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    HorizontalDivider()
+                    qualityReport.aspectEvaluations.forEach { aspect ->
+                        AspectScoreItem(aspect)
+                    }
                 }
             }
         }
 
-        val rawCycle = FloatArray(displayPoints)
-        var maxAmp = 1e-6f
-        val spanSamples = periodSamples * cycles
-
-        for (p in 0 until displayPoints) {
-            val exactIdx = triggerPos + (p.toDouble() / (displayPoints - 1)) * spanSamples
-            val idx0 = exactIdx.toInt().coerceIn(0, filtered.size - 2)
-            val frac = (exactIdx - idx0).toFloat()
-            val valInterp = filtered[idx0] * (1f - frac) + filtered[idx0 + 1] * frac
-            rawCycle[p] = valInterp
-            val absV = abs(valInterp)
-            if (absV > maxAmp) maxAmp = absV
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TuningComparisonCard(
+                title = "Diapason 432 Hz",
+                note = analysis.noteName432,
+                cents = analysis.centsDeviation432,
+                isCloser = analysis.preferredReference == TuningReference.HZ_432,
+                modifier = Modifier.weight(1f)
+            )
+            TuningComparisonCard(
+                title = "Standard 440 Hz",
+                note = analysis.noteName440,
+                cents = analysis.centsDeviation440,
+                isCloser = analysis.preferredReference == TuningReference.HZ_440,
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        val scale = if (maxAmp > 1e-5f) (0.86f / maxAmp) else 0f
-        val normalizedCycle = FloatArray(displayPoints) { (rawCycle[it] * scale).coerceIn(-1f, 1f) }
-
-        val prev = smoothedWaveform
-        val stabilized = if (prev != null && prev.size == displayPoints) {
-            FloatArray(displayPoints) { i -> prev[i] * 0.45f + normalizedCycle[i] * 0.55f }
-        } else {
-            normalizedCycle
-        }
-        smoothedWaveform = stabilized
-        return stabilized.toList()
-    }
-
-    private fun applyBandpassFilter(input: FloatArray, sampleRate: Double, centerHz: Double, q: Double): FloatArray {
-        val omega = 2.0 * PI * centerHz / sampleRate
-        val alpha = sin(omega) / (2.0 * q)
-        val cosW = cos(omega)
-
-        val b0 = alpha
-        val b1 = 0.0
-        val b2 = -alpha
-        val a0 = 1.0 + alpha
-        val a1 = -2.0 * cosW
-        val a2 = 1.0 - alpha
-
-        val nb0 = b0 / a0
-        val nb1 = b1 / a0
-        val nb2 = b2 / a0
-        val na1 = a1 / a0
-        val na2 = a2 / a0
-
-        val out = FloatArray(input.size)
-        var x1 = 0.0
-        var x2 = 0.0
-        var y1 = 0.0
-        var y2 = 0.0
-
-        for (i in input.indices) {
-            val x0 = input[i].toDouble()
-            val y0 = nb0 * x0 + nb1 * x1 + nb2 * x2 - na1 * y1 - na2 * y2
-            out[i] = y0.toFloat()
-            x2 = x1
-            x1 = x0
-            y2 = y1
-            y1 = y0
-        }
-        return out
-    }
-
-    private fun extractModalPartials(
-        magSpectrum: DoubleArray,
-        binHz: Double,
-        f0Hz: Double,
-        f1Hz: Double,
-        f2Hz: Double,
-        signal: FloatArray,
-        sustainStartSample: Int,
-        peakAbsDb: Double
-    ): List<HarmonicPartial> {
-        if (f0Hz <= 0.0) return emptyList()
-        val allPeaks = findProminentSpectralPeaks(magSpectrum, binHz, MIN_BOWL_FREQ, MAX_BOWL_FREQ, maxPeaks = 16)
-        val maxMag = maxOf(magAtFreq(magSpectrum, binHz, f0Hz), allPeaks.maxOfOrNull { it.second } ?: 1e-6)
-
-        val orderedFreqs = LinkedHashMap<Double, String>()
-        orderedFreqs[f0Hz] = "Hum (Fondamentale F0)"
-        if (f1Hz > 0.0) orderedFreqs[f1Hz] = "Prime (Secondaria F1)"
-        if (f2Hz > 0.0) orderedFreqs[f2Hz] = "Tierce (Terza F2)"
-
-        for ((freq, _) in allPeaks) {
-            if (orderedFreqs.size >= 8) break
-            if (orderedFreqs.keys.none { abs(it - freq) < 18.0 } && freq > f0Hz * 1.3) {
-                val ratio = freq / f0Hz
-                val ratioText = String.format(Locale.US, "%.2f", ratio)
-                val label = when {
-                    ratio in 1.90..2.12 -> "Ottava (2:1)"
-                    ratio in 2.25..3.45 -> "Prime (Modo 2)"
-                    ratio in 4.35..6.80 -> "Tierce (Modo 3)"
-                    ratio in 7.00..10.5 -> "Quint (Modo 4)"
-                    else -> "Sovratono (${ratioText}x)"
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Misure Strumentali Analitiche", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                HorizontalDivider()
+                MetricRow("Frequenza Base (Hum F0)", String.format(Locale.US, "%.2f", analysis.fundamentalHz) + " Hz")
+                if (analysis.secondaryHz > 0.0) {
+                    MetricRow("Frequenza Secondaria (Prime F1)", String.format(Locale.US, "%.2f", analysis.secondaryHz) + " Hz")
                 }
-                orderedFreqs[freq] = label
+                if (analysis.tertiaryHz > 0.0) {
+                    MetricRow("Terza Frequenza (Tierce F2)", String.format(Locale.US, "%.2f", analysis.tertiaryHz) + " Hz")
+                }
+                MetricRow("Stabilità Intonativa", "±" + String.format(Locale.US, "%.1f", analysis.fundamentalStabilityCents) + " cents")
+                MetricRow("Indice Profondità Sonora", analysis.soundDepthIndex.toInt().toString() + "/100")
+                MetricRow("Consonanza Modale", analysis.modalConsonanceIndex.toInt().toString() + "/100")
+                MetricRow("Durata ISO T20 / RT60", String.format(Locale.US, "%.1f", analysis.sustainT20Sec) + " s / " + String.format(Locale.US, "%.1f", analysis.sustainRt60Sec) + " s")
+                MetricRow("Schroeder EDT / Sustain Selettivo", String.format(Locale.US, "%.1f", analysis.schroederEdtSec) + " s / " + String.format(Locale.US, "%.2f", analysis.selectiveSustainRatio) + "x")
+                MetricRow("Battimento (Wha-Wha)", String.format(Locale.US, "%.2f", analysis.beatFrequencyHz) + " Hz (" + String.format(Locale.US, "%.0f", analysis.beatModulationDepthPercent) + "%)")
+                MetricRow("Harmonic-to-Noise (HNR)", String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb) + " dB")
             }
         }
 
-        val sortedEntries = orderedFreqs.entries.sortedBy { it.key }
-        return sortedEntries.mapIndexed { idx, (freq, label) ->
-            val mag = magAtFreq(magSpectrum, binHz, freq)
-            val relDb = 20.0 * log10(maxOf(mag / maxMag, 1e-5))
-            val n432 = frequencyToNoteAndCents(freq, TuningReference.HZ_432.a4Hz)
-            val n440 = frequencyToNoteAndCents(freq, TuningReference.HZ_440.a4Hz)
-            val partialRt60 = estimatePartialDecayRt60(signal, sustainStartSample, freq, peakAbsDb)
-            val (pBeatHz, pBeatDepth) = estimatePartialBeat(signal, sustainStartSample, freq)
+        SpectralEnergyDistributionCard(bandBalance = analysis.bandBalance)
 
-            HarmonicPartial(
-                index = idx + 1,
-                modalLabel = label,
-                frequencyHz = freq,
-                ratioToFundamental = freq / f0Hz,
-                magnitudeLinear = mag,
-                relativeDb = relDb,
-                noteName432 = n432.first,
-                centsDeviation432 = n432.second,
-                noteName440 = n440.first,
-                centsDeviation440 = n440.second,
-                beatFrequencyHz = pBeatHz,
-                beatDepthPercent = pBeatDepth,
-                decayRt60Sec = partialRt60
+        if (analysis.partials.isNotEmpty()) {
+            ModalsBreakdownCard(partials = analysis.partials)
+        }
+
+        Text("Istantanea Finale del Punto Ottimale", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        RealTimeChartsDashboard(
+            telemetry = analysis.optimalSnapshot,
+            isFrozen = true,
+            analysisForComments = analysis,
+            oscilloscopeCycles = oscilloscopeCycles,
+            onCyclesChange = onCyclesChange
+        )
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Commento Tecnico Professionale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(qualityReport.fullDiagnosisItalian, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
+        Button(
+            onClick = onArchiveBowlClick,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = BronzeGold,
+                contentColor = Color(0xFF1A1405)
+            ),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(Icons.Default.Archive, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Archivia Campana nel Catalogo", fontWeight = FontWeight.Bold)
+        }
+
+        OutlinedButton(
+            onClick = onExportPdfClick,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Icon(Icons.Default.PictureAsPdf, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Genera Certificato Acustico PDF")
+        }
+    }
+}
+
+@Composable
+fun FinalExecutiveSummaryCard(
+    analysis: AcousticAnalysisResult,
+    qualityReport: QualityReport,
+    percussionResult: Pair<AcousticAnalysisResult, QualityReport>?,
+    rimmingResult: Pair<AcousticAnalysisResult, QualityReport>?,
+    combinedEvaluation: CombinedModeEvaluation?
+) {
+    val globalScore = combinedEvaluation?.combinedScore ?: qualityReport.totalScore
+    val tierLabel = combinedEvaluation?.overallTier ?: qualityReport.qualityTier
+    val percScore = percussionResult?.second?.totalScore
+    val rimScore = rimmingResult?.second?.totalScore
+
+    val baseNote = if (analysis.preferredReference == TuningReference.HZ_432) {
+        analysis.noteName432
+    } else {
+        analysis.noteName440
+    }
+    val secPartial = analysis.partials.firstOrNull { it.index == 2 }
+    val secNote = secPartial?.let {
+        if (analysis.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+    }
+
+    val scoreStabilita = (qualityReport.pitchStabilityScore / 10.0).coerceIn(0.0, 10.0)
+    val scoreDurata = (qualityReport.sustainBalanceScore / 10.0).coerceIn(0.0, 10.0)
+    val scoreArmonici = (((qualityReport.modalRichnessScore * 0.55) + (analysis.modalConsonanceIndex * 0.45)) / 10.0)
+        .coerceIn(0.0, 10.0)
+    val scoreProfondita = (analysis.soundDepthIndex / 10.0).coerceIn(0.0, 10.0)
+    val scorePotenza = (((analysis.harmonicToNoiseRatioDb.coerceIn(5.0, 42.0) / 42.0) * 6.5) +
+        ((analysis.sustainRt60Sec.coerceIn(4.0, 45.0) / 45.0) * 3.5))
+        .coerceIn(0.0, 10.0)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ObsidianCardBg,
+        border = BorderStroke(1.5.dp, BronzeGold),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "SCHEDA SINTETICA RISULTATI (" + qualityReport.strictnessLevel.shortLabel.uppercase() + ")",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BronzeGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = tierLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Riferimento: " + analysis.preferredReference.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LabelMuted
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = BronzeGold
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = globalScore.toString() + "/100",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF1A1405)
+                        )
+                        Text(
+                            text = "GLOBALE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1A1405)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianInnerBg,
+                    border = BorderStroke(1.dp, Color(0xFF2C3A47)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "PERCUSSIONE (A)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LabelMuted,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (percScore != null) percScore.toString() + " / 100" else "Non rilevata",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (percScore != null) WarmAmber else Color.Gray,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianInnerBg,
+                    border = BorderStroke(1.dp, Color(0xFF2C3A47)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "SFREGAMENTO (B)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LabelMuted,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (rimScore != null) rimScore.toString() + " / 100" else "Non rilevato",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (rimScore != null) TealCyan else Color.Gray,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianInnerBg,
+                    border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.35f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "FREQUENZA BASE (F0)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2f", analysis.fundamentalHz) + " Hz",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Nota: " + baseNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCFD8DC)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianInnerBg,
+                    border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "FREQUENZA SECONDARIA (F1)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TealCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (analysis.secondaryHz > 0.0) {
+                                String.format(Locale.US, "%.2f", analysis.secondaryHz) + " Hz"
+                            } else {
+                                "--"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (secNote != null) "Nota: " + secNote else "Sovratono Prime",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCFD8DC)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = BronzeGold.copy(alpha = 0.25f))
+
+            Text(
+                text = "VALUTAZIONE CARATTERISTICHE PRINCIPALI (0 – 10)",
+                style = MaterialTheme.typography.labelSmall,
+                color = BronzeGold,
+                fontWeight = FontWeight.Bold
+            )
+
+            SummaryTenScaleRow("Stabilità", scoreStabilita, SageGreen)
+            SummaryTenScaleRow("Durata / Sustain", scoreDurata, WarmAmber)
+            SummaryTenScaleRow("Armonici", scoreArmonici, TealCyan)
+            SummaryTenScaleRow("Profondità", scoreProfondita, Color(0xFF90CAF9))
+            SummaryTenScaleRow("Potenza del suono", scorePotenza, CoralBeat)
+        }
+    }
+}
+
+@Composable
+private fun SummaryTenScaleRow(label: String, scoreOutOfTen: Double, barColor: Color) {
+    val clamped = scoreOutOfTen.coerceIn(0.0, 10.0)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = String.format(Locale.US, "%.1f", clamped) + " / 10",
+                style = MaterialTheme.typography.labelLarge,
+                color = barColor,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFF263238))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((clamped / 10.0).toFloat())
+                    .fillMaxHeight()
+                    .background(barColor)
             )
         }
     }
+}
 
-    private fun estimatePartialDecayRt60(
-        signal: FloatArray,
-        startSample: Int,
-        freqHz: Double,
-        peakAbsDb: Double
-    ): Double? {
-        if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) return null
-        val sub = signal.copyOfRange(startSample, signal.size)
-        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 8.0)
-
-        val step = 2048
-        val envDb = ArrayList<Float>()
-        var peak = 1e-6
-        val rmsList = ArrayList<Double>()
-        var pos = 0
-        while (pos + step <= filtered.size) {
-            var s = 0.0
-            for (i in 0 until step) {
-                val v = filtered[pos + i].toDouble()
-                s += v * v
-            }
-            val r = sqrt(s / step)
-            if (r > peak) peak = r
-            rmsList.add(r)
-            pos += step
-        }
-        for (r in rmsList) {
-            envDb.add((20.0 * log10(maxOf(r / peak, 1e-5))).toFloat().coerceIn(-70f, 0f))
-        }
-        val sch = computeSchroederCurve(envDb, peakAbsDb)
-        val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb)
-        return rt60.coerceIn(1.0, 360.0)
-    }
-
-    private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
-        if (freqHz <= 0.0 || signal.size - startSample < SAMPLE_RATE * 3) return null to null
-        val len = minOf(SAMPLE_RATE * 8, signal.size - startSample)
-        val sub = signal.copyOfRange(startSample, startSample + len)
-        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), freqHz, q = 6.0)
-
-        val envStep = 441
-        val env = ArrayList<Float>()
-        var pos = 0
-        var maxEnv = 1e-5
-        val rawEnv = ArrayList<Double>()
-        while (pos + envStep <= filtered.size) {
-            var s = 0.0
-            for (i in 0 until envStep) {
-                val v = filtered[pos + i].toDouble()
-                s += v * v
-            }
-            val r = sqrt(s / envStep)
-            if (r > maxEnv) maxEnv = r
-            rawEnv.add(r)
-            pos += envStep
-        }
-        for (r in rawEnv) env.add((r / maxEnv).toFloat())
-        val beatHz = estimateLiveBeatHz(env, 100.0)
-        val minE = env.drop(10).take(env.size / 2).minOrNull() ?: 0f
-        val maxE = env.drop(10).take(env.size / 2).maxOrNull() ?: 1f
-        val depthPct = (((maxE - minE) / maxOf(maxE, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
-        return (if (beatHz > 0.15) beatHz else null) to depthPct
-    }
-
-    private fun measurePitchStabilityOverTime(
-        signal: FloatArray,
-        startSample: Int,
-        refF0: Double
-    ): Pair<Double, List<Float>> {
-        if (refF0 <= 0.0 || signal.size - startSample < 8192) return 1.2 to listOf(0f, 0f)
-        val winSize = 16384
-        val effectiveStart = if (signal.size - startSample >= winSize) startSample else maxOf(0, signal.size - winSize)
-        val available = signal.size - effectiveStart
-        if (available < 8192) return 1.2 to listOf(0f, 0f)
-
-        val actualWin = if (available >= winSize) winSize else 8192
-        val step = maxOf(2048, (available - actualWin) / 48)
-        val centsList = ArrayList<Float>()
-        var pos = effectiveStart
-
-        while (pos + actualWin <= signal.size && centsList.size < 64) {
-            val win = signal.copyOfRange(pos, pos + actualWin)
-            val mag = computeCompensatedMagnitudeSpectrum(win, SAMPLE_RATE)
-            val binHz = SAMPLE_RATE.toDouble() / actualWin
-            val f = findPeakNear(mag, binHz, refF0, toleranceRatio = 0.04)
-            if (f > 0.0) {
-                val c = (1200.0 * ln(f / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
-                centsList.add(c)
-            }
-            pos += step
-        }
-        if (centsList.size < 2) return 1.2 to listOf(0f, 0f)
-        val mean = centsList.average()
-        val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.15, 25.0)
-        return stdDev to centsList
-    }
-
-    private fun analyzeNaturalBeatWhaWha(
-        signal: FloatArray,
-        startSample: Int,
-        f0Hz: Double,
-        f1Hz: Double
-    ): Quadruple<Double, Double, Double, List<Float>> {
-        val target = if (f0Hz > 0.0) f0Hz else f1Hz
-        if (target <= 0.0 || signal.size - startSample < SAMPLE_RATE * 2) {
-            return Quadruple(0.0, 0.0, 0.5, listOf(0.5f, 0.5f))
-        }
-        val len = minOf(SAMPLE_RATE * 10, signal.size - startSample)
-        val sub = signal.copyOfRange(startSample, startSample + len)
-        val filtered = applyBandpassFilter(sub, SAMPLE_RATE.toDouble(), target, q = 5.0)
-
-        val envStep = 441
-        val rawEnv = ArrayList<Double>()
-        var pos = 0
-        while (pos + envStep <= filtered.size) {
-            var s = 0.0
-            for (i in 0 until envStep) {
-                val v = filtered[pos + i].toDouble()
-                s += v * v
-            }
-            rawEnv.add(sqrt(s / envStep))
-            pos += envStep
-        }
-        val maxE = rawEnv.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
-        val normEnv = rawEnv.map { (it / maxE).toFloat() }
-        val beatHz = estimateLiveBeatHz(normEnv, 100.0)
-
-        val activeSlice = normEnv.take(minOf(normEnv.size, 400))
-        val hi = activeSlice.maxOrNull() ?: 1f
-        val lo = activeSlice.minOrNull() ?: 0f
-        val depthPct = (((hi - lo) / maxOf(hi, 0.01f)) * 100.0).coerceIn(0.0, 100.0)
-        val coherence = if (beatHz in 0.3..8.0 && depthPct > 10.0) 0.88 else 0.65
-
-        return Quadruple(beatHz, depthPct, coherence, normEnv.take(120))
-    }
-
-    private fun estimateLiveBeatHz(envelope: List<Float>, envSampleRate: Double): Double {
-        if (envelope.size < 32) return 0.0
-        val n = 256
-        val real = DoubleArray(n)
-        val imag = DoubleArray(n)
-        val mean = envelope.average()
-        val copyCount = minOf(n, envelope.size)
-        for (i in 0 until copyCount) {
-            val hann = 0.5 * (1.0 - cos(2.0 * PI * i / maxOf(1, copyCount - 1)))
-            real[i] = (envelope[envelope.size - copyCount + i] - mean) * hann
-        }
-        FftMath.fft(real, imag)
-
-        val binHz = envSampleRate / n
-        val minBin = maxOf(1, (0.25 / binHz).toInt())
-        val maxBin = minOf(n / 2 - 1, (10.0 / binHz).toInt())
-        var bestBin = 0
-        var bestMag = 0.0
-        for (b in minBin..maxBin) {
-            val m = hypot(real[b], imag[b])
-            if (m > bestMag) {
-                bestMag = m
-                bestBin = b
+@Composable
+fun ParametricGuideScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "MANUALE DI INTERPRETAZIONE ACUSTICA",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = BronzeGold,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Parametri e Guida all'Utilizzo",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Progettato e realizzato da Roberto Grasso",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = WarmAmber,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Protocollo strumentale per l'analisi spettrale, modale e organologica delle campane tibetane.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFCFD8DC)
+                )
             }
         }
-        return if (bestBin > 0) bestBin * binHz else 0.0
-    }
 
-    private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> {
-        if (decayDb.size < 2) return decayDb
-
-        val tailCount = maxOf(3, (decayDb.size * 0.12).toInt())
-        val tailEstRelDb = decayDb.takeLast(tailCount).average()
-        val calibRelDb = (calibratedNoiseFloorDb - peakAbsDb).coerceIn(-75.0, -12.0)
-        val noiseFloorRelDb = minOf(tailEstRelDb, calibRelDb + 3.0).coerceIn(-72.0, -14.0)
-        val noiseEnergy = 10.0.pow(noiseFloorRelDb / 10.0)
-
-        val cleanEnergy = DoubleArray(decayDb.size) { i ->
-            val rawE = 10.0.pow(decayDb[i] / 10.0)
-            maxOf(0.0, rawE - noiseEnergy)
-        }
-
-        val reverseCum = DoubleArray(cleanEnergy.size)
-        var acc = 0.0
-        for (i in cleanEnergy.indices.reversed()) {
-            acc += cleanEnergy[i]
-            reverseCum[i] = acc
-        }
-        val total = maxOf(reverseCum[0], 1e-12)
-        return reverseCum.map { e ->
-            (10.0 * log10(maxOf(e / total, 1e-7))).toFloat().coerceIn(-70f, 0f)
-        }
-    }
-
-    private fun computeIsoDecayMetrics(
-        schroederDb: List<Float>,
-        stepSec: Double,
-        peakAbsDb: Double = -12.0
-    ): Quadruple<Double, Double, Double, Double> {
-        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 11.4, 2.0)
-
-        val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
-        val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
-
-        fun linearRegressionSlopeDbPerSec(fromDb: Float, toDb: Float): Double? {
-            val effectiveTo = maxOf(toDb, safeLowerDb)
-            if (effectiveTo >= fromDb - 4.0f) return null
-
-            val iStart = schroederDb.indexOfFirst { it <= fromDb }
-            val iEnd = schroederDb.indexOfFirst { it <= effectiveTo }
-            if (iStart < 0 || iEnd <= iStart + 2) return null
-
-            var sumX = 0.0
-            var sumY = 0.0
-            var sumXY = 0.0
-            var sumXX = 0.0
-            var n = 0
-            for (i in iStart..iEnd) {
-                val x = i * stepSec
-                val y = schroederDb[i].toDouble()
-                sumX += x
-                sumY += y
-                sumXY += x * y
-                sumXX += x * x
-                n++
-            }
-            val denom = n * sumXX - sumX * sumX
-            if (abs(denom) < 1e-12) return null
-            val slope = (n * sumXY - sumX * sumY) / denom
-            return if (slope < -0.08) slope else null
-        }
-
-        val slopeEdt = linearRegressionSlopeDbPerSec(-0.5f, -10.5f)
-        val edtSec = if (slopeEdt != null) {
-            (-60.0 / slopeEdt).coerceIn(0.8, 180.0)
-        } else {
-            (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 120.0)
-        }
-
-        val slopeT20 = linearRegressionSlopeDbPerSec(-5.0f, -25.0f)
-            ?: linearRegressionSlopeDbPerSec(-3.0f, -18.0f)
-        val t20Sec = if (slopeT20 != null) {
-            (-20.0 / slopeT20).coerceIn(1.0, 140.0)
-        } else {
-            (edtSec * 0.36).coerceIn(1.2, 110.0)
-        }
-
-        val slopeT30 = linearRegressionSlopeDbPerSec(-5.0f, -35.0f)
-        val t30Sec = if (slopeT30 != null) {
-            (-30.0 / slopeT30).coerceIn(1.5, 210.0)
-        } else {
-            (t20Sec * 1.48).coerceIn(1.8, 195.0)
-        }
-
-        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 360.0)
-        return Quadruple(t20Sec, t30Sec, rt60Sec, edtSec)
-    }
-
-    private fun computeModalConsonance(partials: List<HarmonicPartial>): Double {
-        if (partials.size < 2) return 75.0
-        val idealRatios = listOf(2.0, 2.5, 2.667, 2.756, 3.0, 4.0, 5.0, 5.404, 6.0, 8.0, 8.93)
-        var scoreSum = 0.0
-        var count = 0
-        for (p in partials.drop(1)) {
-            val r = p.ratioToFundamental
-            val minDist = idealRatios.minOf { abs(r - it) / it }
-            val pScore = (100.0 - minDist * 320.0).coerceIn(35.0, 100.0)
-            scoreSum += pScore
-            count++
-        }
-        return if (count > 0) (scoreSum / count).coerceIn(40.0, 99.0) else 78.0
-    }
-
-    private fun computeSpectralMetrics(
-        mag: DoubleArray,
-        binHz: Double,
-        partials: List<HarmonicPartial>
-    ): Quintuple<SpectralBandBalance, Double, Double, Double, Double> {
-        var subE = 0.0
-        var midE = 0.0
-        var highE = 0.0
-        var weightedFreq = 0.0
-        var totalMag = 0.0
-        var logSum = 0.0
-        var binCount = 0
-
-        for (i in 1 until mag.size) {
-            val f = i * binHz
-            if (f !in 35.0..6500.0) continue
-            val e = mag[i] * mag[i]
-            when {
-                f < 180.0 -> subE += e
-                f < 800.0 -> midE += e
-                else -> highE += e
-            }
-            weightedFreq += f * mag[i]
-            totalMag += mag[i]
-            logSum += ln(maxOf(mag[i], 1e-12))
-            binCount++
-        }
-
-        val totE = maxOf(subE + midE + highE, 1e-12)
-        val subPct = (subE / totE) * 100.0
-        val midPct = (midE / totE) * 100.0
-        val highPct = (highE / totE) * 100.0
-
-        val centroid = if (totalMag > 0) weightedFreq / totalMag else 300.0
-        val geoMean = if (binCount > 0) exp(logSum / binCount) else 0.0
-        val arithMean = if (binCount > 0) totalMag / binCount else 1e-9
-        val flatness = (geoMean / maxOf(arithMean, 1e-9)).coerceIn(0.0, 1.0)
-
-        val f0 = partials.firstOrNull()?.frequencyHz ?: 200.0
-        val freqWeight = ((420.0 - f0) / 360.0).coerceIn(0.0, 1.0) * 55.0
-        val subWeight = (subPct * 0.9).coerceIn(0.0, 45.0)
-        val depthIndex = (freqWeight + subWeight).coerceIn(20.0, 99.0)
-
-        val peakSum = partials.sumOf { it.magnitudeLinear * it.magnitudeLinear }
-        val noiseE = maxOf(totE - peakSum, 1e-12)
-        val hnrDb = (10.0 * log10(maxOf(peakSum / noiseE, 1.0)) + 14.0).coerceIn(6.0, 44.0)
-
-        return Quintuple(
-            SpectralBandBalance(subPct, midPct, highPct),
-            depthIndex,
-            centroid,
-            flatness,
-            hnrDb
+        GuideSectionCard(
+            title = "1. Tecniche di Attivazione: Percussione vs. Sfregamento",
+            items = listOf(
+                "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
+                "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha).",
+                "Valutazione Combinata (0–100)" to "Sintetizza entrambe le tecniche verificando anche la coerenza di frequenza tra il suono percosso e quello sfregato."
+            )
         )
-    }
 
-    private fun classifyMorphology(f0: Double, f1: Double, rt60: Double, beatDepth: Double): String {
-        val ratio = if (f0 > 0 && f1 > 0) f1 / f0 else 2.75
-        return when {
-            f0 < 135.0 && rt60 > 45.0 -> "Grave Profondo / Risonanza Somatica Lunga"
-            ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
-            ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
-            f0 > 320.0 -> "Acuto Cristallino / Alta Proiezione Armonica"
-            else -> "Timbro Armonico Complesso"
-        }
-    }
+        GuideSectionCard(
+            title = "2. Intonazione e Diapason (432 Hz vs. 440 Hz)",
+            items = listOf(
+                "Diapason 432 Hz (Predefinito)" to "Riferimento naturale privilegiato nelle pratiche meditative e di Sound Healing per la sua morbidezza timbrica e risonanza somatica.",
+                "Standard 440 Hz" to "Riferimento internazionale impiegato per l'abbinamento con strumenti acustici occidentali o orchestrali.",
+                "Scostamento in Cents (±50c)" to "Un semitono equivale a 100 cents. Uno scarto entro ±10 cents indica un'intonazione molto centrata; scarti maggiori creano interessanti battimenti binaurali se abbinati ad altre campane."
+            )
+        )
 
-    private fun magAtFreq(mag: DoubleArray, binHz: Double, freq: Double): Double {
-        if (freq <= 0.0) return 0.0
-        val center = (freq / binHz).toInt()
-        var best = 0.0
-        for (i in maxOf(1, center - 2)..minOf(mag.size - 1, center + 2)) {
-            if (mag[i] > best) best = mag[i]
-        }
-        return best
-    }
+        GuideSectionCard(
+            title = "3. Struttura Modale e Armonici della Campana",
+            items = listOf(
+                "Frequenza Base (Hum - F0)" to "È la nota più grave e profonda della campana, percepita fisicamente dal corpo e responsabile della sensazione di radicamento.",
+                "Frequenza Secondaria (Prime - F1)" to "Il primo grande sovratono (tipicamente intorno a 2.6x – 2.9x la fondamentale nelle campane antiche martellate a mano).",
+                "Terza Frequenza (Tierce - F2) e Modi Superiori" to "Arricchiscono la brillantezza e l'aura armonica dello strumento (rapporti intorno a 5.4x e 8.9x).",
+                "Consonanza Modale (0–100)" to "Misura quanto i rapporti tra i parziali della campana si avvicinano a intervalli musicalmente armoniosi e privi di asprezze."
+            )
+        )
 
-    private fun findPeakNear(mag: DoubleArray, binHz: Double, targetFreq: Double, toleranceRatio: Double): Double {
-        val lowBin = maxOf(2, ((targetFreq * (1.0 - toleranceRatio)) / binHz).toInt())
-        val highBin = minOf(mag.size - 3, ((targetFreq * (1.0 + toleranceRatio)) / binHz).toInt())
-        var bestBin = -1
-        var bestVal = 0.0
-        for (i in lowBin..highBin) {
-            if (mag[i] > bestVal) {
-                bestVal = mag[i]
-                bestBin = i
+        GuideSectionCard(
+            title = "4. Durata del Suono, Schroeder EDT e Sustain Selettivo",
+            items = listOf(
+                "Curva di Schroeder & ISO T20" to "Metodo acustico normato (ISO 3382) che integra l'energia sonora all'indietro per misurare con precisione il tempo necessario affinché il suono decada di 20 dB (T20) o 60 dB (RT60).",
+                "Sustain Selettivo" to "Indica il rapporto tra la durata della fondamentale grave (Hum) e quella dei sovratoni acuti. Un valore superiore a 1.0x significa che gli armonici brillanti sfumano lasciando vibrare a lungo il cuore profondo della campana."
+            )
+        )
+
+        GuideSectionCard(
+            title = "5. Purezza Timbrica, Stabilità e Battimento (Wha-Wha)",
+            items = listOf(
+                "Purezza Timbrica & Focalizzazione Modale" to "Valuta la pulizia dell'emissione (HNR differenziato tra percussione e sfregamento), la concentrazione dell'energia nei picchi risonanti rispetto al rumore di fondo e la coerenza armonica della lega.",
+                "Wha-Wha Naturale (Battimento)" to "Nasce dalla leggera asimmetria fisica delle campane martellate a mano, che sdoppia una frequenza in due componenti vicine. Un battimento tra 0.5 Hz e 4.0 Hz favorisce il rilassamento (onde Alpha/Theta).",
+                "Stabilità Intonativa" to "Indica quanto la nota resta ferma nel tempo senza slittamenti durante il decadimento o lo sfregamento.",
+                "Profondità & Potenza del Suono" to "Valutano rispettivamente il peso energetico nella fascia sub-grave (35–180 Hz) e la proiezione acustica pulita."
+            )
+        )
+
+        GuideSectionCard(
+            title = "6. Tipologie Tradizionali ed Epoca",
+            items = listOf(
+                "Jambati & Ultabati" to "Campane di grandi dimensioni, profonde e ricche di basse frequenze, ideali per il lavoro sul corpo e sui centri inferiori.",
+                "Thadobati & Rimuna" to "Campane equilibrate e versatili, ottime sia a percussione sia a sfregamento.",
+                "Mani, Jhumka & Manipuri" to "Profili più svasati o spessi che privilegiano la chiarezza, la luce armonica e la proiezione nello spazio.",
+                "Lingam & Naga" to "Campane rituali con cono centrale o piedistallo, dotate di risonanza estremamente focalizzata.",
+                "Antica vs. Nuova" to "Le campane antiche mostrano generalmente una martellatura manuale irregolare, lega a 7 metalli patinata e battimenti complessi; le nuove offrono grande purezza e controllo."
+            )
+        )
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = ObsidianCardBg,
+            border = BorderStroke(1.5.dp, BronzeGold),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Spa, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = "DEDICA",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = WarmAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "Al Maestro Thonla Sonam",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Con profonda stima e gratitudine per il suo insegnamento, animato da profonda compassione e da una sincera attenzione verso il benessere dell'essere umano affinché il suono possa diventare non soltanto espressione di armonia, ma anche veicolo di consapevolezza, pace interiore e connessione profonda con sé stessi e con gli altri.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                    color = LabelBright
+                )
+                HorizontalDivider(color = BronzeGold.copy(alpha = 0.3f))
+                Text(
+                    text = "Progettato e realizzato da Roberto Grasso",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BronzeGold,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
-        if (bestBin <= 0) return 0.0
-        val y0 = ln(maxOf(mag[bestBin - 1], 1e-12))
-        val y1 = ln(maxOf(bestVal, 1e-12))
-        val y2 = ln(maxOf(mag[bestBin + 1], 1e-12))
-        val denom = (y0 - 2.0 * y1 + y2)
-        val delta = if (abs(denom) > 1e-12) (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5) else 0.0
-        return (bestBin + delta) * binHz
     }
+}
 
-    private fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
-        if (freqHz <= 0.0) return "--" to 0.0
-        val noteNames = arrayOf("Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si")
-        val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
-        val midiRounded = midiExact.roundToInt()
-        val cents = (midiExact - midiRounded) * 100.0
-        val noteIndex = ((midiRounded % 12) + 12) % 12
-        val octave = (midiRounded / 12) - 1
-        return "${noteNames[noteIndex]}$octave" to cents
-    }
-
-    private fun writeWavFile(file: File, samples: FloatArray, sampleRate: Int) {
-        val byteData = ByteArray(samples.size * 2)
-        val buf = ByteBuffer.wrap(byteData).order(ByteOrder.LITTLE_ENDIAN)
-        for (s in samples) {
-            val pcm = (s.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-            buf.putShort(pcm)
-        }
-        RandomAccessFile(file, "rw").use { raf ->
-            raf.setLength(0)
-            val totalAudioLen = byteData.size.toLong()
-            val totalDataLen = totalAudioLen + 36
-            val byteRate = (sampleRate * 2).toLong()
-
-            raf.writeBytes("RIFF")
-            raf.writeInt(Integer.reverseBytes(totalDataLen.toInt()))
-            raf.writeBytes("WAVE")
-            raf.writeBytes("fmt ")
-            raf.writeInt(Integer.reverseBytes(16))
-            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
-            raf.writeShort(java.lang.Short.reverseBytes(1).toInt())
-            raf.writeInt(Integer.reverseBytes(sampleRate))
-            raf.writeInt(Integer.reverseBytes(byteRate.toInt()))
-            raf.writeShort(java.lang.Short.reverseBytes(2).toInt())
-            raf.writeShort(java.lang.Short.reverseBytes(16).toInt())
-            raf.writeBytes("data")
-            raf.writeInt(Integer.reverseBytes(totalAudioLen.toInt()))
-            raf.write(byteData)
+@Composable
+private fun GuideSectionCard(title: String, items: List<Pair<String, String>>) {
+    ElevatedCard(
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            HorizontalDivider()
+            items.forEach { (term, desc) ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("• " + term, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
+}
 
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+@Composable
+private fun AspectScoreItem(aspect: AspectEvaluation) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(aspect.aspectName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(aspect.score.toString() + "/100", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+        Text(aspect.technicalComment, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SpectralEnergyDistributionCard(bandBalance: SpectralBandBalance) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Bilanciamento Energetico e Profondità Spettrale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            HorizontalDivider()
+            EnergyBandBar("Profondità / Sub-Radicamento (35–180 Hz)", bandBalance.subWarmthPercent, Color(0xFF5C6BC0))
+            EnergyBandBar("Corpo / Fondamentale Media (180–800 Hz)", bandBalance.bodyMidPercent, BronzeGold)
+            EnergyBandBar("Brillantezza / Armonici Acuti (>800 Hz)", bandBalance.shimmerHighPercent, Color(0xFF26A69A))
+        }
+    }
+}
+
+@Composable
+private fun EnergyBandBar(label: String, percent: Double, barColor: Color) {
+    val clamped = percent.coerceIn(0.0, 100.0)
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.bodySmall)
+            Text(String.format(Locale.US, "%.1f", clamped) + "%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((clamped / 100.0).toFloat())
+                    .fillMaxHeight()
+                    .background(barColor)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Analisi degli Armonici e Rapporti Modali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            HorizontalDivider()
+            partials.forEach { p ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = "P" + p.index + " • " + p.modalLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2f", p.frequencyHz) + " Hz (" + String.format(Locale.US, "%.2f", p.ratioToFundamental) + "x)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = "432: " + p.noteName432 + " (" + String.format(Locale.US, "%+.0f", p.centsDeviation432) + "c)  |  440: " + p.noteName440 + " (" + String.format(Locale.US, "%+.0f", p.centsDeviation440) + "c)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%+.1f", p.relativeDb) + " dB",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    val extras = buildList {
+                        p.decayRt60Sec?.let { add("Sustain Selettivo RT60: " + String.format(Locale.US, "%.1f", it) + " s") }
+                        if (p.beatFrequencyHz != null && p.beatDepthPercent != null && p.beatDepthPercent >= 6.0) {
+                            add("Wha-Wha: " + String.format(Locale.US, "%.2f", p.beatFrequencyHz) + " Hz (" + String.format(Locale.US, "%.0f", p.beatDepthPercent) + "%)")
+                        }
+                    }
+                    if (extras.isNotEmpty()) {
+                        Text(
+                            text = extras.joinToString("  •  "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TuningComparisonCard(
+    title: String,
+    note: String,
+    cents: Double,
+    isCloser: Boolean,
+    modifier: Modifier = Modifier
+) {
+    ElevatedCard(
+        modifier = modifier,
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isCloser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(title, style = MaterialTheme.typography.labelMedium)
+            Text(note, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                text = String.format(Locale.US, "%+.1f", cents) + " cents" + if (isCloser) " (Selezionato)" else "",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun MetricRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
 }
