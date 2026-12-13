@@ -460,7 +460,7 @@ fun AnalyzerScreen(
                         text = if (manualDurationEnabled) {
                             "Ferma Rilevazione Manuale (" + String.format(Locale.US, "%.0f", telemetry.elapsedSec) + "s)"
                         } else {
-                            "Spegni Microfono e Fissa Risultati (-" + String.format(Locale.US, "%.0f", telemetry.remainingSec) + "s)"
+                            "Ferma Test e Fissa Risultati (-" + String.format(Locale.US, "%.0f", telemetry.remainingSec) + "s)"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
@@ -499,7 +499,7 @@ fun AnalyzerScreen(
                 ) {
                     Icon(Icons.Default.Summarize, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Report Completo", maxLines = 1, softWrap = false)
+                    Text("Report", maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = onArchiveBowlClick,
@@ -512,7 +512,7 @@ fun AnalyzerScreen(
                 ) {
                     Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Archivia Campana", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text("Archivia", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -1585,7 +1585,7 @@ fun AcousticReportScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "VALUTAZIONE COMBINATA (A + B)",
+                                text = "VALUTAZIONE COMBINATA (A+B)",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.titleAccentColor,
                                 fontWeight = FontWeight.Bold
@@ -1949,7 +1949,7 @@ fun FinalExecutiveSummaryCard(
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
                         Text(
-                            text = "FREQUENZA SECONDARIA (F1)",
+                            text = "ARMONICO (F1)",
                             style = MaterialTheme.typography.labelSmall,
                             color = TealCyan,
                             fontWeight = FontWeight.Bold
