@@ -22,6 +22,8 @@ val hasReleaseSigning = resolvedKeystoreFile != null &&
     !keyAliasName.isNullOrBlank() &&
     !keyPasswordValue.isNullOrBlank()
 
+val githubRunNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.tibetsound.lab"
     compileSdk = 35
@@ -30,8 +32,8 @@ android {
         applicationId = "com.tibetsound.lab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 100 + githubRunNumber
+        versionName = "1.1.$githubRunNumber"
     }
 
     signingConfigs {
@@ -46,6 +48,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             isMinifyEnabled = false
             if (hasReleaseSigning) {
