@@ -63,6 +63,21 @@ object PdfCertificateGenerator {
         }
     }
 
+    private fun inferTimbralProfile(ac: AcousticAnalysisResult): String {
+        return when {
+            ac.beatFrequencyHz in 0.4..4.5 && ac.beatModulationDepthPercent >= 35.0 ->
+                "Campana Antica Martellata (Battimento Ricco)"
+            ac.bandBalance.subWarmthPercent >= 35.0 || ac.fundamentalHz < 160.0 ->
+                "Risonanza Profonda di Radicamento (Bassi Caldi)"
+            ac.bandBalance.shimmerHighPercent >= 25.0 ->
+                "Timbro Brillante e Cristallino (Sovratoni Estesi)"
+            ac.beatModulationDepthPercent < 12.0 ->
+                "Onda Pura e Stabile (Decadimento Lineare)"
+            else ->
+                "Equilibrio Armonico Tradizionale (Corpo Pieno)"
+        }
+    }
+
     fun generateCertificate(
         bowl: SingingBowlEntity,
         headerTitle: String = "TIBETSOUND LAB - CERTIFICATO DI ANALISI ACUSTICA E ORGANOLOGICA",
@@ -377,7 +392,7 @@ object PdfCertificateGenerator {
         my += lineStep
 
         // Riga 5: Profilo Timbrico
-        canvas.drawText("Profilo Timbrico: " + ac.timbralProfileLabel, c1X, my, mBold)
+        canvas.drawText("Profilo Timbrico: " + inferTimbralProfile(ac), c1X, my, mBold)
 
         // Tabella Modale sotto la scheda metriche
         val tableTopY = cy + metricsBoxH + 3.5f
