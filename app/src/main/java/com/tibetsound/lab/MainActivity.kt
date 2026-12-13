@@ -1,6 +1,7 @@
 package com.tibetsound.lab
 
 import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -44,6 +45,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,7 +54,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tibetsound.lab.data.local.BowlAgeCategory
+import com.tibetsound.lab.data.local.BowlTypology
+import com.tibetsound.lab.data.local.BowlUsageCategory
+import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.scoring.AlloyType
+import com.tibetsound.lab.domain.scoring.CraftsmanshipType
+import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.ExcitationMode
+import com.tibetsound.lab.export.CertificateTemplate
+import com.tibetsound.lab.export.PdfCertificateGenerator
 import com.tibetsound.lab.ui.components.PdfPreviewDialog
 import com.tibetsound.lab.ui.screens.AcousticReportScreen
 import com.tibetsound.lab.ui.screens.AnalyzerScreen
@@ -61,6 +72,10 @@ import com.tibetsound.lab.ui.screens.CompatibilityAndSetScreen
 import com.tibetsound.lab.ui.screens.EmptyPlaceholderScreen
 import com.tibetsound.lab.ui.screens.ParametricGuideScreen
 import com.tibetsound.lab.ui.screens.SaveBowlDialog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -190,11 +205,141 @@ private fun launchPdfPrintJob(
     }
 }
 
+private fun printCertificateDirectly(
+    scope: CoroutineScope,
+    context: Context,
+    vm: MainViewModel,
+    bowl: SingingBowlEntity?,
+    template: CertificateTemplate
+) {
+    scope.launch(Dispatchers.IO) {
+        try {
+            val exportDir = File(context.applicationContext.filesDir, "exports").apply { mkdirs() }
+            if (bowl != null) {
+                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = bowl,
+                    outputPdfFile = pdfFile,
+                    template = template
+                )
+                withContext(Dispatchers.Main) {
+                    launchPdfPrintJob(
+                        context = context,
+                        pdfFile = pdfFile,
+                        documentName = "Certificato " + template.label + " " + bowl.catalogCode,
+                        onError = { vm.reportErrorMessage(it) }
+                    )
+                }
+                return@launch
+            }
+
+            val perc = vm.percussionSessionResult.value?.first
+            val rim = vm.rimmingSessionResult.value?.first
+            val primary = perc ?: rim ?: vm.latestAnalysis.value
+            if (primary == null) {
+                withContext(Dispatchers.Main) {
+                    vm.reportErrorMessage("Nessun dato di analisi disponibile per stampare il certificato.")
+                }
+                return@launch
+            }
+
+            val report = vm.latestQualityReport.value ?: QualityScorer.evaluate(
+                acoustic = primary,
+                diameterMm = 210.0,
+                weightGrams = 1100.0,
+                craftsmanship = CraftsmanshipType.HAND_HAMMERED,
+                alloy = AlloyType.SEVEN_METALS_BRONZE,
+                strictness = vm.evaluationStrictness.value,
+                sessionDurationSec = 30.0
+            )
+            val tempBowl = SingingBowlEntity(
+                catalogCode = "ANTEPRIMA-LIVE",
+                name = "Campana in Analisi",
+                createdAtTimestamp = System.currentTimeMillis(),
+                diameterMm = 210.0,
+                heightMm = 95.0,
+                weightGrams = 1100.0,
+                rimThicknessMm = 3.5,
+                bowlTypology = BowlTypology.THADOBATI,
+                ageCategory = BowlAgeCategory.ANTICA,
+                alloyType = AlloyType.SEVEN_METALS_BRONZE,
+                craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
+                originRegion = "Nepal / Himalaya",
+                estimatedEra = "Rilevazione Strumentale",
+                purchasePriceEur = 0.0,
+                estimatedValueEur = 0.0,
+                conditionNotes = "",
+                usageCategory = BowlUsageCategory.entries.first(),
+                photoPaths = emptyList(),
+                percussionWavPath = perc?.wavFilePath,
+                rimmingWavPath = rim?.wavFilePath,
+                percussionAnalysis = perc,
+                rimmingAnalysis = rim,
+                qualityReport = report,
+                totalQualityScore = vm.combinedEvaluation.value?.combinedScore ?: report.totalScore
+            )
+            val pdfFile = File(exportDir, "Certificato_Anteprima_" + template.name.lowercase() + ".pdf")
+            PdfCertificateGenerator.generateCertificate(
+                bowl = tempBowl,
+                outputPdfFile = pdfFile,
+                template = template
+            )
+            withContext(Dispatchers.Main) {
+                launchPdfPrintJob(
+                    context = context,
+                    pdfFile = pdfFile,
+                    documentName = "Certificato " + template.label + " (Anteprima)",
+                    onError = { vm.reportErrorMessage(it) }
+                )
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                vm.reportErrorMessage("Errore preparazione stampa certificato: " + e.message)
+            }
+        }
+    }
+}
+
+private fun printCatalogDirectly(
+    scope: CoroutineScope,
+    context: Context,
+    vm: MainViewModel,
+    bowls: List<SingingBowlEntity>
+) {
+    if (bowls.isEmpty()) {
+        vm.reportErrorMessage("Il catalogo è vuoto: salva almeno una campana prima di stampare.")
+        return
+    }
+    scope.launch(Dispatchers.IO) {
+        try {
+            val app = context.applicationContext as Application
+            val dao = (app as TibetSoundApp).database.bowlDao()
+            val snapshot = dao.getAllBowlsSnapshot().ifEmpty { bowls }
+            val exportDir = File(app.filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
+            PdfCertificateGenerator.generateCatalogPdf(bowls = snapshot, outputPdfFile = pdfFile)
+            withContext(Dispatchers.Main) {
+                launchPdfPrintJob(
+                    context = context,
+                    pdfFile = pdfFile,
+                    documentName = "Archivio Completo Collezione (A4 Orizzontale)",
+                    onError = { vm.reportErrorMessage(it) }
+                )
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                vm.reportErrorMessage("Errore preparazione stampa catalogo: " + e.message)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TibetSoundRootApp(
     vm: MainViewModel = viewModel()
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
     val bowls by vm.catalogBowls.collectAsState()
@@ -405,6 +550,15 @@ private fun TibetSoundRootApp(
                                     vm.previewCurrentSessionCertificatePdf()
                                 }
                             },
+                            onPrintCertificateClick = {
+                                printCertificateDirectly(
+                                    scope = scope,
+                                    context = context,
+                                    vm = vm,
+                                    bowl = selectedBowl,
+                                    template = selectedCertificateTemplate
+                                )
+                            },
                             onArchiveBowlClick = { showSaveDialog = true }
                         )
                     } else {
@@ -430,6 +584,14 @@ private fun TibetSoundRootApp(
                         },
                         onExportPdf = { bowl -> vm.previewCertificatePdf(bowl) },
                         onExportCatalogPdf = { vm.previewCatalogPdf() },
+                        onPrintCatalogPdf = {
+                            printCatalogDirectly(
+                                scope = scope,
+                                context = context,
+                                vm = vm,
+                                bowls = bowls
+                            )
+                        },
                         onExportCsv = { vm.shareCsvCatalog() },
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
@@ -461,8 +623,10 @@ private fun TibetSoundRootApp(
 
     if (showSaveDialog) {
         SaveBowlDialog(
+            initialPhotoPaths = selectedBowl?.photoPaths ?: emptyList(),
+            onPhotoError = { vm.reportErrorMessage(it) },
             onDismiss = { showSaveDialog = false },
-            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes ->
+            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
                 vm.saveBowlToCatalog(
                     name = name,
                     diameterMm = diam,
@@ -478,7 +642,8 @@ private fun TibetSoundRootApp(
                     purchasePrice = purchase,
                     estimatedValue = estVal,
                     category = category,
-                    notes = notes
+                    notes = notes,
+                    photoPaths = photoPaths
                 )
                 showSaveDialog = false
             }
