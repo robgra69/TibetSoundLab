@@ -31,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -113,6 +114,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _previewPdfState = MutableStateFlow<Pair<File, String>?>(null)
     val previewPdfState: StateFlow<Pair<File, String>?> = _previewPdfState
+
+    private val _savedBowlEvent = MutableSharedFlow<SingingBowlEntity>(extraBufferCapacity = 1)
+    val savedBowlEvent: SharedFlow<SingingBowlEntity> = _savedBowlEvent
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage
@@ -410,70 +414,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
-        val primary = perc ?: rim ?: _latestAnalysis.value ?: return
+        val primary = perc ?: rim ?: _latestAnalysis.value
+        if (primary == null) {
+            _statusMessage.value = "Nessuna analisi acustica disponibile da archiviare."
+            return
+        }
         val strictness = _evaluationStrictness.value
         val sessionSec = lastSessionDurationSec
 
         viewModelScope.launch(Dispatchers.IO) {
-            val report = QualityScorer.evaluate(
-                acoustic = primary,
-                diameterMm = diameterMm,
-                weightGrams = weightGrams,
-                craftsmanship = craftsmanship,
-                alloy = alloy,
-                heightMm = heightMm,
-                rimThicknessMm = rimThicknessMm,
-                strictness = strictness,
-                sessionDurationSec = sessionSec
-            )
-            _latestQualityReport.value = report
+            try {
+                val report = QualityScorer.evaluate(
+                    acoustic = primary,
+                    diameterMm = diameterMm,
+                    weightGrams = weightGrams,
+                    craftsmanship = craftsmanship,
+                    alloy = alloy,
+                    heightMm = heightMm,
+                    rimThicknessMm = rimThicknessMm,
+                    strictness = strictness,
+                    sessionDurationSec = sessionSec
+                )
+                _latestQualityReport.value = report
 
-            val pRep = perc?.let {
-                QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
+                val pRep = perc?.let {
+                    QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
+                }
+                val rRep = rim?.let {
+                    QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
+                }
+                if (perc != null && pRep != null) _percussionSessionResult.value = perc to pRep
+                if (rim != null && rRep != null) _rimmingSessionResult.value = rim to rRep
+                updateCombinedEvaluationIfReady()
+
+                val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
+                val count = dao.getAllBowlsSnapshot().size + 1
+                val code = "TSL-2026-%03d".format(count)
+                val resolvedEra = if (era.isBlank()) {
+                    if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
+                } else era
+
+                val entity = SingingBowlEntity(
+                    catalogCode = code,
+                    name = name.ifBlank { "${typology.label} $code" },
+                    createdAtTimestamp = System.currentTimeMillis(),
+                    diameterMm = diameterMm,
+                    heightMm = heightMm,
+                    weightGrams = weightGrams,
+                    rimThicknessMm = rimThicknessMm,
+                    bowlTypology = typology,
+                    ageCategory = ageCategory,
+                    alloyType = alloy,
+                    craftsmanshipType = craftsmanship,
+                    originRegion = origin.ifBlank { "Nepal / Himalaya" },
+                    estimatedEra = resolvedEra,
+                    purchasePriceEur = purchasePrice,
+                    estimatedValueEur = estimatedValue,
+                    conditionNotes = notes,
+                    usageCategory = category,
+                    photoPaths = emptyList(),
+                    percussionWavPath = perc?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary.wavFilePath else null,
+                    rimmingWavPath = rim?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary.wavFilePath else null,
+                    percussionAnalysis = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else null,
+                    rimmingAnalysis = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else null,
+                    qualityReport = report,
+                    totalQualityScore = finalScore
+                )
+                val id = dao.insertOrUpdate(entity)
+                val savedEntity = entity.copy(id = id)
+                _selectedBowlForReport.value = savedEntity
+                _savedBowlEvent.tryEmit(savedEntity)
+                _statusMessage.value = "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore archiviazione campana: ${e.message}"
             }
-            val rRep = rim?.let {
-                QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
-            }
-            if (perc != null && pRep != null) _percussionSessionResult.value = perc to pRep
-            if (rim != null && rRep != null) _rimmingSessionResult.value = rim to rRep
-            updateCombinedEvaluationIfReady()
-
-            val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
-            val count = dao.getAllBowlsSnapshot().size + 1
-            val code = "TSL-2026-%03d".format(count)
-            val resolvedEra = if (era.isBlank()) {
-                if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
-            } else era
-
-            val entity = SingingBowlEntity(
-                catalogCode = code,
-                name = name.ifBlank { "${typology.label} $code" },
-                createdAtTimestamp = System.currentTimeMillis(),
-                diameterMm = diameterMm,
-                heightMm = heightMm,
-                weightGrams = weightGrams,
-                rimThicknessMm = rimThicknessMm,
-                bowlTypology = typology,
-                ageCategory = ageCategory,
-                alloyType = alloy,
-                craftsmanshipType = craftsmanship,
-                originRegion = origin.ifBlank { "Nepal / Himalaya" },
-                estimatedEra = resolvedEra,
-                purchasePriceEur = purchasePrice,
-                estimatedValueEur = estimatedValue,
-                conditionNotes = notes,
-                usageCategory = category,
-                photoPaths = emptyList(),
-                percussionWavPath = perc?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary.wavFilePath else null,
-                rimmingWavPath = rim?.wavFilePath ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary.wavFilePath else null,
-                percussionAnalysis = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else null,
-                rimmingAnalysis = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else null,
-                qualityReport = report,
-                totalQualityScore = finalScore
-            )
-            val id = dao.insertOrUpdate(entity)
-            _selectedBowlForReport.value = entity.copy(id = id)
-            _statusMessage.value = "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
         }
     }
 
@@ -638,10 +652,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
-            PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
-            _previewPdfState.value = pdfFile to "Certificato Acustico ${bowl.catalogCode}"
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
+                PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
+                _previewPdfState.value = pdfFile to "Certificato Acustico ${bowl.catalogCode}"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione PDF: ${e.message}"
+            }
         }
     }
 
@@ -653,63 +671,87 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
-        val primary = perc ?: rim ?: _latestAnalysis.value ?: return
-        val report = _latestQualityReport.value ?: return
+        val primary = perc ?: rim ?: _latestAnalysis.value
+        if (primary == null) {
+            _statusMessage.value = "Nessun dato di analisi disponibile per generare il certificato."
+            return
+        }
+        val report = _latestQualityReport.value ?: QualityScorer.evaluate(
+            acoustic = primary,
+            diameterMm = 210.0,
+            weightGrams = 1100.0,
+            craftsmanship = CraftsmanshipType.HAND_HAMMERED,
+            alloy = AlloyType.SEVEN_METALS_BRONZE,
+            strictness = _evaluationStrictness.value,
+            sessionDurationSec = lastSessionDurationSec
+        )
 
         viewModelScope.launch(Dispatchers.IO) {
-            val tempBowl = SingingBowlEntity(
-                catalogCode = "ANTEPRIMA-LIVE",
-                name = "Campana in Analisi",
-                createdAtTimestamp = System.currentTimeMillis(),
-                diameterMm = 210.0,
-                heightMm = 95.0,
-                weightGrams = 1100.0,
-                rimThicknessMm = 3.5,
-                bowlTypology = BowlTypology.THADOBATI,
-                ageCategory = BowlAgeCategory.ANTICA,
-                alloyType = AlloyType.SEVEN_METALS_BRONZE,
-                craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
-                originRegion = "Nepal / Himalaya",
-                estimatedEra = "Rilevazione Strumentale",
-                purchasePriceEur = 0.0,
-                estimatedValueEur = 0.0,
-                conditionNotes = "",
-                usageCategory = BowlUsageCategory.entries.first(),
-                photoPaths = emptyList(),
-                percussionWavPath = perc?.wavFilePath,
-                rimmingWavPath = rim?.wavFilePath,
-                percussionAnalysis = perc,
-                rimmingAnalysis = rim,
-                qualityReport = report,
-                totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
-            )
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "Certificato_Anteprima_Sessione.pdf")
-            PdfCertificateGenerator.generateCertificate(bowl = tempBowl, outputPdfFile = pdfFile)
-            _previewPdfState.value = pdfFile to "Certificato Acustico (Anteprima Sessione)"
+            try {
+                val tempBowl = SingingBowlEntity(
+                    catalogCode = "ANTEPRIMA-LIVE",
+                    name = "Campana in Analisi",
+                    createdAtTimestamp = System.currentTimeMillis(),
+                    diameterMm = 210.0,
+                    heightMm = 95.0,
+                    weightGrams = 1100.0,
+                    rimThicknessMm = 3.5,
+                    bowlTypology = BowlTypology.THADOBATI,
+                    ageCategory = BowlAgeCategory.ANTICA,
+                    alloyType = AlloyType.SEVEN_METALS_BRONZE,
+                    craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
+                    originRegion = "Nepal / Himalaya",
+                    estimatedEra = "Rilevazione Strumentale",
+                    purchasePriceEur = 0.0,
+                    estimatedValueEur = 0.0,
+                    conditionNotes = "",
+                    usageCategory = BowlUsageCategory.entries.first(),
+                    photoPaths = emptyList(),
+                    percussionWavPath = perc?.wavFilePath,
+                    rimmingWavPath = rim?.wavFilePath,
+                    percussionAnalysis = perc,
+                    rimmingAnalysis = rim,
+                    qualityReport = report,
+                    totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
+                )
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_Anteprima_Sessione.pdf")
+                PdfCertificateGenerator.generateCertificate(bowl = tempBowl, outputPdfFile = pdfFile)
+                _previewPdfState.value = pdfFile to "Certificato Acustico (Anteprima Sessione)"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione certificato: ${e.message}"
+            }
         }
     }
 
     fun previewCatalogPdf() {
         viewModelScope.launch(Dispatchers.IO) {
-            val bowls = dao.getAllBowlsSnapshot()
-            if (bowls.isEmpty()) {
-                _statusMessage.value = "Il catalogo è vuoto: salva almeno una campana prima di generare il PDF."
-                return@launch
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                if (bowls.isEmpty()) {
+                    _statusMessage.value = "Il catalogo è vuoto: salva almeno una campana prima di generare il PDF."
+                    return@launch
+                }
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
+                PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
+                _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione catalogo PDF: ${e.message}"
             }
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
-            PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
-            _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
         }
     }
 
     fun previewHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
-            PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
-            _previewPdfState.value = pdfFile to "Certificato Set Armonico (${setDesign.targetCount} campane)"
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+                PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+                _previewPdfState.value = pdfFile to "Certificato Set Armonico (${setDesign.targetCount} campane)"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione PDF set: ${e.message}"
+            }
         }
     }
 
@@ -718,78 +760,125 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun shareExistingPdfFile(file: File, subject: String) {
-        launchShareIntent(file, "application/pdf", subject)
+        viewModelScope.launch(Dispatchers.Main) {
+            launchShareIntent(file, "application/pdf", subject)
+        }
     }
 
     fun sharePdfCertificate(bowl: SingingBowlEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
-            PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
-            launchShareIntent(pdfFile, "application/pdf", "Certificato Acustico ${bowl.catalogCode}")
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_${bowl.catalogCode}.pdf")
+                PdfCertificateGenerator.generateCertificate(bowl = bowl, outputPdfFile = pdfFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato Acustico ${bowl.catalogCode}")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore condivisione certificato: ${e.message}"
+            }
         }
     }
 
     fun shareHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
-            PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
-            launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (${setDesign.targetCount} campane)")
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
+                PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (${setDesign.targetCount} campane)")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore condivisione PDF set: ${e.message}"
+            }
         }
     }
 
     fun shareCsvCatalog() {
         viewModelScope.launch(Dispatchers.IO) {
-            val bowls = dao.getAllBowlsSnapshot()
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val csvFile = File(exportDir, "TibetSound_Catalogo_Esteso.csv")
-            CsvJsonExporter.exportToCsv(bowls, csvFile)
-            launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val csvFile = File(exportDir, "TibetSound_Catalogo_Esteso.csv")
+                CsvJsonExporter.exportToCsv(bowls, csvFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione CSV: ${e.message}"
+            }
         }
     }
 
     fun shareMatrixCsv(matrix: CompatibilityMatrixReport) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val csvFile = File(exportDir, "TibetSound_Matrice_Compatibilita.csv")
-            CsvJsonExporter.exportCompatibilityMatrixCsv(matrix, csvFile)
-            launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val csvFile = File(exportDir, "TibetSound_Matrice_Compatibilita.csv")
+                CsvJsonExporter.exportCompatibilityMatrixCsv(matrix, csvFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione matrice CSV: ${e.message}"
+            }
         }
     }
 
     fun shareDesignedSetJson(setDesign: HarmonicSetDesignResult) {
         viewModelScope.launch(Dispatchers.IO) {
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val jsonFile = File(exportDir, "TibetSound_SetArmonico_${setDesign.targetCount}Campane.json")
-            CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
-            launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (${setDesign.targetCount} campane)")
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val jsonFile = File(exportDir, "TibetSound_SetArmonico_${setDesign.targetCount}Campane.json")
+                CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (${setDesign.targetCount} campane)")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione JSON set: ${e.message}"
+            }
         }
     }
 
     fun shareZipBackup() {
         viewModelScope.launch(Dispatchers.IO) {
-            val bowls = dao.getAllBowlsSnapshot()
-            val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-            val zipFile = File(exportDir, "TibetSound_BackupCompleto.zip")
-            CsvJsonExporter.exportFullBackupZip(bowls, zipFile)
-            launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val zipFile = File(exportDir, "TibetSound_BackupCompleto.zip")
+                CsvJsonExporter.exportFullBackupZip(bowls, zipFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore creazione backup ZIP: ${e.message}"
+            }
         }
     }
 
     private fun launchShareIntent(file: File, mimeType: String, subject: String) {
-        val ctx = getApplication<Application>()
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, subject)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            if (!file.exists()) {
+                _statusMessage.value = "File non trovato per la condivisione: ${file.name}"
+                return
+            }
+            val ctx = getApplication<Application>()
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                clipData = android.content.ClipData.newRawUri(subject, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, subject).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(chooser)
+        } catch (e: Exception) {
+            _statusMessage.value = "Impossibile aprire la condivisione: ${e.message}"
         }
-        val chooser = Intent.createChooser(intent, subject).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ctx.startActivity(chooser)
     }
 
     fun clearMessage() {
