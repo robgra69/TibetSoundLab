@@ -33,7 +33,7 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            echo "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > app/release.keystore
             echo "has_keystore=true" >> $GITHUB_OUTPUT
             echo "Keystore Release decodificato con successo."
           else
