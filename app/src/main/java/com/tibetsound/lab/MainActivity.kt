@@ -490,11 +490,11 @@ private fun TibetSoundRootApp(
             title = title,
             pdfFile = pdfFile,
             onDismiss = { vm.closePdfPreview() },
-            onShareOrPrintClick = { vm.shareExistingPdfFile(pdfFile, title) },
-            onPrintClick = { fileToPrint ->
+            onShareClick = { targetFile -> vm.shareExistingPdfFile(targetFile, title) },
+            onPrintClick = { targetFile ->
                 launchPdfPrintJob(
                     context = context,
-                    pdfFile = fileToPrint,
+                    pdfFile = targetFile,
                     documentName = title,
                     onError = { errMsg -> vm.reportErrorMessage(errMsg) }
                 )
