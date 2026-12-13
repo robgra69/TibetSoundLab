@@ -1,4 +1,4 @@
-kotlin_code = r'''package com.tibetsound.lab.export
+package com.tibetsound.lab.export
 
 import android.graphics.*
 import android.graphics.pdf.PdfDocument
@@ -700,12 +700,3 @@ object PdfCertificateGenerator {
         return outputPdfFile
     }
 }
-'''
-
-with open("PdfCertificateGenerator.kt", "w", encoding="utf-8") as f:
-    f.write(kotlin_code.strip() + "\n")
-
-print("Braces balanced:", kotlin_code.count("{") == kotlin_code.count("}"), kotlin_code.count("{"))
-print("Parens balanced:", kotlin_code.count("(") == kotlin_code.count(")"), kotlin_code.count("("))
-print("Quotes even:", kotlin_code.count('"') % 2 == 0, kotlin_code.count('"'))
-print("Dollars count:", kotlin_code.count("$"))
