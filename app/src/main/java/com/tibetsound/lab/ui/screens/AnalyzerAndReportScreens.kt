@@ -62,7 +62,14 @@ fun AnalyzerScreen(
     onCalibrateClick: () -> Unit,
     onRecordClick: () -> Unit,
     onStopEarlyClick: () -> Unit,
-    onResetSessionClick: () -> Unit
+    onResetSessionClick: () -> Unit,
+    manualDurationEnabled: Boolean = false,
+    autoStopOnMinThreshold: Boolean = false,
+    minSilenceThresholdDb: Double = -58.0,
+    minSilenceHoldSec: Double = 4.0,
+    onManualDurationChange: (Boolean) -> Unit = {},
+    onAutoStopMinThresholdChange: (Boolean) -> Unit = {},
+    onMinThresholdConfigChange: (Double, Double) -> Unit = { _, _ -> }
 ) {
     Column(
         modifier = Modifier
@@ -160,7 +167,7 @@ fun AnalyzerScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(0.85f)) {
                         Text("Diapason Riferimento", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             FilterChip(
@@ -176,15 +183,115 @@ fun AnalyzerScreen(
                         }
                     }
 
-                    Column(modifier = Modifier.weight(1.2f)) {
-                        Text("Durata Rilevazione", style = MaterialTheme.typography.labelMedium)
+                    Column(modifier = Modifier.weight(1.35f)) {
+                        Text(
+                            text = if (manualDurationEnabled) "Durata Rilevazione (Manuale)" else "Durata Rilevazione",
+                            style = MaterialTheme.typography.labelMedium
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(15, 30, 45, 60).forEach { sec ->
                                 FilterChip(
-                                    selected = testDurationSec == sec,
-                                    onClick = { if (!isRecording) onDurationChange(sec) },
+                                    selected = !manualDurationEnabled && testDurationSec == sec,
+                                    enabled = !isRecording && !manualDurationEnabled,
+                                    onClick = { onDurationChange(sec) },
                                     label = { Text(sec.toString() + "s", style = MaterialTheme.typography.labelSmall) }
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Flag Durata Manuale + Auto-stop opzionale su soglia minima
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Durata Manuale (Avvio / Stop manuale)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (manualDurationEnabled) {
+                                        "Registra finché non premi Stop o scatta la soglia minima."
+                                    } else {
+                                        "Usa durata fissa (" + testDurationSec + "s) oppure attiva il flag per durata libera."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = manualDurationEnabled,
+                                enabled = !isRecording,
+                                onCheckedChange = onManualDurationChange
+                            )
+                        }
+
+                        if (manualDurationEnabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Spegnimento automatico su soglia minima",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Ferma dopo " + String.format("%.0f", minSilenceHoldSec) + "s sotto " +
+                                            String.format("%.0f", minSilenceThresholdDb) + " dB",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = autoStopOnMinThreshold,
+                                    enabled = !isRecording,
+                                    onCheckedChange = onAutoStopMinThresholdChange
+                                )
+                            }
+
+                            if (autoStopOnMinThreshold) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Soglia:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    listOf(-65.0, -58.0, -52.0).forEach { th ->
+                                        FilterChip(
+                                            selected = minSilenceThresholdDb == th,
+                                            enabled = !isRecording,
+                                            onClick = { onMinThresholdConfigChange(th, minSilenceHoldSec) },
+                                            label = {
+                                                Text(
+                                                    text = String.format("%.0f", th) + " dB",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -253,15 +360,31 @@ fun AnalyzerScreen(
 
         if (isRecording) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val progress = (telemetry.elapsedSec / testDurationSec.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { progress },
-                    color = BronzeGold,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
+                if (manualDurationEnabled) {
+                    LinearProgressIndicator(
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                    Text(
+                        text = "Durata Manuale • Trascorso: " + String.format("%.0f", telemetry.elapsedSec) + "s" +
+                            if (autoStopOnMinThreshold) " • Auto-stop < " + String.format("%.0f", minSilenceThresholdDb) + " dB" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val progress = (telemetry.elapsedSec / testDurationSec.toFloat()).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        color = BronzeGold,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
                 Button(
                     onClick = onStopEarlyClick,
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -271,7 +394,11 @@ fun AnalyzerScreen(
                     Icon(Icons.Default.Stop, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Spegni Microfono e Fissa Risultati (-" + String.format("%.0f", telemetry.remainingSec) + "s)",
+                        text = if (manualDurationEnabled) {
+                            "Ferma Rilevazione Manuale (" + String.format("%.0f", telemetry.elapsedSec) + "s)"
+                        } else {
+                            "Spegni Microfono e Fissa Risultati (-" + String.format("%.0f", telemetry.remainingSec) + "s)"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
@@ -287,7 +414,11 @@ fun AnalyzerScreen(
                 Icon(Icons.Default.Mic, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Avvia Rilevazione " + selectedMode.label + " (" + testDurationSec + "s)",
+                    text = if (manualDurationEnabled) {
+                        "Avvia Rilevazione " + selectedMode.label + " (Manuale)"
+                    } else {
+                        "Avvia Rilevazione " + selectedMode.label + " (" + testDurationSec + "s)"
+                    },
                     style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -804,7 +935,6 @@ private fun SonogramCanvas(
         val w = size.width
         val h = size.height
 
-        // Griglia temporale orizzontale (scorrimento dall'alto verso il basso)
         for (i in 1..3) {
             val gy = h * i / 4f
             drawLine(Color.White.copy(alpha = 0.07f), Offset(0f, gy), Offset(w, gy), 1f)
@@ -817,8 +947,6 @@ private fun SonogramCanvas(
                 val cellW = w / freqCols.toFloat()
                 val cellH = h / timeRows.toFloat()
 
-                // frames.last() è l'istante più recente -> disegnato in alto (rowIdx = 0)
-                // I frame precedenti scivolano progressivamente verso il basso
                 for (t in 0 until timeRows) {
                     val frameData = frames[timeRows - 1 - t]
                     val y = t * cellH
@@ -843,7 +971,6 @@ private fun SonogramCanvas(
             }
         }
 
-        // Indicatori verticali dei picchi F0, F1, F2 allineati al Grafico 1 (Spettro)
         val logMin = ln(35.0)
         val logMax = ln(6500.0)
         val markers = listOf(
@@ -882,7 +1009,6 @@ fun AcousticReportScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Selettore rapido del livello di severità del Sustain anche dentro il Report
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -935,689 +1061,4 @@ fun AcousticReportScreen(
                                 style = MaterialTheme.typography.headlineMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
-                        }
-                        Column {
-                            Text("VALUTAZIONE COMBINATA (A + B)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(comb.overallTier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Percussione: " + comb.percussionScore + "/100  •  Sfregamento: " + comb.rimmingScore + "/100",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    Text(comb.combinedTechnicalVerdict, style = MaterialTheme.typography.bodyMedium)
-                    comb.mergedAspects.forEach { asp ->
-                        AspectScoreItem(asp)
-                    }
-                }
-            }
-        }
-
-        if (percussionResult != null && rimmingResult != null) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = analysis.detectedExcitationMode == ExcitationMode.PERCUSSION,
-                    onClick = { onSelectModeReport(ExcitationMode.PERCUSSION) },
-                    label = { Text("A) Percussione (" + percussionResult.second.totalScore + "/100)") },
-                    modifier = Modifier.weight(1f)
-                )
-                FilterChip(
-                    selected = analysis.detectedExcitationMode == ExcitationMode.RIMMING,
-                    onClick = { onSelectModeReport(ExcitationMode.RIMMING) },
-                    label = { Text("B) Sfregamento (" + rimmingResult.second.totalScore + "/100)") },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        if (qualityReport.aspectEvaluations.isNotEmpty()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Valutazione Diversificata per Singolo Parametro", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    HorizontalDivider()
-                    qualityReport.aspectEvaluations.forEach { aspect ->
-                        AspectScoreItem(aspect)
-                    }
-                }
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TuningComparisonCard(
-                title = "Diapason 432 Hz",
-                note = analysis.noteName432,
-                cents = analysis.centsDeviation432,
-                isCloser = analysis.preferredReference == TuningReference.HZ_432,
-                modifier = Modifier.weight(1f)
-            )
-            TuningComparisonCard(
-                title = "Standard 440 Hz",
-                note = analysis.noteName440,
-                cents = analysis.centsDeviation440,
-                isCloser = analysis.preferredReference == TuningReference.HZ_440,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Misure Strumentali Analitiche", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                HorizontalDivider()
-                MetricRow("Frequenza Base (Hum F0)", String.format("%.2f", analysis.fundamentalHz) + " Hz")
-                if (analysis.secondaryHz > 0.0) {
-                    MetricRow("Frequenza Secondaria (Prime F1)", String.format("%.2f", analysis.secondaryHz) + " Hz")
-                }
-                if (analysis.tertiaryHz > 0.0) {
-                    MetricRow("Terza Frequenza (Tierce F2)", String.format("%.2f", analysis.tertiaryHz) + " Hz")
-                }
-                MetricRow("Stabilità Intonativa", "±" + String.format("%.1f", analysis.fundamentalStabilityCents) + " cents")
-                MetricRow("Indice Profondità Sonora", analysis.soundDepthIndex.toInt().toString() + "/100")
-                MetricRow("Consonanza Modale", analysis.modalConsonanceIndex.toInt().toString() + "/100")
-                MetricRow("Durata ISO T20 / RT60", String.format("%.1f", analysis.sustainT20Sec) + " s / " + String.format("%.1f", analysis.sustainRt60Sec) + " s")
-                MetricRow("Schroeder EDT / Sustain Selettivo", String.format("%.1f", analysis.schroederEdtSec) + " s / " + String.format("%.2f", analysis.selectiveSustainRatio) + "x")
-                MetricRow("Battimento (Wha-Wha)", String.format("%.2f", analysis.beatFrequencyHz) + " Hz (" + String.format("%.0f", analysis.beatModulationDepthPercent) + "%)")
-                MetricRow("Harmonic-to-Noise (HNR)", String.format("%.1f", analysis.harmonicToNoiseRatioDb) + " dB")
-            }
-        }
-
-        SpectralEnergyDistributionCard(bandBalance = analysis.bandBalance)
-
-        if (analysis.partials.isNotEmpty()) {
-            ModalsBreakdownCard(partials = analysis.partials)
-        }
-
-        Text("Istantanea Finale del Punto Ottimale", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        RealTimeChartsDashboard(
-            telemetry = analysis.optimalSnapshot,
-            isFrozen = true,
-            analysisForComments = analysis,
-            oscilloscopeCycles = oscilloscopeCycles,
-            onCyclesChange = onCyclesChange
-        )
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Commento Tecnico Professionale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(qualityReport.fullDiagnosisItalian, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-
-        Button(
-            onClick = onExportPdfClick,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.PictureAsPdf, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Genera Certificato Acustico PDF")
-        }
-    }
-}
-
-@Composable
-fun FinalExecutiveSummaryCard(
-    analysis: AcousticAnalysisResult,
-    qualityReport: QualityReport,
-    percussionResult: Pair<AcousticAnalysisResult, QualityReport>?,
-    rimmingResult: Pair<AcousticAnalysisResult, QualityReport>?,
-    combinedEvaluation: CombinedModeEvaluation?
-) {
-    val globalScore = combinedEvaluation?.combinedScore ?: qualityReport.totalScore
-    val tierLabel = combinedEvaluation?.overallTier ?: qualityReport.qualityTier
-    val percScore = percussionResult?.second?.totalScore
-    val rimScore = rimmingResult?.second?.totalScore
-
-    val baseNote = if (analysis.preferredReference == TuningReference.HZ_432) {
-        analysis.noteName432
-    } else {
-        analysis.noteName440
-    }
-    val secPartial = analysis.partials.firstOrNull { it.index == 2 }
-    val secNote = secPartial?.let {
-        if (analysis.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
-    }
-
-    val scoreStabilita = (qualityReport.pitchStabilityScore / 10.0).coerceIn(0.0, 10.0)
-    val scoreDurata = (qualityReport.sustainBalanceScore / 10.0).coerceIn(0.0, 10.0)
-    val scoreArmonici = (((qualityReport.modalRichnessScore * 0.55) + (analysis.modalConsonanceIndex * 0.45)) / 10.0)
-        .coerceIn(0.0, 10.0)
-    val scoreProfondita = (analysis.soundDepthIndex / 10.0).coerceIn(0.0, 10.0)
-    val scorePotenza = (((analysis.harmonicToNoiseRatioDb.coerceIn(5.0, 42.0) / 42.0) * 6.5) +
-        ((analysis.sustainRt60Sec.coerceIn(4.0, 45.0) / 45.0) * 3.5))
-        .coerceIn(0.0, 10.0)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianCardBg,
-        border = BorderStroke(1.5.dp, BronzeGold),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "SCHEDA SINTETICA RISULTATI (" + qualityReport.strictnessLevel.shortLabel.uppercase() + ")",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BronzeGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = tierLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Riferimento: " + analysis.preferredReference.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB0BEC5)
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = BronzeGold
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = globalScore.toString() + "/100",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF1A1405)
-                        )
-                        Text(
-                            text = "GLOBALE",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1A1405)
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ObsidianInnerBg,
-                    border = BorderStroke(1.dp, Color(0xFF2C3A47)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "PERCUSSIONE (A)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB0BEC5),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (percScore != null) percScore.toString() + " / 100" else "Non rilevata",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (percScore != null) WarmAmber else Color.Gray,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ObsidianInnerBg,
-                    border = BorderStroke(1.dp, Color(0xFF2C3A47)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "SFREGAMENTO (B)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB0BEC5),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (rimScore != null) rimScore.toString() + " / 100" else "Non rilevato",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (rimScore != null) TealCyan else Color.Gray,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ObsidianInnerBg,
-                    border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.35f)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "FREQUENZA BASE (F0)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WarmAmber,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = String.format("%.2f", analysis.fundamentalHz) + " Hz",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Nota: " + baseNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCFD8DC)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = ObsidianInnerBg,
-                    border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.35f)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        Text(
-                            text = "FREQUENZA SECONDARIA (F1)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TealCyan,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (analysis.secondaryHz > 0.0) {
-                                String.format("%.2f", analysis.secondaryHz) + " Hz"
-                            } else {
-                                "--"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (secNote != null) "Nota: " + secNote else "Sovratono Prime",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCFD8DC)
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = BronzeGold.copy(alpha = 0.25f))
-
-            Text(
-                text = "VALUTAZIONE CARATTERISTICHE PRINCIPALI (0 – 10)",
-                style = MaterialTheme.typography.labelSmall,
-                color = BronzeGold,
-                fontWeight = FontWeight.Bold
-            )
-
-            SummaryTenScaleRow("Stabilità", scoreStabilita, SageGreen)
-            SummaryTenScaleRow("Durata / Sustain", scoreDurata, WarmAmber)
-            SummaryTenScaleRow("Armonici", scoreArmonici, TealCyan)
-            SummaryTenScaleRow("Profondità", scoreProfondita, Color(0xFF90CAF9))
-            SummaryTenScaleRow("Potenza del suono", scorePotenza, Color(0xFFFFAB91))
-        }
-    }
-}
-
-@Composable
-private fun SummaryTenScaleRow(label: String, scoreOutOfTen: Double, barColor: Color) {
-    val clamped = scoreOutOfTen.coerceIn(0.0, 10.0)
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                text = String.format("%.1f", clamped) + " / 10",
-                style = MaterialTheme.typography.labelLarge,
-                color = barColor,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(7.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFF263238))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth((clamped / 10.0).toFloat())
-                    .fillMaxHeight()
-                    .background(barColor)
-            )
-        }
-    }
-}
-
-@Composable
-fun ParametricGuideScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = ObsidianCardBg,
-            border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "MANUALE DI INTERPRETAZIONE ACUSTICA",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BronzeGold,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Parametri e Guida all'Utilizzo",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Progettato e realizzato da Roberto Grasso",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = WarmAmber,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = "Protocollo strumentale per l'analisi spettrale, modale e organologica delle campane tibetane.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFCFD8DC)
-                )
-            }
-        }
-
-        GuideSectionCard(
-            title = "1. Tecniche di Eccitazione: Percussione vs. Sfregamento",
-            items = listOf(
-                "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
-                "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha).",
-                "Valutazione Combinata (0–100)" to "Sintetizza entrambe le tecniche verificando anche la coerenza di frequenza tra il suono percosso e quello sfregato."
-            )
-        )
-
-        GuideSectionCard(
-            title = "2. Intonazione e Diapason (432 Hz vs. 440 Hz)",
-            items = listOf(
-                "Diapason 432 Hz (Predefinito)" to "Riferimento naturale privilegiato nelle pratiche meditative e di Sound Healing per la sua morbidezza timbrica e risonanza somatica.",
-                "Standard 440 Hz" to "Riferimento internazionale impiegato per l'abbinamento con strumenti acustici occidentali o orchestrali.",
-                "Scostamento in Cents (±50c)" to "Un semitono equivale a 100 cents. Uno scarto entro ±10 cents indica un'intonazione molto centrata; scarti maggiori creano interessanti battimenti binaurali se abbinati ad altre campane."
-            )
-        )
-
-        GuideSectionCard(
-            title = "3. Struttura Modale e Armonici della Campana",
-            items = listOf(
-                "Frequenza Base (Hum - F0)" to "È la nota più grave e profonda della campana, percepita fisicamente dal corpo e responsabile della sensazione di radicamento.",
-                "Frequenza Secondaria (Prime - F1)" to "Il primo grande sovratono (tipicamente intorno a 2.6x – 2.9x la fondamentale nelle campane antiche martellate a mano).",
-                "Terza Frequenza (Tierce - F2) e Modi Superiori" to "Arricchiscono la brillantezza e l'aura armonica dello strumento (rapporti intorno a 5.4x e 8.9x).",
-                "Consonanza Modale (0–100)" to "Misura quanto i rapporti tra i parziali della campana si avvicinano a intervalli musicalmente armoniosi e privi di asprezze."
-            )
-        )
-
-        GuideSectionCard(
-            title = "4. Durata del Suono, Schroeder EDT e Sustain Selettivo",
-            items = listOf(
-                "Curva di Schroeder & ISO T20" to "Metodo acustico normato (ISO 3382) che integra l'energia sonora all'indietro per misurare con precisione il tempo necessario affinché il suono decada di 20 dB (T20) o 60 dB (RT60).",
-                "Sustain Selettivo" to "Indica il rapporto tra la durata della fondamentale grave (Hum) e quella dei sovratoni acuti. Un valore superiore a 1.0x significa che gli armonici brillanti sfumano lasciando vibrare a lungo il cuore profondo della campana."
-            )
-        )
-
-        GuideSectionCard(
-            title = "5. Stabilità, Profondità, Potenza e Battimento (Wha-Wha)",
-            items = listOf(
-                "Wha-Wha Naturale (Battimento)" to "Nasce dalla leggera asimmetria fisica delle campane martellate a mano, che sdoppia una frequenza in due componenti vicine. Un battimento tra 0.5 Hz e 4.0 Hz favorisce il rilassamento (onde Alpha/Theta).",
-                "Stabilità Intonativa" to "Indica quanto la nota resta ferma nel tempo senza slittamenti durante il decadimento o lo sfregamento.",
-                "Profondità & Potenza del Suono" to "Valutano rispettivamente il peso energetico nella fascia sub-grave (35–180 Hz) e la proiezione acustica pulita (rapporto segnale/rumore HNR e sostenimento dinamico)."
-            )
-        )
-
-        GuideSectionCard(
-            title = "6. Tipologie Tradizionali ed Epoca",
-            items = listOf(
-                "Jambati & Ultabati" to "Campane di grandi dimensioni, profonde e ricche di basse frequenze, ideali per il lavoro sul corpo e sui centri inferiori.",
-                "Thadobati & Rimuna" to "Campane equilibrate e versatili, ottime sia a percussione sia a sfregamento.",
-                "Mani, Jhumka & Manipuri" to "Profili più svasati o spessi che privilegiano la chiarezza, la luce armonica e la proiezione nello spazio.",
-                "Lingam & Naga" to "Campane rituali con cono centrale o piedistallo, dotate di risonanza estremamente focalizzata.",
-                "Antica vs. Nuova" to "Le campane antiche mostrano generalmente una martellatura manuale irregolare, lega a 7 metalli patinata e battimenti complessi; le nuove offrono grande purezza e controllo."
-            )
-        )
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = ObsidianCardBg,
-            border = BorderStroke(1.5.dp, BronzeGold),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Default.Spa, contentDescription = null, tint = WarmAmber, modifier = Modifier.size(20.dp))
-                    Text(
-                        text = "DEDICA",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = WarmAmber,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    text = "Al Maestro Thonla Sonam",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Con profonda stima e gratitudine per il suo insegnamento, animato da profonda compassione e da una sincera attenzione verso il benessere dell'essere umano affinché il suono possa diventare non soltanto espressione di armonia, ma anche veicolo di consapevolezza, pace interiore e connessione profonda con sé stessi e con gli altri.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontStyle = FontStyle.Italic,
-                    color = Color(0xFFECEFF1)
-                )
-                HorizontalDivider(color = BronzeGold.copy(alpha = 0.3f))
-                Text(
-                    text = "Progettato e realizzato da Roberto Grasso",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = BronzeGold,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GuideSectionCard(title: String, items: List<Pair<String, String>>) {
-    ElevatedCard(
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            HorizontalDivider()
-            items.forEach { (term, desc) ->
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("• " + term, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AspectScoreItem(aspect: AspectEvaluation) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(aspect.aspectName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(aspect.score.toString() + "/100", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        }
-        Text(aspect.technicalComment, style = MaterialTheme.typography.bodySmall)
-    }
-}
-
-@Composable
-private fun SpectralEnergyDistributionCard(bandBalance: SpectralBandBalance) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Bilanciamento Energetico e Profondità Spettrale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            HorizontalDivider()
-            EnergyBandBar("Profondità / Sub-Radicamento (35–180 Hz)", bandBalance.subWarmthPercent, Color(0xFF5C6BC0))
-            EnergyBandBar("Corpo / Fondamentale Media (180–800 Hz)", bandBalance.bodyMidPercent, BronzeGold)
-            EnergyBandBar("Brillantezza / Armonici Acuti (>800 Hz)", bandBalance.shimmerHighPercent, Color(0xFF26A69A))
-        }
-    }
-}
-
-@Composable
-private fun EnergyBandBar(label: String, percent: Double, barColor: Color) {
-    val clamped = percent.coerceIn(0.0, 100.0)
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, style = MaterialTheme.typography.bodySmall)
-            Text(String.format("%.1f", clamped) + "%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth((clamped / 100.0).toFloat())
-                    .fillMaxHeight()
-                    .background(barColor)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Analisi degli Armonici e Rapporti Modali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            HorizontalDivider()
-            partials.forEach { p ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(8.dp)
-                        )
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            text = "P" + p.index + " • " + p.modalLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = String.format("%.2f", p.frequencyHz) + " Hz (" + String.format("%.2f", p.ratioToFundamental) + "x)",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(
-                            text = "432: " + p.noteName432 + " (" + String.format("%+.0f", p.centsDeviation432) + "c)  |  440: " + p.noteName440 + " (" + String.format("%+.0f", p.centsDeviation440) + "c)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = String.format("%+.1f", p.relativeDb) + " dB",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    val extras = buildList {
-                        p.decayRt60Sec?.let { add("Sustain Selettivo RT60: " + String.format("%.1f", it) + " s") }
-                        if (p.beatFrequencyHz != null && p.beatDepthPercent != null && p.beatDepthPercent >= 6.0) {
-                            add("Wha-Wha: " + String.format("%.2f", p.beatFrequencyHz) + " Hz (" + String.format("%.0f", p.beatDepthPercent) + "%)")
-                        }
-                    }
-                    if (extras.isNotEmpty()) {
-                        Text(
-                            text = extras.joinToString("  •  "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TuningComparisonCard(
-    title: String,
-    note: String,
-    cents: Double,
-    isCloser: Boolean,
-    modifier: Modifier = Modifier
-) {
-    ElevatedCard(
-        modifier = modifier,
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = if (isCloser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium)
-            Text(note, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Text(
-                text = String.format("%+.1f", cents) + " cents" + if (isCloser) " (Selezionato)" else "",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    }
-}
-
-@Composable
-private fun MetricRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical =
