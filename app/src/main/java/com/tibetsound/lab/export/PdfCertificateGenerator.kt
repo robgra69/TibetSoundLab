@@ -106,7 +106,6 @@ object PdfCertificateGenerator {
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
 
-        // Intestazione
         canvas.drawRect(margin, margin, pageWidth - margin, margin + 68f, paintHeaderBg)
         canvas.drawLine(margin, margin + 68f, pageWidth - margin, margin + 68f, paintGoldLine)
         canvas.drawText("TIBETSOUND LAB • CERTIFICATO STRUMENTALE", margin + 14f, margin + 20f, paintSubtitle)
@@ -120,7 +119,6 @@ object PdfCertificateGenerator {
 
         var curY = margin + 84f
 
-        // Riquadro Identità e Score Globale
         val idBoxHeight = 86f
         canvas.drawRect(margin, curY, pageWidth - margin, curY + idBoxHeight, paintGoldBoxBg)
         canvas.drawRect(margin, curY, pageWidth - margin, curY + idBoxHeight, paintGoldBorder)
@@ -152,7 +150,6 @@ object PdfCertificateGenerator {
             paintLabel
         )
 
-        // Badge Score a destra
         val badgeLeft = pageWidth - margin - 106f
         val badgeRight = pageWidth - margin - 10f
         canvas.drawRect(badgeLeft, curY + 10f, badgeRight, curY + idBoxHeight - 10f, Paint().apply { color = ColorBrightGold })
@@ -171,7 +168,6 @@ object PdfCertificateGenerator {
         val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
         val report = bowl.qualityReport
 
-        // Sezione 1: Parametri Spettrali e Modali
         canvas.drawText("1. PARAMETRI SPETTRALI, INTONATIVI E TEMPORALI", margin, curY, paintSectionTitle)
         curY += 6f
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
@@ -212,7 +208,6 @@ object PdfCertificateGenerator {
 
         curY += 14f
 
-        // Sezione 2: Modi Risonanti Principali
         if (ac != null && ac.partials.isNotEmpty()) {
             canvas.drawText("2. STRUTTURA DEGLI ARMONICI RILEVATI", margin, curY, paintSectionTitle)
             curY += 6f
@@ -238,7 +233,6 @@ object PdfCertificateGenerator {
             curY += 14f
         }
 
-        // Sezione 3: Valutazione Qualitativa & Diagnosi Tecnica
         if (report != null) {
             canvas.drawText("3. DIAGNOSI ACUSTICA E CLASSIFICAZIONE (${report.qualityTier.uppercase()})", margin, curY, paintSectionTitle)
             curY += 6f
@@ -258,12 +252,10 @@ object PdfCertificateGenerator {
             curY += diagBoxH + 12f
         }
 
-        // Note personali / stato di conservazione se presenti
         if (bowl.conditionNotes.isNotBlank() && curY < pageHeight - 70f) {
             canvas.drawText("Note organologiche: ${bowl.conditionNotes}", margin, curY + 10f, paintLabel)
         }
 
-        // Piè di pagina
         val footerY = pageHeight - 24f
         canvas.drawLine(margin, footerY - 12f, pageWidth - margin, footerY - 12f, paintBorder)
         canvas.drawText(
@@ -349,13 +341,16 @@ object PdfCertificateGenerator {
         }
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
+        val avgSetQuality = if (setDesign.selectedBowls.isNotEmpty()) {
+            setDesign.selectedBowls.map { it.totalQualityScore }.average()
+        } else 0.0
 
         canvas.drawRect(margin, margin, pageWidth - margin, margin + 68f, paintHeaderBg)
         canvas.drawLine(margin, margin + 68f, pageWidth - margin, margin + 68f, paintGoldLine)
         canvas.drawText("TIBETSOUND LAB • PROGETTAZIONE SET ARMONICO", margin + 14f, margin + 20f, paintSubtitle)
         canvas.drawText("Configurazione Set da ${setDesign.targetCount} Campane", margin + 14f, margin + 41f, paintTitle)
         canvas.drawText(
-            "Indice Armonia Set: ${setDesign.overallHarmonyScore}/100   •   Data: $dateStr",
+            "Qualità Media Set: ${fmt1(avgSetQuality)}/100   •   Data: $dateStr",
             margin + 14f,
             margin + 58f,
             paintHeaderMeta
@@ -393,22 +388,21 @@ object PdfCertificateGenerator {
 
         curY += 16f
 
-        if (setDesign.rationaleItalian.isNotBlank()) {
-            canvas.drawText("2. ANALISI DI COESIONE ARMONICA DEL SET", margin, curY, paintSectionTitle)
-            curY += 6f
-            canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
-            curY += 12f
+        val summaryNote = "Configurazione armonica ottimizzata su ${setDesign.selectedBowls.size} strumenti selezionati dalla collezione per equilibrio intervallare, continuità timbrica e risonanza reciproca."
+        canvas.drawText("2. SINTESI ACUSTICA DEL SET", margin, curY, paintSectionTitle)
+        curY += 6f
+        canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
+        curY += 12f
 
-            val lines = wrapText(setDesign.rationaleItalian, contentWidth - 16f, paintValueRegular)
-            val boxH = (lines.size * 14f) + 16f
-            canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintGoldBoxBg)
-            canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintBorder)
+        val lines = wrapText(summaryNote, contentWidth - 16f, paintValueRegular)
+        val boxH = (lines.size * 14f) + 16f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintGoldBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintBorder)
 
-            var ty = curY + 16f
-            for (line in lines) {
-                canvas.drawText(line, margin + 10f, ty, paintValueRegular)
-                ty += 14f
-            }
+        var ty = curY + 16f
+        for (line in lines) {
+            canvas.drawText(line, margin + 10f, ty, paintValueRegular)
+            ty += 14f
         }
 
         val footerY = pageHeight - 24f
