@@ -2,6 +2,7 @@ package com.tibetsound.lab.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
+import android.widget.Toast
 import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,10 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
@@ -38,7 +37,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,12 +49,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -69,22 +69,12 @@ fun PdfPreviewDialog(
     onShareClick: (File) -> Unit,
     onPrintClick: (File) -> Unit
 ) {
-    val configuration = LocalConfiguration.current
-    val maxDialogHeight = configuration.screenHeightDp.dp
+    val context = LocalContext.current
 
     var pageCount by remember(pdfFile) { mutableIntStateOf(0) }
     var currentPageIndex by remember(pdfFile) { mutableIntStateOf(0) }
     var renderedBitmap by remember(pdfFile) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(pdfFile) { mutableStateOf(true) }
-
-    DisposableEffect(pdfFile) {
-        onDispose {
-            renderedBitmap?.let { bmp ->
-                if (!bmp.isRecycled) bmp.recycle()
-            }
-            renderedBitmap = null
-        }
-    }
 
     LaunchedEffect(pdfFile, currentPageIndex) {
         isLoading = true
@@ -126,16 +116,12 @@ fun PdfPreviewDialog(
                 }
             }
 
-            val previousBitmap = renderedBitmap
             if (result != null) {
                 pageCount = result.first
                 renderedBitmap = result.second
             } else {
                 pageCount = 0
                 renderedBitmap = null
-            }
-            if (previousBitmap != null && previousBitmap !== renderedBitmap && !previousBitmap.isRecycled) {
-                previousBitmap.recycle()
             }
         } finally {
             isLoading = false
@@ -144,25 +130,24 @@ fun PdfPreviewDialog(
 
     val fileReady = pdfFile.exists() && pdfFile.length() > 0L
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
-        )
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xCC000000))
+            .pointerInput(Unit) { detectTapGestures { } }
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .systemBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = maxDialogHeight - 24.dp)
                     .fillMaxSize(),
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
@@ -254,7 +239,7 @@ fun PdfPreviewDialog(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (pageCount > 1) {
@@ -304,9 +289,12 @@ fun PdfPreviewDialog(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        val target = pdfFile
-                                        onDismiss()
-                                        onPrintClick(target)
+                                        try {
+                                            Toast.makeText(context, "Apertura stampa…", Toast.LENGTH_SHORT).show()
+                                            onPrintClick(pdfFile)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Errore stampa: " + e.message, Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     enabled = !isLoading && fileReady,
                                     modifier = Modifier
@@ -330,9 +318,12 @@ fun PdfPreviewDialog(
 
                                 Button(
                                     onClick = {
-                                        val target = pdfFile
-                                        onDismiss()
-                                        onShareClick(target)
+                                        try {
+                                            Toast.makeText(context, "Apertura condivisione…", Toast.LENGTH_SHORT).show()
+                                            onShareClick(pdfFile)
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "Errore condivisione: " + e.message, Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     enabled = !isLoading && fileReady,
                                     colors = ButtonDefaults.buttonColors(
