@@ -66,8 +66,8 @@ fun PdfPreviewDialog(
     pdfFile: File,
     title: String,
     onDismiss: () -> Unit,
-    onShareOrPrintClick: (File) -> Unit,
-    onPrintClick: (File) -> Unit = onShareOrPrintClick
+    onShareClick: (File) -> Unit,
+    onPrintClick: (File) -> Unit
 ) {
     val configuration = LocalConfiguration.current
     val maxDialogHeight = configuration.screenHeightDp.dp
@@ -225,7 +225,7 @@ fun PdfPreviewDialog(
                                     ) {
                                         Image(
                                             bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "Pagina ${currentPageIndex + 1}",
+                                            contentDescription = "Pagina \${currentPageIndex + 1}",
                                             contentScale = ContentScale.FillWidth,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -235,7 +235,7 @@ fun PdfPreviewDialog(
                                 }
                             } ?: Text(
                                 text = if (!fileReady) {
-                                    "File PDF non trovato o vuoto:\n${pdfFile.absolutePath}"
+                                    "File PDF non trovato o vuoto:\n\${pdfFile.absolutePath}"
                                 } else {
                                     "Impossibile caricare l'anteprima PDF."
                                 },
@@ -274,7 +274,7 @@ fun PdfPreviewDialog(
                                         )
                                     }
                                     Text(
-                                        text = "Pag. ${currentPageIndex + 1} / $pageCount",
+                                        text = "Pag. ${currentPageIndex + 1} /$pageCount",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -303,7 +303,11 @@ fun PdfPreviewDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
-                                    onClick = { onPrintClick(pdfFile) },
+                                    onClick = {
+                                        val target = pdfFile
+                                        onDismiss()
+                                        onPrintClick(target)
+                                    },
                                     enabled = !isLoading && fileReady,
                                     modifier = Modifier
                                         .weight(1f)
@@ -325,7 +329,11 @@ fun PdfPreviewDialog(
                                 }
 
                                 Button(
-                                    onClick = { onShareOrPrintClick(pdfFile) },
+                                    onClick = {
+                                        val target = pdfFile
+                                        onDismiss()
+                                        onShareClick(target)
+                                    },
                                     enabled = !isLoading && fileReady,
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFFD4AF37),
