@@ -161,7 +161,9 @@ class AudioAnalyzerEngine {
          * rispetto al diapason di riferimento (es. 432.0 Hz o 440.0 Hz).
          */
         fun frequencyToNoteAndCents(freqHz: Double, a4Ref: Double): Pair<String, Double> {
-            if (freqHz <= 0.0 || a4Ref <= 0.0) return "--" to 0.0
+            if (freqHz <= 0.0 || a4Ref <= 0.0 || !freqHz.isFinite() || !a4Ref.isFinite()) {
+                return "--" to 0.0
+            }
             val midiExact = 69.0 + 12.0 * (ln(freqHz / a4Ref) / ln(2.0))
             val midiRounded = midiExact.roundToInt()
             val cents = (midiExact - midiRounded) * 100.0
@@ -179,7 +181,7 @@ class AudioAnalyzerEngine {
             tuning: TuningReference = TuningReference.HZ_432,
             includeCents: Boolean = true
         ): String {
-            if (freqHz <= 0.0) return "--"
+            if (freqHz <= 0.0 || !freqHz.isFinite()) return "--"
             val (note, cents) = frequencyToNoteAndCents(freqHz, tuning.a4Hz)
             if (note == "--") return "--"
             return if (includeCents) {
@@ -465,7 +467,7 @@ class AudioAnalyzerEngine {
             releaseRecorder(recorder)
         }
 
-        // Se il coroutine è stato annullato non ha senso proseguire con l'analisi pesante.
+        // Se la coroutine è stata annullata non ha senso proseguire con l'analisi pesante.
         ensureActive()
 
         if (writePos < MIN_ANALYSIS_SAMPLES) {
