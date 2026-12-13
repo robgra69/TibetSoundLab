@@ -28,6 +28,7 @@ import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityReport
 import com.tibetsound.lab.dsp.*
+import java.util.Locale
 import kotlin.math.ln
 
 private val ObsidianCardBg = Color(0xFF141B22)
@@ -36,6 +37,9 @@ private val BronzeGold = Color(0xFFD4AF37)
 private val WarmAmber = Color(0xFFFFD54F)
 private val TealCyan = Color(0xFF4DD0E1)
 private val SageGreen = Color(0xFF81C784)
+private val CoralBeat = Color(0xFFFF8A65)
+private val LabelMuted = Color(0xFFB0BEC5)
+private val LabelBright = Color(0xFFECEFF1)
 
 @Composable
 fun AnalyzerScreen(
@@ -46,6 +50,10 @@ fun AnalyzerScreen(
     preferredTuning: TuningReference,
     strictness: EvaluationStrictness,
     testDurationSec: Int,
+    manualDurationEnabled: Boolean = false,
+    autoStopOnMinThreshold: Boolean = false,
+    minSilenceThresholdDb: Double = -58.0,
+    minSilenceHoldSec: Double = 4.0,
     oscilloscopeCycles: Int,
     keepScreenOn: Boolean,
     hasPercussionDone: Boolean,
@@ -57,19 +65,16 @@ fun AnalyzerScreen(
     onTuningChange: (TuningReference) -> Unit,
     onStrictnessChange: (EvaluationStrictness) -> Unit,
     onDurationChange: (Int) -> Unit,
+    onManualDurationChange: (Boolean) -> Unit = {},
+    onAutoStopOnMinThresholdChange: (Boolean) -> Unit = {},
+    onMinThresholdConfigChange: (Double, Double) -> Unit = { _, _ -> },
     onCyclesChange: (Int) -> Unit,
     onKeepScreenOnChange: (Boolean) -> Unit,
     onCalibrateClick: () -> Unit,
     onRecordClick: () -> Unit,
     onStopEarlyClick: () -> Unit,
     onResetSessionClick: () -> Unit,
-    manualDurationEnabled: Boolean = false,
-    autoStopOnMinThreshold: Boolean = false,
-    minSilenceThresholdDb: Double = -58.0,
-    minSilenceHoldSec: Double = 4.0,
-    onManualDurationChange: (Boolean) -> Unit = {},
-    onAutoStopMinThresholdChange: (Boolean) -> Unit = {},
-    onMinThresholdConfigChange: (Double, Double) -> Unit = { _, _ -> }
+    onOpenReportClick: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -105,7 +110,7 @@ fun AnalyzerScreen(
                     Text(
                         text = "Analisi Modale, Spettrale e Consonanza Armonica",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB0BEC5)
+                        color = LabelMuted
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -201,7 +206,6 @@ fun AnalyzerScreen(
                     }
                 }
 
-                // Flag Durata Manuale + Auto-stop opzionale su soglia minima
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -254,8 +258,8 @@ fun AnalyzerScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Ferma dopo " + String.format("%.0f", minSilenceHoldSec) + "s sotto " +
-                                            String.format("%.0f", minSilenceThresholdDb) + " dB",
+                                        text = "Ferma dopo " + String.format(Locale.US, "%.0f", minSilenceHoldSec) + "s sotto " +
+                                            String.format(Locale.US, "%.0f", minSilenceThresholdDb) + " dB",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -285,7 +289,7 @@ fun AnalyzerScreen(
                                             onClick = { onMinThresholdConfigChange(th, minSilenceHoldSec) },
                                             label = {
                                                 Text(
-                                                    text = String.format("%.0f", th) + " dB",
+                                                    text = String.format(Locale.US, "%.0f", th) + " dB",
                                                     style = MaterialTheme.typography.labelSmall
                                                 )
                                             }
@@ -332,7 +336,7 @@ fun AnalyzerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Soglia Rumore: " + String.format("%.1f", noiseFloorDb) + " dB  •  Live: " + String.format("%.1f", liveRmsDb) + " dB",
+                        text = "Rumore: " + String.format(Locale.US, "%.1f", noiseFloorDb) + " dB  •  RMS: " + String.format(Locale.US, "%.1f", liveRmsDb) + " dB",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -371,8 +375,8 @@ fun AnalyzerScreen(
                             .clip(RoundedCornerShape(4.dp))
                     )
                     Text(
-                        text = "Durata Manuale • Trascorso: " + String.format("%.0f", telemetry.elapsedSec) + "s" +
-                            if (autoStopOnMinThreshold) " • Auto-stop < " + String.format("%.0f", minSilenceThresholdDb) + " dB" else "",
+                        text = "Durata Manuale • Trascorso: " + String.format(Locale.US, "%.0f", telemetry.elapsedSec) + "s" +
+                            if (autoStopOnMinThreshold) " • Auto-stop < " + String.format(Locale.US, "%.0f", minSilenceThresholdDb) + " dB" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -397,9 +401,9 @@ fun AnalyzerScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (manualDurationEnabled) {
-                            "Ferma Rilevazione Manuale (" + String.format("%.0f", telemetry.elapsedSec) + "s)"
+                            "Ferma Rilevazione Manuale (" + String.format(Locale.US, "%.0f", telemetry.elapsedSec) + "s)"
                         } else {
-                            "Spegni Microfono e Fissa Risultati (-" + String.format("%.0f", telemetry.remainingSec) + "s)"
+                            "Spegni Microfono e Fissa Risultati (-" + String.format(Locale.US, "%.0f", telemetry.remainingSec) + "s)"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
@@ -426,6 +430,17 @@ fun AnalyzerScreen(
             }
         }
 
+        if (latestAnalysis != null && !isRecording) {
+            OutlinedButton(
+                onClick = onOpenReportClick,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Summarize, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Apri Report Acustico Completo")
+            }
+        }
+
         RealTimeChartsDashboard(
             telemetry = telemetry,
             isFrozen = !isRecording && telemetry.f0Hz > 0.0,
@@ -449,47 +464,56 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.5f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "1. SPETTRO FREQUENZE (35 Hz – 6.5 kHz)",
-                        color = Color(0xFFB0BEC5),
+                        text = "1. SPETTRO FREQUENZE (SCALA LOG)",
+                        color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
                     if (isFrozen) {
                         Text(
-                            text = "PUNTO OTTIMALE FISSATO",
+                            text = "FISSATO",
                             color = WarmAmber,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Base F0: " + if (telemetry.f0Hz > 0) String.format("%.2f Hz", telemetry.f0Hz) else "--",
-                        color = WarmAmber,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+
+                // Etichette dei picchi modali (F0, F1, F2) su righe/colonne ordinate
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    PeakValueBadge(
+                        tag = "F0 Hum",
+                        value = if (telemetry.f0Hz > 0) String.format(Locale.US, "%.1f Hz", telemetry.f0Hz) else "--",
+                        tint = WarmAmber
                     )
-                    Text(
-                        text = "2ª F1: " + if (telemetry.f1Hz > 0) String.format("%.1f Hz", telemetry.f1Hz) else "--",
-                        color = TealCyan,
-                        style = MaterialTheme.typography.labelMedium
+                    PeakValueBadge(
+                        tag = "F1 Prime",
+                        value = if (telemetry.f1Hz > 0) String.format(Locale.US, "%.1f Hz", telemetry.f1Hz) else "--",
+                        tint = TealCyan
                     )
-                    Text(
-                        text = "3ª F2: " + if (telemetry.f2Hz > 0) String.format("%.1f Hz", telemetry.f2Hz) else "--",
-                        color = SageGreen,
-                        style = MaterialTheme.typography.labelMedium
+                    PeakValueBadge(
+                        tag = "F2 Tierce",
+                        value = if (telemetry.f2Hz > 0) String.format(Locale.US, "%.1f Hz", telemetry.f2Hz) else "--",
+                        tint = SageGreen
                     )
                 }
+
                 SpectrumWithPeaksCanvas(
                     spectrumPoints = telemetry.spectrumPoints,
                     f0Hz = telemetry.f0Hz,
@@ -497,6 +521,19 @@ fun RealTimeChartsDashboard(
                     f2Hz = telemetry.f2Hz,
                     modifier = Modifier.fillMaxWidth().height(155.dp)
                 )
+
+                // Etichette asse frequenze (asse X logaritmico 35 Hz - 6.5 kHz)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("35 Hz")
+                    AxisLabelText("150 Hz")
+                    AxisLabelText("600 Hz")
+                    AxisLabelText("2.5 kHz")
+                    AxisLabelText("6.5 kHz")
+                }
+
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildSpectrumComment(telemetry, analysisForComments))
                 }
@@ -507,24 +544,31 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.5f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "2. FORMA D'ONDA STABILIZZATA",
-                        color = Color(0xFFB0BEC5),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "2. FORMA D'ONDA STABILIZZATA",
+                            color = LabelMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Ampiezza: +1.0 / 0.0 / -1.0  •  Finestra: " + oscilloscopeCycles + " cicli F0",
+                            color = TealCyan,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(1, 2, 4, 8).forEach { c ->
                             val selected = oscilloscopeCycles == c
@@ -544,10 +588,21 @@ fun RealTimeChartsDashboard(
                         }
                     }
                 }
+
                 OscilloscopeCanvas(
                     waveform = telemetry.stabilizedWaveform,
                     modifier = Modifier.fillMaxWidth().height(125.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("Inizio finestra")
+                    AxisLabelText("Asse zero (0.0)")
+                    AxisLabelText("Fine finestra (" + oscilloscopeCycles + " cicli)")
+                }
+
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildWaveformComment(oscilloscopeCycles, analysisForComments))
                 }
@@ -558,31 +613,54 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.5f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "3. DECADIMENTO & CURVA DI SCHROEDER (ISO T20)",
-                        color = Color(0xFFB0BEC5),
+                        text = "3. DECADIMENTO & SCHROEDER (ISO T20)",
+                        color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Oro: Schroeder | Ciano: dB",
-                        color = Color(0xFF80CBC4),
+                        text = "Soglie: -5 dB / -25 dB",
+                        color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LegendDotLabel(color = WarmAmber, text = "Schroeder (integrale)")
+                    LegendDotLabel(color = TealCyan, text = "Inviluppo dB")
+                }
+
                 DecayAndSchroederCanvas(
                     decayDb = telemetry.decayCurveDb,
                     schroederDb = telemetry.schroederCurveDb,
                     modifier = Modifier.fillMaxWidth().height(125.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("0 dB (Picco)")
+                    AxisLabelText("-5 dB / -25 dB (T20)")
+                    AxisLabelText("-70 dB (Fondo)")
+                }
+
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildDecayComment(analysisForComments))
                 }
@@ -593,34 +671,59 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.5f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "4. STABILITÀ INTONATIVA & BATTIMENTO (WHA-WHA)",
-                        color = Color(0xFFB0BEC5),
+                        text = "4. STABILITÀ INTONATIVA & WHA-WHA",
+                        color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    if (telemetry.liveBeatHz > 0.0) {
-                        Text(
-                            text = "Wha-Wha: " + String.format("%.2f Hz", telemetry.liveBeatHz),
-                            color = Color(0xFFFFAB91),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Text(
+                        text = if (telemetry.liveBeatHz > 0.0) {
+                            "Battimento: " + String.format(Locale.US, "%.2f Hz", telemetry.liveBeatHz)
+                        } else {
+                            "Battimento: --"
+                        },
+                        color = CoralBeat,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    LegendDotLabel(color = SageGreen, text = "Pitch (±25 cents)")
+                    LegendDotLabel(color = CoralBeat, text = "Inviluppo Wha-Wha")
+                }
+
                 StabilityAndBeatCanvas(
                     pitchCents = telemetry.pitchStabilityCentsSeries,
                     beatEnvelope = telemetry.beatEnvelopeSeries,
                     modifier = Modifier.fillMaxWidth().height(125.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("+25c / 0c / -25c")
+                    AxisLabelText("Andamento temporale")
+                    AxisLabelText("Modulazione 0–100%")
+                }
+
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildStabilityAndBeatComment(telemetry, analysisForComments))
                 }
@@ -631,12 +734,12 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.5f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -644,17 +747,27 @@ fun RealTimeChartsDashboard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "5. SONOGRAMMA WATERFALL (SCORRIMENTO ↓)",
-                        color = Color(0xFFB0BEC5),
+                        text = "5. SONOGRAMMA WATERFALL (TEMPO ↓)",
+                        color = LabelMuted,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "X: 35Hz–6.5kHz | Y: Tempo ↓",
-                        color = Color(0xFF80CBC4),
+                        text = "Alto = Recente  •  Basso = Precedente",
+                        color = TealCyan,
                         style = MaterialTheme.typography.labelSmall
                     )
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    LegendDotLabel(color = Color(0xFFFFF59D), text = "Energia alta")
+                    LegendDotLabel(color = Color(0xFFD84315), text = "Media")
+                    LegendDotLabel(color = Color(0xFF1E88E5), text = "Debole")
+                }
+
                 SonogramCanvas(
                     frames = telemetry.sonogramHistory,
                     f0Hz = telemetry.f0Hz,
@@ -662,12 +775,76 @@ fun RealTimeChartsDashboard(
                     f2Hz = telemetry.f2Hz,
                     modifier = Modifier.fillMaxWidth().height(155.dp)
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AxisLabelText("35 Hz")
+                    AxisLabelText("150 Hz")
+                    AxisLabelText("600 Hz")
+                    AxisLabelText("2.5 kHz")
+                    AxisLabelText("6.5 kHz")
+                }
+
                 if (isFrozen) {
                     ChartDiagnosticCommentBox(buildSonogramComment(analysisForComments))
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PeakValueBadge(tag: String, value: String, tint: Color) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = ObsidianInnerBg,
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(
+                text = tag,
+                color = LabelMuted,
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                text = value,
+                color = tint,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendDotLabel(color: Color, text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(color)
+        )
+        Text(
+            text = text,
+            color = LabelBright,
+            style = MaterialTheme.typography.labelSmall
+        )
+    }
+}
+
+@Composable
+private fun AxisLabelText(text: String) {
+    Text(
+        text = text,
+        color = LabelMuted,
+        style = MaterialTheme.typography.labelSmall
+    )
 }
 
 @Composable
@@ -691,7 +868,7 @@ private fun ChartDiagnosticCommentBox(comment: String) {
             )
             Text(
                 text = comment,
-                color = Color(0xFFECEFF1),
+                color = LabelBright,
                 style = MaterialTheme.typography.bodySmall
             )
         }
@@ -702,17 +879,17 @@ private fun buildSpectrumComment(telemetry: LiveVisualTelemetry, ac: AcousticAna
     val f0 = ac?.fundamentalHz ?: telemetry.f0Hz
     val f1 = ac?.secondaryHz ?: telemetry.f1Hz
     val f2 = ac?.tertiaryHz ?: telemetry.f2Hz
-    val ratio1 = if (f0 > 0 && f1 > 0) String.format("%.2f", f1 / f0) else "-"
+    val ratio1 = if (f0 > 0 && f1 > 0) String.format(Locale.US, "%.2f", f1 / f0) else "-"
     val noteInfo = ac?.let {
         if (it.preferredReference == TuningReference.HZ_432)
-            " (" + it.noteName432 + ", " + String.format("%+.1f", it.centsDeviation432) + "c @ 432 Hz)"
+            " (" + it.noteName432 + ", " + String.format(Locale.US, "%+.1f", it.centsDeviation432) + "c @ 432 Hz)"
         else
-            " (" + it.noteName440 + ", " + String.format("%+.1f", it.centsDeviation440) + "c @ 440 Hz)"
+            " (" + it.noteName440 + ", " + String.format(Locale.US, "%+.1f", it.centsDeviation440) + "c @ 440 Hz)"
     } ?: ""
     return buildString {
-        append("La fondamentale (Hum) si attesta a " + String.format("%.2f", f0) + " Hz" + noteInfo + ". ")
-        if (f1 > 0) append("Il primo sovratono (Prime) emerge a " + String.format("%.1f", f1) + " Hz (rapporto " + ratio1 + "x)")
-        if (f2 > 0) append(" affiancato dal terzo modo a " + String.format("%.1f", f2) + " Hz. ")
+        append("La fondamentale (Hum) si attesta a " + String.format(Locale.US, "%.2f", f0) + " Hz" + noteInfo + ". ")
+        if (f1 > 0) append("Il primo sovratono (Prime) emerge a " + String.format(Locale.US, "%.1f", f1) + " Hz (rapporto " + ratio1 + "x)")
+        if (f2 > 0) append(" affiancato dal terzo modo a " + String.format(Locale.US, "%.1f", f2) + " Hz. ")
         ac?.let {
             append("Consonanza modale complessiva: " + it.modalConsonanceIndex.toInt() + "/100.")
         }
@@ -728,7 +905,7 @@ private fun buildWaveformComment(cycles: Int, ac: AcousticAnalysisResult?): Stri
             append("si osservano micro-increspature ad alta frequenza sovrapposte alla portante principale.")
         } else {
             append("il profilo sinusoidale risulta pulito, simmetrico e privo di distorsioni o fratture metalliche")
-            if (hnr != null) append(" (rapporto segnale/rumore HNR = " + String.format("%.1f", hnr) + " dB).")
+            if (hnr != null) append(" (rapporto segnale/rumore HNR = " + String.format(Locale.US, "%.1f", hnr) + " dB).")
         }
     }
 }
@@ -736,13 +913,13 @@ private fun buildWaveformComment(cycles: Int, ac: AcousticAnalysisResult?): Stri
 private fun buildDecayComment(ac: AcousticAnalysisResult?): String {
     if (ac == null) return "La curva di Schroeder mostra la pendenza logaritmica di estinzione dell'energia acustica."
     return buildString {
-        append("Decadimento lineare ISO T20 = " + String.format("%.1f", ac.sustainT20Sec) + " s, ")
-        append("estrapolazione RT60 = " + String.format("%.1f", ac.sustainRt60Sec) + " s e Early Decay Time (EDT) = " + String.format("%.1f", ac.schroederEdtSec) + " s. ")
+        append("Decadimento lineare ISO T20 = " + String.format(Locale.US, "%.1f", ac.sustainT20Sec) + " s, ")
+        append("estrapolazione RT60 = " + String.format(Locale.US, "%.1f", ac.sustainRt60Sec) + " s e Early Decay Time (EDT) = " + String.format(Locale.US, "%.1f", ac.schroederEdtSec) + " s. ")
         append(
             if (ac.selectiveSustainRatio >= 1.05)
-                "Sustain selettivo eccellente (" + String.format("%.2f", ac.selectiveSustainRatio) + "x): dopo il transiente iniziale sopravvive a lungo l'onda grave fondamentale."
+                "Sustain selettivo eccellente (" + String.format(Locale.US, "%.2f", ac.selectiveSustainRatio) + "x): dopo il transiente iniziale sopravvive a lungo l'onda grave fondamentale."
             else
-                "Sustain selettivo equilibrato (" + String.format("%.2f", ac.selectiveSustainRatio) + "x) tra fondamentale e sovratoni."
+                "Sustain selettivo equilibrato (" + String.format(Locale.US, "%.2f", ac.selectiveSustainRatio) + "x) tra fondamentale e sovratoni."
         )
     }
 }
@@ -752,9 +929,9 @@ private fun buildStabilityAndBeatComment(telemetry: LiveVisualTelemetry, ac: Aco
     val depth = ac?.beatModulationDepthPercent ?: 0.0
     val stab = ac?.fundamentalStabilityCents ?: 0.0
     return buildString {
-        append("La frequenza base mantiene una precisione entro ±" + String.format("%.1f", stab) + " cents. ")
+        append("La frequenza base mantiene una precisione entro ±" + String.format(Locale.US, "%.1f", stab) + " cents. ")
         if (depth >= 8.0 && beatHz > 0.2) {
-            append("Il battimento binaurale naturale (Wha-Wha) pulsa a " + String.format("%.2f", beatHz) + " Hz con profondità del " + String.format("%.0f", depth) + "%, ")
+            append("Il battimento binaurale naturale (Wha-Wha) pulsa a " + String.format(Locale.US, "%.2f", beatHz) + " Hz con profondità del " + String.format(Locale.US, "%.0f", depth) + "%, ")
             append(
                 if (beatHz <= 4.5) "ideale per indurre rallentamento cerebrale (onde Alpha/Theta) e rilassamento profondo."
                 else "generando una modulazione vibrante e dinamica."
@@ -769,9 +946,9 @@ private fun buildSonogramComment(ac: AcousticAnalysisResult?): String {
     if (ac == null) return "Il sonogramma waterfall mostra la discesa verticale degli armonici nel tempo, allineati alle frequenze dello spettro."
     return buildString {
         append("La cascata tempo-frequenza (scorrimento verticale dall'alto verso il basso) evidenzia il bilanciamento spettrale: ")
-        append(String.format("%.0f", ac.bandBalance.subWarmthPercent) + "% sub-radicamento a sinistra, ")
-        append(String.format("%.0f", ac.bandBalance.bodyMidPercent) + "% corpo centrale e ")
-        append(String.format("%.0f", ac.bandBalance.shimmerHighPercent) + "% brillantezza acuta a destra. ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.subWarmthPercent) + "% sub-radicamento a sinistra, ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.bodyMidPercent) + "% corpo centrale e ")
+        append(String.format(Locale.US, "%.0f", ac.bandBalance.shimmerHighPercent) + "% brillantezza acuta a destra. ")
         append("Le scie verticali più lunghe e luminose indicano i modi vibrazionali più longevi.")
     }
 }
@@ -909,7 +1086,7 @@ private fun StabilityAndBeatCanvas(
                 val y = h - (beatEnvelope[i].coerceIn(0f, 1f) * (h * 0.85f))
                 if (i == 0) beatPath.moveTo(x, y) else beatPath.lineTo(x, y)
             }
-            drawPath(beatPath, Color(0xFFFF8A65).copy(alpha = 0.85f), style = Stroke(width = 1.8.dp.toPx()))
+            drawPath(beatPath, CoralBeat.copy(alpha = 0.85f), style = Stroke(width = 1.8.dp.toPx()))
         }
 
         if (pitchCents.size >= 2) {
@@ -1135,20 +1312,20 @@ fun AcousticReportScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Misure Strumentali Analitiche", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 HorizontalDivider()
-                MetricRow("Frequenza Base (Hum F0)", String.format("%.2f", analysis.fundamentalHz) + " Hz")
+                MetricRow("Frequenza Base (Hum F0)", String.format(Locale.US, "%.2f", analysis.fundamentalHz) + " Hz")
                 if (analysis.secondaryHz > 0.0) {
-                    MetricRow("Frequenza Secondaria (Prime F1)", String.format("%.2f", analysis.secondaryHz) + " Hz")
+                    MetricRow("Frequenza Secondaria (Prime F1)", String.format(Locale.US, "%.2f", analysis.secondaryHz) + " Hz")
                 }
                 if (analysis.tertiaryHz > 0.0) {
-                    MetricRow("Terza Frequenza (Tierce F2)", String.format("%.2f", analysis.tertiaryHz) + " Hz")
+                    MetricRow("Terza Frequenza (Tierce F2)", String.format(Locale.US, "%.2f", analysis.tertiaryHz) + " Hz")
                 }
-                MetricRow("Stabilità Intonativa", "±" + String.format("%.1f", analysis.fundamentalStabilityCents) + " cents")
+                MetricRow("Stabilità Intonativa", "±" + String.format(Locale.US, "%.1f", analysis.fundamentalStabilityCents) + " cents")
                 MetricRow("Indice Profondità Sonora", analysis.soundDepthIndex.toInt().toString() + "/100")
                 MetricRow("Consonanza Modale", analysis.modalConsonanceIndex.toInt().toString() + "/100")
-                MetricRow("Durata ISO T20 / RT60", String.format("%.1f", analysis.sustainT20Sec) + " s / " + String.format("%.1f", analysis.sustainRt60Sec) + " s")
-                MetricRow("Schroeder EDT / Sustain Selettivo", String.format("%.1f", analysis.schroederEdtSec) + " s / " + String.format("%.2f", analysis.selectiveSustainRatio) + "x")
-                MetricRow("Battimento (Wha-Wha)", String.format("%.2f", analysis.beatFrequencyHz) + " Hz (" + String.format("%.0f", analysis.beatModulationDepthPercent) + "%)")
-                MetricRow("Harmonic-to-Noise (HNR)", String.format("%.1f", analysis.harmonicToNoiseRatioDb) + " dB")
+                MetricRow("Durata ISO T20 / RT60", String.format(Locale.US, "%.1f", analysis.sustainT20Sec) + " s / " + String.format(Locale.US, "%.1f", analysis.sustainRt60Sec) + " s")
+                MetricRow("Schroeder EDT / Sustain Selettivo", String.format(Locale.US, "%.1f", analysis.schroederEdtSec) + " s / " + String.format(Locale.US, "%.2f", analysis.selectiveSustainRatio) + "x")
+                MetricRow("Battimento (Wha-Wha)", String.format(Locale.US, "%.2f", analysis.beatFrequencyHz) + " Hz (" + String.format(Locale.US, "%.0f", analysis.beatModulationDepthPercent) + "%)")
+                MetricRow("Harmonic-to-Noise (HNR)", String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb) + " dB")
             }
         }
 
@@ -1248,7 +1425,7 @@ fun FinalExecutiveSummaryCard(
                     Text(
                         text = "Riferimento: " + analysis.preferredReference.label,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB0BEC5)
+                        color = LabelMuted
                     )
                 }
 
@@ -1290,7 +1467,7 @@ fun FinalExecutiveSummaryCard(
                         Text(
                             text = "PERCUSSIONE (A)",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB0BEC5),
+                            color = LabelMuted,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -1312,7 +1489,7 @@ fun FinalExecutiveSummaryCard(
                         Text(
                             text = "SFREGAMENTO (B)",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB0BEC5),
+                            color = LabelMuted,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
@@ -1343,7 +1520,7 @@ fun FinalExecutiveSummaryCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = String.format("%.2f", analysis.fundamentalHz) + " Hz",
+                            text = String.format(Locale.US, "%.2f", analysis.fundamentalHz) + " Hz",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
                             fontWeight = FontWeight.Bold
@@ -1371,7 +1548,7 @@ fun FinalExecutiveSummaryCard(
                         )
                         Text(
                             text = if (analysis.secondaryHz > 0.0) {
-                                String.format("%.2f", analysis.secondaryHz) + " Hz"
+                                String.format(Locale.US, "%.2f", analysis.secondaryHz) + " Hz"
                             } else {
                                 "--"
                             },
@@ -1401,7 +1578,7 @@ fun FinalExecutiveSummaryCard(
             SummaryTenScaleRow("Durata / Sustain", scoreDurata, WarmAmber)
             SummaryTenScaleRow("Armonici", scoreArmonici, TealCyan)
             SummaryTenScaleRow("Profondità", scoreProfondita, Color(0xFF90CAF9))
-            SummaryTenScaleRow("Potenza del suono", scorePotenza, Color(0xFFFFAB91))
+            SummaryTenScaleRow("Potenza del suono", scorePotenza, CoralBeat)
         }
     }
 }
@@ -1422,7 +1599,7 @@ private fun SummaryTenScaleRow(label: String, scoreOutOfTen: Double, barColor: C
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = String.format("%.1f", clamped) + " / 10",
+                text = String.format(Locale.US, "%.1f", clamped) + " / 10",
                 style = MaterialTheme.typography.labelLarge,
                 color = barColor,
                 fontWeight = FontWeight.Bold
@@ -1572,7 +1749,7 @@ fun ParametricGuideScreen() {
                     text = "Con profonda stima e gratitudine per il suo insegnamento, animato da profonda compassione e da una sincera attenzione verso il benessere dell'essere umano affinché il suono possa diventare non soltanto espressione di armonia, ma anche veicolo di consapevolezza, pace interiore e connessione profonda con sé stessi e con gli altri.",
                     style = MaterialTheme.typography.bodyMedium,
                     fontStyle = FontStyle.Italic,
-                    color = Color(0xFFECEFF1)
+                    color = LabelBright
                 )
                 HorizontalDivider(color = BronzeGold.copy(alpha = 0.3f))
                 Text(
@@ -1641,7 +1818,7 @@ private fun EnergyBandBar(label: String, percent: Double, barColor: Color) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, style = MaterialTheme.typography.bodySmall)
-            Text(String.format("%.1f", clamped) + "%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            Text(String.format(Locale.US, "%.1f", clamped) + "%", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
         }
         Box(
             modifier = Modifier
@@ -1684,26 +1861,26 @@ private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = String.format("%.2f", p.frequencyHz) + " Hz (" + String.format("%.2f", p.ratioToFundamental) + "x)",
+                            text = String.format(Locale.US, "%.2f", p.frequencyHz) + " Hz (" + String.format(Locale.US, "%.2f", p.ratioToFundamental) + "x)",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = "432: " + p.noteName432 + " (" + String.format("%+.0f", p.centsDeviation432) + "c)  |  440: " + p.noteName440 + " (" + String.format("%+.0f", p.centsDeviation440) + "c)",
+                            text = "432: " + p.noteName432 + " (" + String.format(Locale.US, "%+.0f", p.centsDeviation432) + "c)  |  440: " + p.noteName440 + " (" + String.format(Locale.US, "%+.0f", p.centsDeviation440) + "c)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = String.format("%+.1f", p.relativeDb) + " dB",
+                            text = String.format(Locale.US, "%+.1f", p.relativeDb) + " dB",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
                     val extras = buildList {
-                        p.decayRt60Sec?.let { add("Sustain Selettivo RT60: " + String.format("%.1f", it) + " s") }
+                        p.decayRt60Sec?.let { add("Sustain Selettivo RT60: " + String.format(Locale.US, "%.1f", it) + " s") }
                         if (p.beatFrequencyHz != null && p.beatDepthPercent != null && p.beatDepthPercent >= 6.0) {
-                            add("Wha-Wha: " + String.format("%.2f", p.beatFrequencyHz) + " Hz (" + String.format("%.0f", p.beatDepthPercent) + "%)")
+                            add("Wha-Wha: " + String.format(Locale.US, "%.2f", p.beatFrequencyHz) + " Hz (" + String.format(Locale.US, "%.0f", p.beatDepthPercent) + "%)")
                         }
                     }
                     if (extras.isNotEmpty()) {
@@ -1737,7 +1914,7 @@ private fun TuningComparisonCard(
             Text(title, style = MaterialTheme.typography.labelMedium)
             Text(note, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
-                text = String.format("%+.1f", cents) + " cents" + if (isCloser) " (Selezionato)" else "",
+                text = String.format(Locale.US, "%+.1f", cents) + " cents" + if (isCloser) " (Selezionato)" else "",
                 style = MaterialTheme.typography.bodySmall
             )
         }
