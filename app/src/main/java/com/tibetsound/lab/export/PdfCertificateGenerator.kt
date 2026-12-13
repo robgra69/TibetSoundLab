@@ -233,12 +233,12 @@ object PdfCertificateGenerator {
 
         val subScoresText = if (perc != null && rim != null && perc.fundamentalHz > 0.0 && rim.fundamentalHz > 0.0) {
             val fDiff = abs(1200.0 * ln(perc.fundamentalHz / rim.fundamentalHz) / ln(2.0))
-            val pScore = bowl.percussionReport?.totalScore ?: bowl.totalQualityScore
-            val rScore = bowl.rimmingReport?.totalScore ?: bowl.totalQualityScore
             String.format(
                 Locale.US,
-                "Percussione: %d/100  |  Sfregamento: %d/100  |  Scarto F0: %.1f cents  |  Artigianato: %d/100",
-                pScore, rScore, fDiff, bowl.qualityReport.craftsmanshipSubScore
+                "T20 Perc/Sfr: %.1fs / %.1fs  |  Scarto F0: %.1f cents  |  Acustica: %d/100  |  Artigianato: %d/100",
+                perc.sustainT20Sec, rim.sustainT20Sec, fDiff,
+                bowl.qualityReport.acousticSubScore,
+                bowl.qualityReport.craftsmanshipSubScore
             )
         } else {
             String.format(
