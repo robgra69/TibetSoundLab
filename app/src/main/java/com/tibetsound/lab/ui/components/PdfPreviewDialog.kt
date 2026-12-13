@@ -225,7 +225,7 @@ fun PdfPreviewDialog(
                                     ) {
                                         Image(
                                             bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "Pagina \${currentPageIndex + 1}",
+                                            contentDescription = "Pagina ${currentPageIndex + 1}",
                                             contentScale = ContentScale.FillWidth,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -235,7 +235,7 @@ fun PdfPreviewDialog(
                                 }
                             } ?: Text(
                                 text = if (!fileReady) {
-                                    "File PDF non trovato o vuoto:\n\${pdfFile.absolutePath}"
+                                    "File PDF non trovato o vuoto:\n${pdfFile.absolutePath}"
                                 } else {
                                     "Impossibile caricare l'anteprima PDF."
                                 },
@@ -274,7 +274,7 @@ fun PdfPreviewDialog(
                                         )
                                     }
                                     Text(
-                                        text = "Pag. ${currentPageIndex + 1} /$pageCount",
+                                        text = "Pag. ${currentPageIndex + 1} / $pageCount",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
