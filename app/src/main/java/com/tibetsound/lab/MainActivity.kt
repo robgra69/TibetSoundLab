@@ -323,6 +323,8 @@ private fun TibetSoundRootApp(
     val pairComparison by vm.pairComparison.collectAsState()
     val designedSet by vm.designedSet.collectAsState()
     val previewPdfState by vm.previewPdfState.collectAsState()
+    val previewPhotoAvailable by vm.previewPhotoAvailable.collectAsState()
+    val includeCertificatePhoto by vm.includeCertificatePhoto.collectAsState()
     val statusMessage by vm.statusMessage.collectAsState()
 
     val telemetry by vm.analyzer.liveTelemetry.collectAsState()
@@ -601,6 +603,9 @@ private fun TibetSoundRootApp(
         PdfPreviewDialog(
             title = title,
             pdfFile = pdfFile,
+            showPhotoOption = previewPhotoAvailable,
+            includePhoto = includeCertificatePhoto,
+            onIncludePhotoChange = { vm.setIncludeCertificatePhoto(it) },
             onDismiss = { vm.closePdfPreview() },
             onShareClick = { targetFile ->
                 launchPdfShare(
