@@ -77,10 +77,10 @@ private suspend fun saveUriToLocalPhotos(context: Context, sourceUri: Uri): Stri
             context.contentResolver.openInputStream(sourceUri)?.use { input ->
                 val rawBytes = input.readBytes()
                 if (rawBytes.isEmpty()) return@withContext null
-                val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                val decoded: Bitmap? = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
                 if (decoded != null) {
                     val maxSide = 1600
-                    val scaled = if (decoded.width > maxSide || decoded.height > maxSide) {
+                    val scaled: Bitmap = if (decoded.width > maxSide || decoded.height > maxSide) {
                         val ratio = minOf(
                             maxSide.toFloat() / decoded.width.toFloat(),
                             maxSide.toFloat() / decoded.height.toFloat()
@@ -98,8 +98,12 @@ private suspend fun saveUriToLocalPhotos(context: Context, sourceUri: Uri): Stri
                         scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
                         out.flush()
                     }
-                    if (scaled !== decoded && !scaled.isRecycled) scaled.recycle()
-                    if (!decoded.isRecycled) decoded.recycle()
+                    if (scaled !== decoded && !scaled.isRecycled) {
+                        scaled.recycle()
+                    }
+                    if (!decoded.isRecycled) {
+                        decoded.recycle()
+                    }
                 } else {
                     FileOutputStream(destFile).use { out ->
                         out.write(rawBytes)
@@ -114,29 +118,49 @@ private suspend fun saveUriToLocalPhotos(context: Context, sourceUri: Uri): Stri
     }
 }
 
-private fun ensureValidCapturedPhoto(file: File?): String? {
-    if (file == null || !file.exists() || file.length() == 0L) return null
+private fun ensureValidCapturedPhoto(photoFile: File?): String? {
+    if (photoFile == null || !photoFile.exists() || photoFile.length() == 0L) return null
     return try {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, opts)
-        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        val bounds = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeFile(photoFile.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
         val maxSide = 1600
-        if (opts.outWidth > maxSide || opts.outHeight > maxSide) {
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = maxOf(1, maxOf(opts.outWidth / maxSide, opts.outHeight / maxSide))
+        if (bounds.outWidth > maxSide || bounds.outHeight > maxSide) {
+            val sampleSize = maxOf(1, maxOf(bounds.outWidth / maxSide, bounds.outHeight / maxSide))
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
             }
-            val bmp = Bitmap.decodeFile(file.absolutePath, decodeOpts)
-            if (bmp != null) {
-                FileOutputStream(file).use { out ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            val decoded: Bitmap? = BitmapFactory.decodeFile(photoFile.absolutePath, decodeOptions)
+            if (decoded != null) {
+                val ratio = minOf(
+                    maxSide.toFloat() / decoded.width.toFloat(),
+                    maxSide.toFloat() / decoded.height.toFloat()
+                ).coerceAtMost(1f)
+                val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                val finalBmp: Bitmap = if (targetW < decoded.width || targetH < decoded.height) {
+                    Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                } else {
+                    decoded
+                }
+                FileOutputStream(photoFile).use { out ->
+                    finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
                     out.flush()
                 }
-                if (!bmp.isRecycled) bmp.recycle()
+                if (finalBmp !== decoded && !finalBmp.isRecycled) {
+                    finalBmp.recycle()
+                }
+                if (!decoded.isRecycled) {
+                    decoded.recycle()
+                }
             }
         }
-        file.absolutePath
+        photoFile.absolutePath
     } catch (_: Exception) {
-        file.absolutePath
+        photoFile.absolutePath
     }
 }
 
@@ -309,7 +333,7 @@ fun BowlPhotoSelectorSection(
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
                 itemsIndexed(photoPaths, key = { idx, path -> "${idx}_${path}" }) { index, path ->
-                    val thumbBitmap = remember(path) {
+                    val thumbBitmap: Bitmap? = remember(path) {
                         val file = File(path)
                         if (!file.exists()) return@remember null
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -324,7 +348,7 @@ fun BowlPhotoSelectorSection(
                             .background(Color(0xFF0D1217))
                             .border(1.dp, Color(0xFF37474F), RoundedCornerShape(10.dp))
                     ) {
-                        if (thumbBitmap != null) {
+                        if (thumbBitmap != null && !thumbBitmap.isRecycled) {
                             Image(
                                 bitmap = thumbBitmap.asImageBitmap(),
                                 contentDescription = "Foto campana ${index + 1}",
