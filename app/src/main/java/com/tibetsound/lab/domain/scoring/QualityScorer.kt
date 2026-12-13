@@ -20,22 +20,22 @@ enum class EvaluationStrictness(
         label = "1. Normale",
         shortLabel = "Normale",
         description = "Scala più permissiva per uso didattico, studio e campane a lunga tenuta.",
-        sustainTargetMultiplier = 0.78,
+        sustainTargetMultiplier = 0.85,
         scorePenaltyOffset = 0.0
     ),
     PROFESSIONAL(
-        label = "2. Professionale (Oculata)",
-        shortLabel = "Professional",
+        label = "2. Professionale",
+        shortLabel = "Pro",
         description = "Valuta tenuta nell'intervallo, riduzione in dB, durata effettiva di sessione, Q-factor ed EDT.",
         sustainTargetMultiplier = 1.00,
-        scorePenaltyOffset = 4.0
+        scorePenaltyOffset = 2.0
     ),
     MASTER(
-        label = "3. Rigorosa (Severa)",
+        label = "3. Rigorosa",
         shortLabel = "Rigorosa",
         description = "Taratura più esigente su durata effettiva, linearità EDT e tenuta armonica prolungata.",
-        sustainTargetMultiplier = 1.15,
-        scorePenaltyOffset = 10.0
+        sustainTargetMultiplier = 1.10,
+        scorePenaltyOffset = 4.5
     )
 }
 
@@ -178,36 +178,36 @@ object QualityScorer {
         // Linearità del decadimento iniziale (rapporto EDT / T20)
         val edtRatio = if (measuredT20 > 0.5) (acoustic.schroederEdtSec / measuredT20) else 0.75
         val edtAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> if (edtRatio < 0.55) -3.0 else 1.5
+            EvaluationStrictness.STANDARD -> if (edtRatio < 0.55) -2.5 else 1.5
             EvaluationStrictness.PROFESSIONAL -> when {
                 edtRatio >= 0.80 -> 2.5
                 edtRatio >= 0.65 -> 0.0
-                edtRatio >= 0.50 -> -4.0
-                else -> -8.0
+                edtRatio >= 0.50 -> -3.0
+                else -> -6.0
             }
             EvaluationStrictness.MASTER -> when {
                 edtRatio >= 0.85 -> 3.0
                 edtRatio >= 0.72 -> 0.0
-                edtRatio >= 0.58 -> -6.0
-                else -> -11.0
+                edtRatio >= 0.58 -> -4.5
+                else -> -8.0
             }
         }
 
         // Persistenza armonica della fondamentale rispetto ai parziali superiori
         val selRatio = acoustic.selectiveSustainRatio
         val selectiveAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-4.0, 5.0)
+            EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-3.0, 5.0)
             EvaluationStrictness.PROFESSIONAL -> when {
                 selRatio >= 1.12 -> 3.0
                 selRatio >= 1.00 -> 1.0
-                selRatio >= 0.90 -> -3.0
-                else -> -6.0
+                selRatio >= 0.90 -> -2.5
+                else -> -4.5
             }
             EvaluationStrictness.MASTER -> when {
                 selRatio >= 1.18 -> 4.0
                 selRatio >= 1.05 -> 1.0
-                selRatio >= 0.95 -> -5.0
-                else -> -9.0
+                selRatio >= 0.95 -> -4.0
+                else -> -7.0
             }
         }
 
@@ -221,9 +221,9 @@ object QualityScorer {
 
         val stab = acoustic.fundamentalStabilityCents
         val stabTolerance = when (strictness) {
-            EvaluationStrictness.STANDARD -> 1.4
+            EvaluationStrictness.STANDARD -> 1.35
             EvaluationStrictness.PROFESSIONAL -> 1.0
-            EvaluationStrictness.MASTER -> 0.68
+            EvaluationStrictness.MASTER -> 0.75
         }
         val adjStab = stab / stabTolerance
         val pitchStabilityScore = when {
@@ -237,7 +237,7 @@ object QualityScorer {
 
         val partialCountBonus = (acoustic.partials.size * 3.5).coerceAtMost(22.0)
         val rawModal = (acoustic.modalConsonanceIndex * 0.72) + partialCountBonus +
-            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.55)
+            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.45)
         val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 100)
 
         val beatScore = when {
@@ -249,12 +249,12 @@ object QualityScorer {
 
         val purityScore = if (acoustic.hasMetallicBuzzOrCrack) {
             when (strictness) {
-                EvaluationStrictness.STANDARD -> 46
-                EvaluationStrictness.PROFESSIONAL -> 36
-                EvaluationStrictness.MASTER -> 25
+                EvaluationStrictness.STANDARD -> 48
+                EvaluationStrictness.PROFESSIONAL -> 40
+                EvaluationStrictness.MASTER -> 32
             }
         } else {
-            ((acoustic.harmonicToNoiseRatioDb / 38.0) * 100.0 - (strictness.scorePenaltyOffset * 0.35))
+            ((acoustic.harmonicToNoiseRatioDb / 38.0) * 100.0 - (strictness.scorePenaltyOffset * 0.30))
                 .roundToInt()
                 .coerceIn(30, 98)
         }
@@ -278,8 +278,9 @@ object QualityScorer {
                 beatScore * 0.08
             ).roundToInt().coerceIn(20, 100)
 
+        // Artigianalità valutata sulle caratteristiche fisiche dello strumento senza penalità di severità
         val craftRaw = 52 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
-            (if (rimThicknessMm >= 3.0) 6 else 2) - (strictness.scorePenaltyOffset * 0.30).roundToInt()
+            (if (rimThicknessMm >= 3.0) 6 else 2)
         val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
 
         val totalScore = (acousticSubScore * 0.80 + craftsmanshipSubScore * 0.20)
