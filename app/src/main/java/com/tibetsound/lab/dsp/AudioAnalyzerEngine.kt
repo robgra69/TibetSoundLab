@@ -908,7 +908,7 @@ class AudioAnalyzerEngine {
         }
         val sch = computeSchroederCurve(envDb, peakAbsDb)
         val (_, _, rt60, _) = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb)
-        return rt60.coerceIn(1.0, 65.0)
+        return rt60.coerceIn(1.0, 360.0)
     }
 
     private fun estimatePartialBeat(signal: FloatArray, startSample: Int, freqHz: Double): Pair<Double?, Double?> {
@@ -1066,7 +1066,7 @@ class AudioAnalyzerEngine {
         stepSec: Double,
         peakAbsDb: Double = -12.0
     ): Quadruple<Double, Double, Double, Double> {
-        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 9.0, 2.0)
+        if (schroederDb.size < 6 || stepSec <= 0.0) return Quadruple(4.0, 6.0, 11.4, 2.0)
 
         val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
         val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
@@ -1096,32 +1096,32 @@ class AudioAnalyzerEngine {
             val denom = n * sumXX - sumX * sumX
             if (abs(denom) < 1e-12) return null
             val slope = (n * sumXY - sumX * sumY) / denom
-            return if (slope < -0.15) slope else null
+            return if (slope < -0.08) slope else null
         }
 
         val slopeEdt = linearRegressionSlopeDbPerSec(-0.5f, -10.5f)
         val edtSec = if (slopeEdt != null) {
-            (-60.0 / slopeEdt).coerceIn(0.8, 45.0)
+            (-60.0 / slopeEdt).coerceIn(0.8, 180.0)
         } else {
-            (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 35.0)
+            (schroederDb.size * stepSec * 0.55).coerceIn(1.0, 120.0)
         }
 
         val slopeT20 = linearRegressionSlopeDbPerSec(-5.0f, -25.0f)
             ?: linearRegressionSlopeDbPerSec(-3.0f, -18.0f)
         val t20Sec = if (slopeT20 != null) {
-            (-20.0 / slopeT20).coerceIn(1.0, 42.0)
+            (-20.0 / slopeT20).coerceIn(1.0, 140.0)
         } else {
-            (edtSec * 0.36).coerceIn(1.2, 35.0)
+            (edtSec * 0.36).coerceIn(1.2, 110.0)
         }
 
         val slopeT30 = linearRegressionSlopeDbPerSec(-5.0f, -35.0f)
         val t30Sec = if (slopeT30 != null) {
-            (-30.0 / slopeT30).coerceIn(1.5, 58.0)
+            (-30.0 / slopeT30).coerceIn(1.5, 210.0)
         } else {
-            (t20Sec * 1.48).coerceIn(1.8, 55.0)
+            (t20Sec * 1.48).coerceIn(1.8, 195.0)
         }
 
-        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 70.0)
+        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 360.0)
         return Quadruple(t20Sec, t30Sec, rt60Sec, edtSec)
     }
 
@@ -1199,7 +1199,7 @@ class AudioAnalyzerEngine {
     private fun classifyMorphology(f0: Double, f1: Double, rt60: Double, beatDepth: Double): String {
         val ratio = if (f0 > 0 && f1 > 0) f1 / f0 else 2.75
         return when {
-            f0 < 135.0 && rt60 > 18.0 -> "Grave Profondo / Risonanza Somatica Lunga"
+            f0 < 135.0 && rt60 > 45.0 -> "Grave Profondo / Risonanza Somatica Lunga"
             ratio in 2.60..2.92 && beatDepth > 18.0 -> "Campana Antica Martellata (Battimento Ricco)"
             ratio in 2.60..2.92 -> "Profilo Classico Equilibrato (Hum + Prime)"
             f0 > 320.0 -> "Acuto Cristallino / Alta Proiezione Armonica"
