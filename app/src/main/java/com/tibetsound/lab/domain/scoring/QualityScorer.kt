@@ -94,10 +94,6 @@ object QualityScorer {
     private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
-    /**
-     * Curva a tratti più selettiva calibrata sulle durate reali delle campane tibetane:
-     * 0s -> 10 | 15s -> 32 | 30s -> 48 | 60s -> 66 | 120s -> 82 | 180s -> 92 | >=300s -> 98..100
-     */
     private fun computeDurationCurveScore(effectiveSec: Double): Double {
         return when {
             effectiveSec <= 0.0 -> 10.0
@@ -110,10 +106,6 @@ object QualityScorer {
         }
     }
 
-    /**
-     * Affidabilità della misurazione in base alla durata effettiva della sessione analizzata:
-     * sessioni brevi penalizzano leggermente l'estrapolazione lunga.
-     */
     private fun computeSessionReliability(sessionSec: Double): Double {
         return when {
             sessionSec <= 5.0 -> 0.65
@@ -123,6 +115,86 @@ object QualityScorer {
             sessionSec < 120.0 -> 0.93 + ((sessionSec - 60.0) / 60.0) * 0.05
             else -> 1.00
         }
+    }
+
+    private fun evaluateTimbralPurity(
+        acoustic: AcousticAnalysisResult,
+        strictness: EvaluationStrictness
+    ): Pair<Int, String> {
+        val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
+        val hnr = acoustic.harmonicToNoiseRatioDb
+        val flatness = acoustic.spectralFlatness.coerceIn(0.0, 1.0)
+        val inharm = acoustic.inharmonicityIndex.coerceAtLeast(0.0)
+        val highShimmer = acoustic.bandBalance.shimmerHighPercent.coerceIn(0.0, 100.0)
+
+        val spectralFocusPct = ((1.0 - (flatness / 0.18).coerceIn(0.0, 1.0)) * 100.0).coerceIn(5.0, 99.0)
+
+        val hnrTargetDb = if (isRimming) {
+            when (strictness) {
+                EvaluationStrictness.STANDARD -> 27.0
+                EvaluationStrictness.PROFESSIONAL -> 31.0
+                EvaluationStrictness.MASTER -> 35.0
+            }
+        } else {
+            when (strictness) {
+                EvaluationStrictness.STANDARD -> 32.0
+                EvaluationStrictness.PROFESSIONAL -> 37.0
+                EvaluationStrictness.MASTER -> 41.0
+            }
+        }
+        val hnrComponent = ((hnr / hnrTargetDb) * 100.0).coerceIn(15.0, 100.0)
+
+        val inharmAllowance = when (strictness) {
+            EvaluationStrictness.STANDARD -> 95.0
+            EvaluationStrictness.PROFESSIONAL -> 75.0
+            EvaluationStrictness.MASTER -> 58.0
+        }
+        val alloyCoherenceComponent = (100.0 - ((inharm / inharmAllowance) * 45.0)).coerceIn(25.0, 100.0)
+
+        val shimmerThreshold = if (isRimming) 55.0 else 44.0
+        val harshnessPenalty = if (highShimmer > shimmerThreshold) {
+            ((highShimmer - shimmerThreshold) * 0.75).coerceAtMost(22.0)
+        } else {
+            0.0
+        }
+
+        if (acoustic.hasMetallicBuzzOrCrack) {
+            val buzzCap = when (strictness) {
+                EvaluationStrictness.STANDARD -> 45
+                EvaluationStrictness.PROFESSIONAL -> 35
+                EvaluationStrictness.MASTER -> 25
+            }
+            val comment = "Anomalia timbrica rilevata (buzz metallico o risonanza parassita: HNR ${fmt1(hnr)} dB, " +
+                "focalizzazione ${fmt0(spectralFocusPct)}%). Verifica l'appoggio della campana e la fluidità del battente."
+            return buzzCap to comment
+        }
+
+        val rawPurity = (hnrComponent * 0.44) +
+            (spectralFocusPct * 0.34) +
+            (alloyCoherenceComponent * 0.22) -
+            harshnessPenalty -
+            (strictness.scorePenaltyOffset * 0.35)
+
+        val purityScore = rawPurity.roundToInt().coerceIn(20, 98)
+
+        val cleanlinessLabel = when {
+            purityScore >= 84 -> "Emissione cristallina e vellutata"
+            purityScore >= 70 -> "Timbro pulito e ben focalizzato"
+            purityScore >= 55 -> "Purezza discreta con lieve alone di fondo"
+            else -> "Emissione sporcata da fruscio di contatto o dispersione spettrale"
+        }
+
+        val practicalAdvice = when {
+            isRimming && hnr < 22.0 -> "Riduci la pressione sul bordo per diminuire il fruscio del batacchio."
+            harshnessPenalty >= 8.0 -> "Forte presenza acuta (${fmt0(highShimmer)}%): usa un battente più morbido per arrotondare il timbro."
+            spectralFocusPct >= 82.0 && inharm < 45.0 -> "Lega acusticamente molto omogenea con picchi modali netti."
+            else -> "Profilo ${acoustic.acousticMorphologyProfile}."
+        }
+
+        val comment = "$cleanlinessLabel • Focalizzazione modale: ${fmt0(spectralFocusPct)}% • " +
+            "HNR: ${fmt1(hnr)} dB • Coerenza lega: ${fmt0(alloyCoherenceComponent)}/100. $practicalAdvice"
+
+        return purityScore to comment
     }
 
     fun evaluate(
@@ -140,18 +212,15 @@ object QualityScorer {
         val modeFactor = if (isRimming) 0.72 else 1.0
 
         val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
-        // Estrapolazione prudenziale basata su RT60 reale e T20 misurato
         val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.65)
         val effectiveSessionSec = (sessionDurationSec ?: maxOf(measuredT20, acoustic.schroederEdtSec, 30.0))
             .coerceAtLeast(1.0)
 
-        // Velocità media di decadimento (dB/s) e riduzione sonora nell'intervallo osservato
         val decayRateDbPerSec = 20.0 / measuredT20
         val intervalDropDb = (decayRateDbPerSec * effectiveSessionSec).coerceIn(0.2, 60.0)
         val intervalReductionPct = ((intervalDropDb / 60.0) * 100.0).coerceIn(0.5, 100.0)
         val intervalRetentionPct = (100.0 - intervalReductionPct).coerceIn(0.0, 99.5)
 
-        // Finestra dinamica di riferimento scalata per severità (più stretta = penalizza di più il calo in dB)
         val retentionDynamicWindowDb = when (strictness) {
             EvaluationStrictness.STANDARD -> 48.0
             EvaluationStrictness.PROFESSIONAL -> 36.0
@@ -160,12 +229,10 @@ object QualityScorer {
         val retentionScore = (100.0 - ((intervalDropDb / retentionDynamicWindowDb) * 100.0))
             .coerceIn(10.0, 98.0)
 
-        // Durata di riferimento combinata: unisce durata totale stimata e durata effettiva della sessione
         val blendedDurationSec = (estimatedTotalSec * 0.62) + (effectiveSessionSec * 0.38)
         val normalizedDurationSec = blendedDurationSec / (strictness.sustainTargetMultiplier * modeFactor)
         val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
 
-        // Fattore di Qualità Intrinseco Q = 27.3 * f0 * (T20 / 20) con soglie più severe
         val f0 = maxOf(acoustic.fundamentalHz, 40.0)
         val qFactor = 27.3 * f0 * (measuredT20 / 20.0)
         val qScore = when {
@@ -176,11 +243,9 @@ object QualityScorer {
             else -> (qFactor / 4500.0) * 30.0
         }
 
-        // Affidabilità legata alla durata effettiva della sessione
         val reliability = computeSessionReliability(effectiveSessionSec)
         val reliabilityAdj = (reliability - 0.88) * 18.0
 
-        // Linearità del decadimento iniziale (rapporto EDT / T20)
         val edtRatio = if (measuredT20 > 0.5) (acoustic.schroederEdtSec / measuredT20) else 0.75
         val edtAdj = when (strictness) {
             EvaluationStrictness.STANDARD -> if (edtRatio < 0.50) -3.0 else 1.5
@@ -198,7 +263,6 @@ object QualityScorer {
             }
         }
 
-        // Persistenza armonica della fondamentale rispetto ai parziali superiori
         val selRatio = acoustic.selectiveSustainRatio
         val selectiveAdj = when (strictness) {
             EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-3.0, 5.0)
@@ -253,17 +317,7 @@ object QualityScorer {
             else -> 58
         }
 
-        val purityScore = if (acoustic.hasMetallicBuzzOrCrack) {
-            when (strictness) {
-                EvaluationStrictness.STANDARD -> 48
-                EvaluationStrictness.PROFESSIONAL -> 38
-                EvaluationStrictness.MASTER -> 28
-            }
-        } else {
-            ((acoustic.harmonicToNoiseRatioDb / 38.0) * 100.0 - (strictness.scorePenaltyOffset * 0.25))
-                .roundToInt()
-                .coerceIn(30, 98)
-        }
+        val (purityScore, purityComment) = evaluateTimbralPurity(acoustic, strictness)
 
         val sustainWeight = when (strictness) {
             EvaluationStrictness.STANDARD -> 0.32
@@ -284,7 +338,6 @@ object QualityScorer {
                 beatScore * 0.08
             ).roundToInt().coerceIn(20, 100)
 
-        // Artigianalità valutata sulle caratteristiche fisiche dello strumento senza penalità di severità
         val craftRaw = 52 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
             (if (rimThicknessMm >= 3.0) 6 else 2)
         val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
@@ -346,9 +399,9 @@ object QualityScorer {
                 technicalComment = beatComment
             ),
             AspectEvaluation(
-                aspectName = "Purezza Timbrica e Lega",
+                aspectName = "Purezza Timbrica e Integrità Acustica",
                 score = purityScore,
-                technicalComment = "Rapporto segnale/rumore HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB; profilo ${acoustic.acousticMorphologyProfile}."
+                technicalComment = purityComment
             )
         )
 
