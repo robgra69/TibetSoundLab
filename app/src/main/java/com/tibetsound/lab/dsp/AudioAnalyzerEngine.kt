@@ -118,8 +118,9 @@ class AudioAnalyzerEngine {
         const val MIN_BOWL_FREQ = 38.0
         const val MAX_BOWL_FREQ = 6500.0
         const val MAX_MANUAL_DURATION_SEC = 180
-        const val SONOGRAM_BINS = 96
+        const val SONOGRAM_BINS = 120
         const val SONOGRAM_COLS = 110
+        const val SPECTRUM_DISPLAY_POINTS = 320
     }
 
     private val _liveTelemetry = MutableStateFlow(LiveVisualTelemetry())
@@ -269,28 +270,29 @@ class AudioAnalyzerEngine {
                         }
 
                         val (f0, f1, f2) = detectBowlModalFrequencies(linearWindow, SAMPLE_RATE, lockedFundamentalHz)
-                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 4.0)) {
+                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 3.0)) {
                             lockedFundamentalHz = if (lockedFundamentalHz == 0.0) f0
-                            else (lockedFundamentalHz * 0.75 + f0 * 0.25)
+                            else (lockedFundamentalHz * 0.72 + f0 * 0.28)
                         }
 
-                        val specPts = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, 140)
+                        val activeF0 = if (lockedFundamentalHz > 0.0) lockedFundamentalHz else f0
+                        val specPts = computeLogDecibelSpectrum(linearWindow, SAMPLE_RATE, SPECTRUM_DISPLAY_POINTS)
                         val wavePts = extractLockedOscilloscopeWaveform(
                             linearWindow,
                             SAMPLE_RATE,
-                            if (lockedFundamentalHz > 0) lockedFundamentalHz else f0,
+                            activeF0,
                             oscilloscopeCycles
                         )
 
                         val relDb = (rmsDb - peakRmsDb).toFloat().coerceIn(-70f, 0f)
                         decayDbHistory.add(relDb)
 
-                        if (f0 > 0.0 && rmsDb > (calibratedNoiseFloorDb + 6.0)) {
+                        if (f0 in MIN_BOWL_FREQ..1200.0 && rmsDb > (calibratedNoiseFloorDb + 4.0)) {
                             if (refF0 == 0.0) refF0 = f0
                             val centsDiff = (1200.0 * ln(f0 / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
                             pitchCentsHistory.add(centsDiff)
-                        } else {
-                            pitchCentsHistory.add(0f)
+                        } else if (pitchCentsHistory.isNotEmpty()) {
+                            pitchCentsHistory.add(pitchCentsHistory.last())
                         }
 
                         val normEnv = ((rmsDb + 65.0) / 55.0).toFloat().coerceIn(0f, 1f)
@@ -315,7 +317,7 @@ class AudioAnalyzerEngine {
                         val telemetry = LiveVisualTelemetry(
                             elapsedSec = elapsed,
                             remainingSec = remaining,
-                            f0Hz = if (lockedFundamentalHz > 0.0) lockedFundamentalHz else f0,
+                            f0Hz = activeF0,
                             f1Hz = f1,
                             f2Hz = f2,
                             liveBeatHz = liveBeat,
@@ -388,10 +390,13 @@ class AudioAnalyzerEngine {
         }
         val peakAbsDb = 20.0 * log10(maxOf(maxRms, 1e-6))
 
-        val sustainStartSample = minOf(
-            maxOf(0, signal.size - OFFLINE_FFT_SIZE),
-            (peakFrame * hop) + (SAMPLE_RATE * 0.35).toInt()
-        )
+        // Finestra di analisi ad alta risoluzione (65536 campioni = ~1.48s) centrata sul cuore del sustain
+        val preferredStart = (peakFrame * hop) + (SAMPLE_RATE * 0.45).toInt()
+        val sustainStartSample = when {
+            signal.size <= OFFLINE_FFT_SIZE -> 0
+            preferredStart + OFFLINE_FFT_SIZE <= signal.size -> preferredStart
+            else -> maxOf(0, (signal.size - OFFLINE_FFT_SIZE) / 2)
+        }
         val analysisWindow = FloatArray(OFFLINE_FFT_SIZE)
         val copyLen = minOf(OFFLINE_FFT_SIZE, signal.size - sustainStartSample)
         if (copyLen > 0) {
@@ -452,10 +457,23 @@ class AudioAnalyzerEngine {
         val buzzDetected = hnrDb < 14.0 && flatness > 0.18
         val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
 
-        smoothedSpectrum = null
+        // Spettro definitivo ad alta risoluzione direttamente dallo spettro 65536 FFT compensato
+        val finalSpectrumPts = buildHighResLogSpectrumFromMag(
+            mag = magSpectrum,
+            binHz = binHz,
+            numPoints = SPECTRUM_DISPLAY_POINTS,
+            dynamicRangeDb = 66.0
+        )
+
         smoothedWaveform = null
-        val finalSpectrumPts = computeLogDecibelSpectrum(analysisWindow, SAMPLE_RATE, 140)
-        val finalWaveformPts = extractLockedOscilloscopeWaveform(analysisWindow, SAMPLE_RATE, f0Hz, oscilloscopeCycles)
+        val waveformSliceStart = minOf(maxOf(0, signal.size - 16384), sustainStartSample)
+        val waveformSliceEnd = minOf(signal.size, waveformSliceStart + 16384)
+        val waveformWindow = if (waveformSliceEnd - waveformSliceStart >= 512) {
+            signal.copyOfRange(waveformSliceStart, waveformSliceEnd)
+        } else {
+            analysisWindow
+        }
+        val finalWaveformPts = extractLockedOscilloscopeWaveform(waveformWindow, SAMPLE_RATE, f0Hz, oscilloscopeCycles)
 
         val offlineSonogram = buildOfflineSonogram(signal, SAMPLE_RATE, SONOGRAM_COLS, SONOGRAM_BINS)
 
@@ -510,6 +528,52 @@ class AudioAnalyzerEngine {
             spectrumDisplayPoints = finalSpectrumPts,
             optimalSnapshot = finalSnapshot
         )
+    }
+
+    private fun buildHighResLogSpectrumFromMag(
+        mag: DoubleArray,
+        binHz: Double,
+        numPoints: Int,
+        dynamicRangeDb: Double = 64.0
+    ): List<Float> {
+        val minBin = maxOf(1, (35.0 / binHz).toInt())
+        val maxBin = minOf(mag.size - 1, (6500.0 / binHz).toInt())
+        var maxMag = 1e-6
+        for (b in minBin..maxBin) {
+            if (mag[b] > maxMag) maxMag = mag[b]
+        }
+
+        val logMin = ln(35.0)
+        val logMax = ln(6500.0)
+        val out = FloatArray(numPoints)
+
+        for (i in 0 until numPoints) {
+            val fCenter = exp(logMin + (logMax - logMin) * (i.toDouble() / (numPoints - 1)))
+            val fStart = exp(logMin + (logMax - logMin) * (maxOf(0.0, i - 0.5) / (numPoints - 1)))
+            val fEnd = exp(logMin + (logMax - logMin) * (minOf(numPoints - 1.0, i + 0.5) / (numPoints - 1)))
+
+            val bStart = maxOf(1, (fStart / binHz).toInt())
+            val bEnd = minOf(mag.size - 1, maxOf(bStart, (fEnd / binHz).toInt()))
+
+            val sampleMag = if (bEnd > bStart) {
+                var peakInBin = 0.0
+                for (b in bStart..bEnd) {
+                    if (mag[b] > peakInBin) peakInBin = mag[b]
+                }
+                peakInBin
+            } else {
+                // Interpolazione lineare tra bin adiacenti alle basse frequenze per una curva fluida e precisa
+                val exactBin = (fCenter / binHz).coerceIn(1.0, (mag.size - 2).toDouble())
+                val b0 = exactBin.toInt()
+                val frac = exactBin - b0
+                mag[b0] * (1.0 - frac) + mag[b0 + 1] * frac
+            }
+
+            val dbRel = 20.0 * log10(maxOf(sampleMag / maxMag, 1e-5))
+            val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
+            out[i] = normalized.pow(1.12f)
+        }
+        return out.toList()
     }
 
     private fun buildOfflineSonogram(
@@ -677,38 +741,18 @@ class AudioAnalyzerEngine {
         sampleRate: Int,
         numPoints: Int,
         applyTemporalSmoothing: Boolean = true,
-        dynamicRangeDb: Double = 62.0
+        dynamicRangeDb: Double = 64.0
     ): List<Float> {
         val mag = computeCompensatedMagnitudeSpectrum(samples, sampleRate)
         val binHz = sampleRate.toDouble() / samples.size
-        val maxMag = mag.maxOrNull()?.coerceAtLeast(1e-6) ?: 1e-6
-
-        val logMin = ln(35.0)
-        val logMax = ln(6500.0)
-        val current = FloatArray(numPoints)
-
-        for (i in 0 until numPoints) {
-            val fStart = exp(logMin + (logMax - logMin) * (i.toDouble() / numPoints))
-            val fEnd = exp(logMin + (logMax - logMin) * ((i + 1).toDouble() / numPoints))
-            val bStart = maxOf(1, (fStart / binHz).toInt())
-            val bEnd = minOf(mag.size - 1, maxOf(bStart, (fEnd / binHz).toInt()))
-
-            var peakInBin = 0.0
-            for (b in bStart..bEnd) {
-                if (mag[b] > peakInBin) peakInBin = mag[b]
-            }
-
-            val dbRel = 20.0 * log10(maxOf(peakInBin / maxMag, 1e-5))
-            val normalized = ((dbRel + dynamicRangeDb) / dynamicRangeDb).toFloat().coerceIn(0f, 1f)
-            current[i] = normalized.pow(1.15f)
-        }
+        val current = buildHighResLogSpectrumFromMag(mag, binHz, numPoints, dynamicRangeDb).toFloatArray()
 
         if (!applyTemporalSmoothing) return current.toList()
 
         val prev = smoothedSpectrum
         val out = if (prev != null && prev.size == numPoints) {
             FloatArray(numPoints) { idx ->
-                val alpha = if (current[idx] > prev[idx]) 0.60f else 0.35f
+                val alpha = if (current[idx] > prev[idx]) 0.65f else 0.38f
                 prev[idx] * (1f - alpha) + current[idx] * alpha
             }
         } else {
@@ -723,18 +767,18 @@ class AudioAnalyzerEngine {
         sampleRate: Int,
         fundamentalHz: Double,
         cycles: Int,
-        displayPoints: Int = 220
+        displayPoints: Int = 260
     ): List<Float> {
-        if (samples.size < 512) return List(displayPoints) { 0f }
+        if (samples.size < 256) return List(displayPoints) { 0f }
 
         val targetFreq = if (fundamentalHz in MIN_BOWL_FREQ..1500.0) fundamentalHz else 220.0
         val periodSamples = sampleRate.toDouble() / targetFreq
-        val neededSamples = (periodSamples * cycles).toInt().coerceIn(64, samples.size / 2)
+        val neededSamples = (periodSamples * cycles).toInt().coerceIn(48, samples.size / 2)
 
-        val tailStart = maxOf(0, samples.size - (neededSamples * 3))
+        val tailStart = maxOf(0, samples.size - (neededSamples * 4))
         val rawTail = samples.copyOfRange(tailStart, samples.size)
 
-        val filtered = applyBandpassFilter(rawTail, sampleRate.toDouble(), targetFreq, q = 1.6)
+        val filtered = applyBandpassFilter(rawTail, sampleRate.toDouble(), targetFreq, q = 1.4)
 
         val searchStart = filtered.size / 4
         val searchEnd = maxOf(searchStart + 1, filtered.size - neededSamples - 2)
@@ -746,14 +790,14 @@ class AudioAnalyzerEngine {
                 val slope = (filtered[i + 1] - filtered[i]).toDouble()
                 if (slope > bestSlope) {
                     bestSlope = slope
-                    val frac = (-filtered[i] / maxOf(filtered[i + 1] - filtered[i], 1e-6f)).toDouble()
+                    val frac = (-filtered[i] / maxOf(filtered[i + 1] - filtered[i], 1e-8f)).toDouble()
                     triggerPos = i + frac
                 }
             }
         }
 
         val rawCycle = FloatArray(displayPoints)
-        var maxAmp = 1e-4f
+        var maxAmp = 1e-6f
         val spanSamples = periodSamples * cycles
 
         for (p in 0 until displayPoints) {
@@ -766,12 +810,12 @@ class AudioAnalyzerEngine {
             if (absV > maxAmp) maxAmp = absV
         }
 
-        val scale = if (maxAmp > 0.002f) (0.85f / maxAmp) else 0f
+        val scale = if (maxAmp > 1e-5f) (0.86f / maxAmp) else 0f
         val normalizedCycle = FloatArray(displayPoints) { (rawCycle[it] * scale).coerceIn(-1f, 1f) }
 
         val prev = smoothedWaveform
         val stabilized = if (prev != null && prev.size == displayPoints) {
-            FloatArray(displayPoints) { i -> prev[i] * 0.55f + normalizedCycle[i] * 0.45f }
+            FloatArray(displayPoints) { i -> prev[i] * 0.45f + normalizedCycle[i] * 0.55f }
         } else {
             normalizedCycle
         }
@@ -946,15 +990,21 @@ class AudioAnalyzerEngine {
         startSample: Int,
         refF0: Double
     ): Pair<Double, List<Float>> {
-        if (refF0 <= 0.0 || signal.size - startSample < 8192) return 1.5 to listOf(0f, 0f)
-        val step = 4096
-        val winSize = 8192
+        if (refF0 <= 0.0 || signal.size - startSample < 8192) return 1.2 to listOf(0f, 0f)
+        val winSize = 16384
+        val effectiveStart = if (signal.size - startSample >= winSize) startSample else maxOf(0, signal.size - winSize)
+        val available = signal.size - effectiveStart
+        if (available < 8192) return 1.2 to listOf(0f, 0f)
+
+        val actualWin = if (available >= winSize) winSize else 8192
+        val step = maxOf(2048, (available - actualWin) / 48)
         val centsList = ArrayList<Float>()
-        var pos = startSample
-        while (pos + winSize <= signal.size && centsList.size < 60) {
-            val win = signal.copyOfRange(pos, pos + winSize)
+        var pos = effectiveStart
+
+        while (pos + actualWin <= signal.size && centsList.size < 64) {
+            val win = signal.copyOfRange(pos, pos + actualWin)
             val mag = computeCompensatedMagnitudeSpectrum(win, SAMPLE_RATE)
-            val binHz = SAMPLE_RATE.toDouble() / winSize
+            val binHz = SAMPLE_RATE.toDouble() / actualWin
             val f = findPeakNear(mag, binHz, refF0, toleranceRatio = 0.04)
             if (f > 0.0) {
                 val c = (1200.0 * ln(f / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
@@ -962,9 +1012,9 @@ class AudioAnalyzerEngine {
             }
             pos += step
         }
-        if (centsList.size < 2) return 1.5 to listOf(0f, 0f)
+        if (centsList.size < 2) return 1.2 to listOf(0f, 0f)
         val mean = centsList.average()
-        val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.2, 25.0)
+        val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.15, 25.0)
         return stdDev to centsList
     }
 
