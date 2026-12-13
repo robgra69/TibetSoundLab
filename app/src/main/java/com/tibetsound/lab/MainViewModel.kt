@@ -31,7 +31,13 @@ import com.tibetsound.lab.export.PdfCertificateGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -291,9 +297,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val db = analyzer.calibrateNoiseFloor(2000L)
                 _noiseFloorDb.value = db
                 analyzer.setNoiseFloorDb(db)
-                _statusMessage.value = "Rumore ambientale calibrato: \${String.format(Locale.US, "%.1f", db)} dBFS"
+                val dbTxt = String.format(Locale.US, "%.1f", db)
+                _statusMessage.value = "Rumore ambientale calibrato: $dbTxt dBFS"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore calibrazione ambientale: \${e.message}"
+                _statusMessage.value = "Errore calibrazione ambientale: ${e.message}"
             } finally {
                 _isCalibrating.value = false
             }
@@ -370,14 +377,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 updateCombinedEvaluationIfReady()
+
+                val elapsedTxt = String.format(Locale.US, "%.0f", actualElapsedSec)
+                val thresholdTxt = String.format(Locale.US, "%.0f", thresholdDb)
                 _statusMessage.value = if (stoppedByAutoThreshold) {
-                    "Rilevazione ${mode.label} (${String.format(Locale.US, "%.0f", actualElapsedSec)}s) fermata su soglia minima (\${String.format(Locale.US, "%.0f", thresholdDb)} dB). Microfono spento."
+                    "Rilevazione ${mode.label} (${elapsedTxt}s) fermata su soglia minima ($thresholdTxt dB). Microfono spento."
                 } else {
-                    "Rilevazione \${mode.label} completata in ${String.format(Locale.US, "\%.0f", actualElapsedSec)}s (${strictness.shortLabel}). Microfono spento."
+                    "Rilevazione ${mode.label} completata in ${elapsedTxt}s (${strictness.shortLabel}). Microfono spento."
                 }
                 onCompleted()
             } catch (e: Exception) {
-                _statusMessage.value = "Acquisizione interrotta: \${e.message}"
+                _statusMessage.value = "Acquisizione interrotta: ${e.message}"
             } finally {
                 autoStopWatchJob?.cancel()
                 autoStopWatchJob = null
@@ -482,28 +492,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _latestQualityReport.value = report
 
                 val pRep = perc?.let {
-                    QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = diameterMm,
+                        weightGrams = weightGrams,
+                        craftsmanship = craftsmanship,
+                        alloy = alloy,
+                        heightMm = heightMm,
+                        rimThicknessMm = rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = sessionSec
+                    )
                 }
                 val rRep = rim?.let {
-                    QualityScorer.evaluate(it, diameterMm, weightGrams, craftsmanship, alloy, heightMm, rimThicknessMm, strictness, sessionSec)
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = diameterMm,
+                        weightGrams = weightGrams,
+                        craftsmanship = craftsmanship,
+                        alloy = alloy,
+                        heightMm = heightMm,
+                        rimThicknessMm = rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = sessionSec
+                    )
                 }
                 if (perc != null && pRep != null) _percussionSessionResult.value = perc to pRep
                 if (rim != null && rRep != null) _rimmingSessionResult.value = rim to rRep
                 updateCombinedEvaluationIfReady()
 
                 val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
-                val code = existingBowl?.catalogCode ?: "TSL-2026-%03d".format(allBowls.size + 1)
+                val code = existingBowl?.catalogCode ?: String.format(Locale.US, "TSL-2026-%03d", allBowls.size + 1)
                 val resolvedEra = if (era.isBlank()) {
                     if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
-                } else era
+                } else {
+                    era
+                }
 
-                val resolvedPercAc = perc ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else existingBowl?.percussionAnalysis
-                val resolvedRimAc = rim ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else existingBowl?.rimmingAnalysis
+                val resolvedPercAc = perc
+                    ?: if (primary.detectedExcitationMode == ExcitationMode.PERCUSSION) primary else existingBowl?.percussionAnalysis
+                val resolvedRimAc = rim
+                    ?: if (primary.detectedExcitationMode == ExcitationMode.RIMMING) primary else existingBowl?.rimmingAnalysis
 
                 val entity = SingingBowlEntity(
                     id = existingBowl?.id ?: 0L,
                     catalogCode = code,
-                    name = name.ifBlank { existingBowl?.name ?: "${typology.label}$code" },
+                    name = name.ifBlank { existingBowl?.name ?: "${typology.label} $code" },
                     createdAtTimestamp = existingBowl?.createdAtTimestamp ?: System.currentTimeMillis(),
                     diameterMm = diameterMm,
                     heightMm = heightMm,
@@ -535,10 +569,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _statusMessage.value = if (existingBowl != null) {
                     "Campana ${savedEntity.name} aggiornata ($code)"
                 } else {
-                    "Campana \${typology.label} (${ageCategory.label}) salvata ($code)"
+                    "Campana ${typology.label} (${ageCategory.label}) salvata ($code)"
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore archiviazione campana: \${e.message}"
+                _statusMessage.value = "Errore archiviazione campana: ${e.message}"
             }
         }
     }
@@ -556,7 +590,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val signal = readWavAsFloatArray(file)
                         if (signal.isNotEmpty()) {
                             analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.PERCUSSION, tuning)
-                        } else null
+                        } else {
+                            null
+                        }
                     } ?: bowl.percussionAnalysis
 
                 val newRimming = bowl.rimmingWavPath
@@ -566,7 +602,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val signal = readWavAsFloatArray(file)
                         if (signal.isNotEmpty()) {
                             analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.RIMMING, tuning)
-                        } else null
+                        } else {
+                            null
+                        }
                     } ?: bowl.rimmingAnalysis
 
                 val primaryAnalysis = newPercussion ?: newRimming ?: return@launch
@@ -590,10 +628,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
 
                 val pRep = newPercussion?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness, wavDurationSec)
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = bowl.diameterMm,
+                        weightGrams = bowl.weightGrams,
+                        craftsmanship = bowl.craftsmanshipType,
+                        alloy = bowl.alloyType,
+                        heightMm = bowl.heightMm,
+                        rimThicknessMm = bowl.rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = wavDurationSec
+                    )
                 }
                 val rRep = newRimming?.let {
-                    QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness, wavDurationSec)
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = bowl.diameterMm,
+                        weightGrams = bowl.weightGrams,
+                        craftsmanship = bowl.craftsmanshipType,
+                        alloy = bowl.alloyType,
+                        heightMm = bowl.heightMm,
+                        rimThicknessMm = bowl.rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = wavDurationSec
+                    )
                 }
                 if (newPercussion != null && pRep != null) _percussionSessionResult.value = newPercussion to pRep
                 if (newRimming != null && rRep != null) _rimmingSessionResult.value = newRimming to rRep
@@ -609,9 +667,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedBowlForReport.value = updatedBowl
                 _latestAnalysis.value = primaryAnalysis
                 _latestQualityReport.value = updatedReport
-                _statusMessage.value = "Rianalisi DSP (${strictness.shortLabel}) completata per${bowl.name}"
+                _statusMessage.value = "Rianalisi DSP (${strictness.shortLabel}) completata per ${bowl.name}"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore rianalisi: \${e.message}"
+                _statusMessage.value = "Errore rianalisi: ${e.message}"
             }
         }
     }
@@ -649,9 +707,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dao.insertOrUpdate(sanitized)
                     restoredCount++
                 }
-                _statusMessage.value = "Importate \$restoredCount campane dal backup JSON."
+                _statusMessage.value = "Importate $restoredCount campane dal backup JSON."
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione JSON: \${e.message}"
+                _statusMessage.value = "Errore importazione JSON: ${e.message}"
             }
         }
     }
@@ -674,10 +732,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val pAc = bowl.percussionAnalysis
         val rAc = bowl.rimmingAnalysis
         _percussionSessionResult.value = pAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness, sessionSec)
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
         }
         _rimmingSessionResult.value = rAc?.let {
-            it to QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness, sessionSec)
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
         }
         if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
             updateCombinedEvaluationIfReady()
@@ -687,7 +765,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val primary = pAc ?: rAc
         _latestAnalysis.value = primary
         _latestQualityReport.value = primary?.let {
-            QualityScorer.evaluate(it, bowl.diameterMm, bowl.weightGrams, bowl.craftsmanshipType, bowl.alloyType, bowl.heightMm, bowl.rimThicknessMm, strictness, sessionSec)
+            QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
         } ?: bowl.qualityReport
     }
 
@@ -715,9 +803,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     outputPdfFile = pdfFile,
                     template = template
                 )
-                _previewPdfState.value = pdfFile to "Certificato ${template.label}${bowl.catalogCode}"
+                _previewPdfState.value = pdfFile to "Certificato ${template.label} ${bowl.catalogCode}"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione PDF: \${e.message}"
+                _statusMessage.value = "Errore generazione PDF: ${e.message}"
             }
         }
     }
@@ -775,15 +863,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
                 )
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_Anteprima_\${template.name.lowercase()}.pdf")
+                val pdfFile = File(exportDir, "Certificato_Anteprima_${template.name.lowercase()}.pdf")
                 PdfCertificateGenerator.generateCertificate(
                     bowl = tempBowl,
                     outputPdfFile = pdfFile,
                     template = template
                 )
-                _previewPdfState.value = pdfFile to "Certificato \${template.label} (Anteprima)"
+                _previewPdfState.value = pdfFile to "Certificato ${template.label} (Anteprima)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione certificato: \${e.message}"
+                _statusMessage.value = "Errore generazione certificato: ${e.message}"
             }
         }
     }
@@ -801,7 +889,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
                 _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione catalogo PDF: \${e.message}"
+                _statusMessage.value = "Errore generazione catalogo PDF: ${e.message}"
             }
         }
     }
@@ -810,11 +898,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_SetArmonico_\${setDesign.targetCount}Campane.pdf")
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
                 PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
-                _previewPdfState.value = pdfFile to "Certificato Set Armonico (\${setDesign.targetCount} campane)"
+                _previewPdfState.value = pdfFile to "Certificato Set Armonico (${setDesign.targetCount} campane)"
             } catch (e: Exception) {
-                _statusMessage.value = "Errore generazione PDF set: \${e.message}"
+                _statusMessage.value = "Errore generazione PDF set: ${e.message}"
             }
         }
     }
@@ -841,10 +929,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     template = template
                 )
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(pdfFile, "application/pdf", "Certificato ${template.label}${bowl.catalogCode}")
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato ${template.label} ${bowl.catalogCode}")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore condivisione certificato: \${e.message}"
+                _statusMessage.value = "Errore condivisione certificato: ${e.message}"
             }
         }
     }
@@ -853,13 +941,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val pdfFile = File(exportDir, "Certificato_SetArmonico_\${setDesign.targetCount}Campane.pdf")
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_${setDesign.targetCount}Campane.pdf")
                 PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (\${setDesign.targetCount} campane)")
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (${setDesign.targetCount} campane)")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore condivisione PDF set: \${e.message}"
+                _statusMessage.value = "Errore condivisione PDF set: ${e.message}"
             }
         }
     }
@@ -875,7 +963,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione CSV: \${e.message}"
+                _statusMessage.value = "Errore esportazione CSV: ${e.message}"
             }
         }
     }
@@ -890,7 +978,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione matrice CSV: \${e.message}"
+                _statusMessage.value = "Errore esportazione matrice CSV: ${e.message}"
             }
         }
     }
@@ -899,13 +987,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
-                val jsonFile = File(exportDir, "TibetSound_SetArmonico_\${setDesign.targetCount}Campane.json")
+                val jsonFile = File(exportDir, "TibetSound_SetArmonico_${setDesign.targetCount}Campane.json")
                 CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (\${setDesign.targetCount} campane)")
+                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (${setDesign.targetCount} campane)")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore esportazione JSON set: \${e.message}"
+                _statusMessage.value = "Errore esportazione JSON set: ${e.message}"
             }
         }
     }
@@ -921,7 +1009,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
                 }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore creazione backup ZIP: \${e.message}"
+                _statusMessage.value = "Errore creazione backup ZIP: ${e.message}"
             }
         }
     }
@@ -929,11 +1017,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun launchShareIntent(file: File, mimeType: String, subject: String) {
         try {
             if (!file.exists()) {
-                _statusMessage.value = "File non trovato per la condivisione: \${file.name}"
+                _statusMessage.value = "File non trovato per la condivisione: ${file.name}"
                 return
             }
             val ctx = getApplication<Application>()
-            val uri = FileProvider.getUriForFile(ctx, "\${ctx.packageName}.fileprovider", file)
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -946,7 +1034,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             ctx.startActivity(chooser)
         } catch (e: Exception) {
-            _statusMessage.value = "Impossibile aprire la condivisione: \${e.message}"
+            _statusMessage.value = "Impossibile aprire la condivisione: ${e.message}"
         }
     }
 
