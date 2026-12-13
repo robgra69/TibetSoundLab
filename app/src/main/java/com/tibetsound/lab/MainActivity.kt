@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -51,8 +49,9 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,9 +60,9 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -333,19 +332,21 @@ fun TibetSoundMainApp(vm: MainViewModel = viewModel()) {
                                 onCyclesChange = { vm.setOscilloscopeCycles(it) },
                                 onSelectModeReport = { mode ->
                                     val bowlNow = selectedBowl
+                                    val percPair = percussionRes
+                                    val rimPair = rimmingRes
                                     if (bowlNow != null) {
-                                        val updatedBowl = if (mode == ExcitationMode.PERCUSSION && percussionRes != null) {
-                                            bowlNow.copy(
-                                                percussionAnalysis = percussionRes!!.first,
-                                                qualityReport = percussionRes!!.second
-                                            )
-                                        } else if (mode == ExcitationMode.RIMMING && rimmingRes != null) {
-                                            bowlNow.copy(
-                                                rimmingAnalysis = rimmingRes!!.first,
-                                                qualityReport = rimmingRes!!.second
-                                            )
-                                        } else {
-                                            bowlNow
+                                        val updatedBowl = when {
+                                            mode == ExcitationMode.PERCUSSION && percPair != null ->
+                                                bowlNow.copy(
+                                                    percussionAnalysis = percPair.first,
+                                                    qualityReport = percPair.second
+                                                )
+                                            mode == ExcitationMode.RIMMING && rimPair != null ->
+                                                bowlNow.copy(
+                                                    rimmingAnalysis = rimPair.first,
+                                                    qualityReport = rimPair.second
+                                                )
+                                            else -> bowlNow
                                         }
                                         vm.selectBowl(updatedBowl)
                                     }
@@ -574,7 +575,7 @@ private fun EnhancedCatalogScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${b.catalogCode} - ${b.name}",
+                                text = "${b.catalogCode} -${b.name}",
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.weight(1f),
@@ -583,14 +584,14 @@ private fun EnhancedCatalogScreen(
                             )
                             Badge(containerColor = MaterialTheme.colorScheme.primary) {
                                 Text(
-                                    text = "${b.totalQualityScore}/100",
+                                    text = "\${b.totalQualityScore}/100",
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
 
                         Text(
-                            text = "Tipo: ${b.bowlTypology.label}  |  Epoca: ${b.ageCategory.label}  |  $alloyShort",
+                            text = "Tipo: \${b.bowlTypology.label}  |  Epoca: ${b.ageCategory.label}  \vert{}$alloyShort",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -601,8 +602,8 @@ private fun EnhancedCatalogScreen(
                             val c440 = String.format(Locale.US, "%+.0f", ac.centsDeviation440)
                             val rt60Str = String.format(Locale.US, "%.1f", ac.sustainRt60Sec)
                             val beatStr = String.format(Locale.US, "%.2f", ac.beatFrequencyHz)
-                            val pitchLine = "Base: $hzStr Hz | 432: ${ac.noteName432} (${c432}c) | 440: ${ac.noteName440} (${c440}c)"
-                            val sustainLine = "RT60: ${rt60Str}s | Wha-Wha: $beatStr Hz | Parziali: ${ac.partials.size}"
+                            val pitchLine = "Base: \$hzStr Hz | 432: ${ac.noteName432} (${c432}c) | 440: ${ac.noteName440} (${c440}c)"
+                            val sustainLine = "RT60: \${rt60Str}s | Wha-Wha: $beatStr Hz \vert{} Parziali:${ac.partials.size}"
                             Text(
                                 text = pitchLine,
                                 style = MaterialTheme.typography.bodySmall,
@@ -621,7 +622,7 @@ private fun EnhancedCatalogScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val dimsLine = "Ø ${b.diameterMm.toInt()} mm | ${b.weightGrams.toInt()} g | € ${b.estimatedValueEur.toInt()}"
+                            val dimsLine = "Ø \${b.diameterMm.toInt()} mm | ${b.weightGrams.toInt()} g \vert{} €${b.estimatedValueEur.toInt()}"
                             Text(
                                 text = dimsLine,
                                 style = MaterialTheme.typography.labelSmall,
@@ -759,17 +760,17 @@ private fun PairAndMatrixSubView(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("${res.bowlAName} / ${res.bowlBName}", fontWeight = FontWeight.Bold)
+                        Text("${res.bowlAName} /${res.bowlBName}", fontWeight = FontWeight.Bold)
                         Text(
-                            text = "${res.consonanceScore}/100",
+                            text = "\${res.consonanceScore}/100",
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
-                    Text("Intervallo: ${res.intervalDescription}", style = MaterialTheme.typography.bodySmall)
+                    Text("Intervallo: \${res.intervalDescription}", style = MaterialTheme.typography.bodySmall)
                     res.justIntonationMatch?.let { ji ->
                         Text(
-                            text = "Intonazione Pura: $ji",
+                            text = "Intonazione Pura: \$ji",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -777,7 +778,7 @@ private fun PairAndMatrixSubView(
                     res.directBeatHz?.let { beat ->
                         val beatFormatted = String.format(Locale.US, "%.2f", beat)
                         Text(
-                            text = "Battimento diretto: $beatFormatted Hz",
+                            text = "Battimento diretto: \$beatFormatted Hz",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -801,7 +802,7 @@ private fun PairAndMatrixSubView(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Consonanza media: $avgFormatted/100",
+                                text = "Consonanza media: \$avgFormatted/100",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -823,7 +824,7 @@ private fun PairAndMatrixSubView(
                                         modifier = Modifier.width(54.dp).padding(4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("${freq.toInt()}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        Text("\${freq.toInt()}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -831,340 +832,4 @@ private fun PairAndMatrixSubView(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(modifier = Modifier.width(86.dp).padding(4.dp)) {
                                         Text(
-                                            text = "${matrix.frequenciesHz[i].toInt()}Hz ${matrix.bowlNames[i].take(6)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    for (j in matrix.bowlNames.indices) {
-                                        val score = matrix.matrixScores[i][j]
-                                        val bg = when {
-                                            i == j -> Color.LightGray.copy(alpha = 0.25f)
-                                            score >= 82 -> Color(0xFF2E7D32).copy(alpha = 0.32f)
-                                            score >= 65 -> Color(0xFFF9A825).copy(alpha = 0.32f)
-                                            else -> Color(0xFFC62828).copy(alpha = 0.28f)
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .width(54.dp)
-                                                .padding(2.dp)
-                                                .background(bg, RoundedCornerShape(4.dp))
-                                                .padding(vertical = 6.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = if (i == j) "-" else "$score",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                textAlign = TextAlign.Center
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HarmonicSetBuilderSubView(
-    availableCount: Int,
-    designedSet: HarmonicSetDesignResult?,
-    onGenerateSet: (Int, TuningReference?) -> Unit,
-    onExportSetJson: (HarmonicSetDesignResult) -> Unit,
-    onExportSetPdf: (HarmonicSetDesignResult) -> Unit
-) {
-    var targetCount by remember { mutableIntStateOf(minOf(7, maxOf(3, availableCount))) }
-    var tuningPref by remember { mutableStateOf<TuningReference?>(TuningReference.HZ_432) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (availableCount < 3) {
-            Text("Aggiungi almeno 3 campane al catalogo per progettare un set armonico.")
-            return@Column
-        }
-
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Numero campane nel set: $targetCount (disponibili: $availableCount)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Slider(
-                    value = targetCount.toFloat(),
-                    onValueChange = { targetCount = it.toInt() },
-                    valueRange = 3f..14f,
-                    steps = 10
-                )
-
-                Text("Preferenza Diapason:", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = tuningPref == TuningReference.HZ_432,
-                        onClick = { tuningPref = TuningReference.HZ_432 },
-                        label = { Text("432 Hz") }
-                    )
-                    FilterChip(
-                        selected = tuningPref == TuningReference.HZ_440,
-                        onClick = { tuningPref = TuningReference.HZ_440 },
-                        label = { Text("440 Hz") }
-                    )
-                    FilterChip(
-                        selected = tuningPref == null,
-                        onClick = { tuningPref = null },
-                        label = { Text("Misto") }
-                    )
-                }
-
-                Button(
-                    onClick = { onGenerateSet(targetCount, tuningPref) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.AutoAwesome, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Genera Set Armonico Ottimale")
-                }
-            }
-        }
-
-        designedSet?.let { set ->
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Set ${set.targetCount} Campane | Armonia ${set.overallSetHarmonyScore}/100",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = set.tuningPreference,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = { onExportSetPdf(set) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("PDF", style = MaterialTheme.typography.labelSmall)
-                            }
-                            OutlinedButton(
-                                onClick = { onExportSetJson(set) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Icon(Icons.Default.Code, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("JSON", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-
-                    Text(set.setSummaryItalian, style = MaterialTheme.typography.bodySmall)
-                    HorizontalDivider()
-                    Text(
-                        text = "Sequenza Consigliata (dal grave all'acuto):",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    set.recommendedSequence.forEach { step ->
-                        Text(step, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SaveBowlDialog(
-    onDismiss: () -> Unit,
-    onConfirm: (
-        String, Double, Double, Double, Double,
-        BowlTypology, BowlAgeCategory,
-        AlloyType, CraftsmanshipType, String, Double, BowlUsageCategory, String
-    ) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var diam by remember { mutableStateOf("210") }
-    var height by remember { mutableStateOf("95") }
-    var weight by remember { mutableStateOf("1150") }
-    var rim by remember { mutableStateOf("3.5") }
-    var origin by remember { mutableStateOf("Kathmandu, Nepal") }
-    var valueEur by remember { mutableStateOf("220") }
-    var notes by remember { mutableStateOf("") }
-    var selectedTypology by remember { mutableStateOf(BowlTypology.THADOBATI) }
-    var selectedAge by remember { mutableStateOf(BowlAgeCategory.ANTICA) }
-    var selectedAlloy by remember { mutableStateOf(AlloyType.SEVEN_METALS_BRONZE) }
-    var selectedCraft by remember { mutableStateOf(CraftsmanshipType.HAND_HAMMERED) }
-    var selectedCategory by remember { mutableStateOf(BowlUsageCategory.SOUND_HEALING) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Scheda Catalogazione Campana") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Nome / Descrizione") }
-                )
-
-                Text("Epoca / Condizione:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BowlAgeCategory.entries.forEach { age ->
-                        FilterChip(
-                            selected = selectedAge == age,
-                            onClick = { selectedAge = age },
-                            label = { Text(age.label, fontWeight = FontWeight.SemiBold) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                Text("Tipo Campana:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(BowlTypology.entries) { tip ->
-                        FilterChip(
-                            selected = selectedTypology == tip,
-                            onClick = { selectedTypology = tip },
-                            label = { Text(tip.label) }
-                        )
-                    }
-                }
-                Text(
-                    text = selectedTypology.acousticTrait,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = diam,
-                        onValueChange = { diam = it },
-                        label = { Text("Ø (mm)") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = height,
-                        onValueChange = { height = it },
-                        label = { Text("H (mm)") },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = weight,
-                        onValueChange = { weight = it },
-                        label = { Text("Peso (g)") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = rim,
-                        onValueChange = { rim = it },
-                        label = { Text("Bordo (mm)") },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                OutlinedTextField(
-                    value = origin,
-                    onValueChange = { origin = it },
-                    label = { Text("Origine / Provenienza") }
-                )
-                OutlinedTextField(
-                    value = valueEur,
-                    onValueChange = { valueEur = it },
-                    label = { Text("Valutazione (€)") }
-                )
-
-                Text("Lega:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(AlloyType.entries) { a ->
-                        val shortAlloy = a.label.substringBefore(" ")
-                        FilterChip(
-                            selected = selectedAlloy == a,
-                            onClick = { selectedAlloy = a },
-                            label = { Text(shortAlloy) }
-                        )
-                    }
-                }
-
-                Text("Lavorazione:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(CraftsmanshipType.entries) { c ->
-                        val shortCraft = c.label.substringBefore(" ")
-                        FilterChip(
-                            selected = selectedCraft == c,
-                            onClick = { selectedCraft = c },
-                            label = { Text(shortCraft) }
-                        )
-                    }
-                }
-
-                Text("Categoria:", style = MaterialTheme.typography.labelMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(BowlUsageCategory.entries) { cat ->
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text(cat.label) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text("Note timbriche / utilizzo") }
-                )
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                val d = diam.toDoubleOrNull() ?: 200.0
-                onConfirm(
-                    name,
-                    d,
-                    height.toDoubleOrNull() ?: (d * 0.45),
-                    weight.toDoubleOrNull() ?: 1000.0,
-                    rim.toDoubleOrNull() ?: 3.5,
-                    selectedTypology,
-                    selectedAge,
-                    selectedAlloy,
-                    selectedCraft,
-                    origin,
-                    valueEur.toDoubleOrNull() ?: 150.0,
-                    selectedCategory,
-                    notes
-                )
-            }) {
-                Text("Salva")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Annulla")
-            }
-        }
-    )
-}
+                                            text = "\${matrix.frequenciesHz
