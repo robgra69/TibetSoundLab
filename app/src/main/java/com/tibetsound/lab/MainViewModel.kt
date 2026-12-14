@@ -3,6 +3,7 @@ package com.tibetsound.lab
 import android.app.Application
 import android.content.ClipData
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -141,11 +142,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _savedBowlEvent = MutableSharedFlow<SingingBowlEntity>(extraBufferCapacity = 1)
     val savedBowlEvent: SharedFlow<SingingBowlEntity> = _savedBowlEvent
 
+    private val _activePlayingWavPath = MutableStateFlow<String?>(null)
+    val activePlayingWavPath: StateFlow<String?> = _activePlayingWavPath
+
+    private val _isPlayingSetSequence = MutableStateFlow(false)
+    val isPlayingSetSequence: StateFlow<Boolean> = _isPlayingSetSequence
+
+    private val _playingSetBowlId = MutableStateFlow<Long?>(null)
+    val playingSetBowlId: StateFlow<Long?> = _playingSetBowlId
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage
 
     private var activeRecordingJob: Job? = null
     private var autoStopWatchJob: Job? = null
+    private var audioPlaybackJob: Job? = null
+    private var mediaPlayer: MediaPlayer? = null
     private var stoppedByAutoThreshold = false
     private var lastSessionDurationSec: Double = 30.0
 
@@ -204,6 +216,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val rAc = _rimmingSessionResult.value?.first
 
         val newP = pAc?.let {
+            val dur = it.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
             it to QualityScorer.evaluate(
                 acoustic = it,
                 diameterMm = diam,
@@ -213,10 +226,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 heightMm = height,
                 rimThicknessMm = rim,
                 strictness = strictness,
-                sessionDurationSec = sessionSec
+                sessionDurationSec = dur
             )
         }
         val newR = rAc?.let {
+            val dur = it.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
             it to QualityScorer.evaluate(
                 acoustic = it,
                 diameterMm = diam,
@@ -226,7 +240,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 heightMm = height,
                 rimThicknessMm = rim,
                 strictness = strictness,
-                sessionDurationSec = sessionSec
+                sessionDurationSec = dur
             )
         }
         _percussionSessionResult.value = newP
@@ -251,7 +265,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     heightMm = height,
                     rimThicknessMm = rim,
                     strictness = strictness,
-                    sessionDurationSec = sessionSec
+                    sessionDurationSec = currentAc.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
                 )
             }
             _latestQualityReport.value = matchingReport
@@ -497,7 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     heightMm = heightMm,
                     rimThicknessMm = rimThicknessMm,
                     strictness = strictness,
-                    sessionDurationSec = sessionSec
+                    sessionDurationSec = primary.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
                 )
                 _latestQualityReport.value = report
 
@@ -511,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         heightMm = heightMm,
                         rimThicknessMm = rimThicknessMm,
                         strictness = strictness,
-                        sessionDurationSec = sessionSec
+                        sessionDurationSec = it.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
                     )
                 }
                 val rRep = rim?.let {
@@ -524,7 +538,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         heightMm = heightMm,
                         rimThicknessMm = rimThicknessMm,
                         strictness = strictness,
-                        sessionDurationSec = sessionSec
+                        sessionDurationSec = it.durationSec.takeIf { d -> d > 0.0 } ?: sessionSec
                     )
                 }
                 if (perc != null && pRep != null) _percussionSessionResult.value = perc to pRep
@@ -741,10 +755,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedBowlForReport.value = bowl
         _editingBowlId.value = bowl.id
         val strictness = _evaluationStrictness.value
-        val sessionSec = lastSessionDurationSec
         val pAc = bowl.percussionAnalysis
         val rAc = bowl.rimmingAnalysis
         _percussionSessionResult.value = pAc?.let {
+            val dur = it.durationSec.takeIf { d -> d > 0.0 } ?: lastSessionDurationSec
             it to QualityScorer.evaluate(
                 acoustic = it,
                 diameterMm = bowl.diameterMm,
@@ -754,10 +768,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 heightMm = bowl.heightMm,
                 rimThicknessMm = bowl.rimThicknessMm,
                 strictness = strictness,
-                sessionDurationSec = sessionSec
+                sessionDurationSec = dur
             )
         }
         _rimmingSessionResult.value = rAc?.let {
+            val dur = it.durationSec.takeIf { d -> d > 0.0 } ?: lastSessionDurationSec
             it to QualityScorer.evaluate(
                 acoustic = it,
                 diameterMm = bowl.diameterMm,
@@ -767,7 +782,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 heightMm = bowl.heightMm,
                 rimThicknessMm = bowl.rimThicknessMm,
                 strictness = strictness,
-                sessionDurationSec = sessionSec
+                sessionDurationSec = dur
             )
         }
         if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
@@ -778,6 +793,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val primary = pAc ?: rAc
         _latestAnalysis.value = primary
         _latestQualityReport.value = primary?.let {
+            val dur = it.durationSec.takeIf { d -> d > 0.0 } ?: lastSessionDurationSec
             QualityScorer.evaluate(
                 acoustic = it,
                 diameterMm = bowl.diameterMm,
@@ -787,7 +803,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 heightMm = bowl.heightMm,
                 rimThicknessMm = bowl.rimThicknessMm,
                 strictness = strictness,
-                sessionDurationSec = sessionSec
+                sessionDurationSec = dur
             )
         } ?: bowl.qualityReport
     }
@@ -1155,6 +1171,134 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (e: Exception) {
             _statusMessage.value = "Impossibile aprire la condivisione: " + e.message
         }
+    }
+
+    fun togglePlayWav(wavPath: String?) {
+        if (wavPath.isNullOrBlank()) {
+            _statusMessage.value = "File audio WAV non disponibile per questa modalità."
+            return
+        }
+        val file = File(wavPath)
+        if (!file.exists() || file.length() <= 44L) {
+            _statusMessage.value = "Registrazione audio non trovata sul dispositivo."
+            return
+        }
+        if (_activePlayingWavPath.value == wavPath && !_isPlayingSetSequence.value) {
+            stopAudioPlayback()
+            return
+        }
+        stopAudioPlayback()
+        audioPlaybackJob = viewModelScope.launch(Dispatchers.Main) {
+            try {
+                _activePlayingWavPath.value = wavPath
+                val mp = MediaPlayer().apply {
+                    setDataSource(file.absolutePath)
+                    setOnCompletionListener {
+                        stopAudioPlayback()
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        stopAudioPlayback()
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                mediaPlayer = mp
+            } catch (e: Exception) {
+                stopAudioPlayback()
+                _statusMessage.value = "Impossibile riprodurre l'audio: " + e.message
+            }
+        }
+    }
+
+    fun togglePlayHarmonicSet(bowls: List<SingingBowlEntity>) {
+        if (_isPlayingSetSequence.value) {
+            stopAudioPlayback()
+            return
+        }
+        val ordered = bowls.sortedBy { b ->
+            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+        }
+        val playable = ordered.mapNotNull { b ->
+            val path = listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
+                .firstOrNull { p -> File(p).exists() && File(p).length() > 44L }
+            if (path != null) b to path else null
+        }
+        if (playable.isEmpty()) {
+            _statusMessage.value = "Nessuna registrazione audio disponibile per le campane del set."
+            return
+        }
+        stopAudioPlayback()
+        audioPlaybackJob = viewModelScope.launch(Dispatchers.Main) {
+            _isPlayingSetSequence.value = true
+            try {
+                for ((bowl, path) in playable) {
+                    if (!_isPlayingSetSequence.value) break
+                    _playingSetBowlId.value = bowl.id
+                    _activePlayingWavPath.value = path
+
+                    releaseMediaPlayerOnly()
+                    var completed = false
+                    val mp = MediaPlayer().apply {
+                        setDataSource(path)
+                        setOnCompletionListener {
+                            completed = true
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            completed = true
+                            true
+                        }
+                        prepare()
+                        start()
+                    }
+                    mediaPlayer = mp
+
+                    val maxAuditionMs = 5500L
+                    var waited = 0L
+                    while (_isPlayingSetSequence.value && !completed && waited < maxAuditionMs) {
+                        delay(150L)
+                        waited += 150L
+                    }
+                    releaseMediaPlayerOnly()
+                    if (_isPlayingSetSequence.value) {
+                        delay(250L)
+                    }
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore riproduzione sequenza set: " + e.message
+            } finally {
+                stopAudioPlayback()
+            }
+        }
+    }
+
+    fun stopAudioPlayback() {
+        audioPlaybackJob?.cancel()
+        audioPlaybackJob = null
+        releaseMediaPlayerOnly()
+        _activePlayingWavPath.value = null
+        _isPlayingSetSequence.value = false
+        _playingSetBowlId.value = null
+    }
+
+    private fun releaseMediaPlayerOnly() {
+        try {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) {
+                    mp.stop()
+                }
+                mp.reset()
+                mp.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            mediaPlayer = null
+        }
+    }
+
+    override fun onCleared() {
+        stopAudioPlayback()
+        super.onCleared()
     }
 
     fun clearMessage() {
