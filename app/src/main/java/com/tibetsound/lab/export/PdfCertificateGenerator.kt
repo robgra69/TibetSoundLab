@@ -13,6 +13,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.media.ExifInterface
 import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
+import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.AudioAnalyzerEngine
@@ -927,8 +929,10 @@ object PdfCertificateGenerator {
         val sArm = ((((report?.modalRichnessScore ?: 75) * 0.55) + ((primary?.modalConsonanceIndex ?: 75.0) * 0.45)) / 10.0).coerceIn(0.0, 10.0)
         val sProf = ((primary?.soundDepthIndex ?: 50.0) / 10.0).coerceIn(0.0, 10.0)
         val sPot = if (primary != null) {
-            (((primary.harmonicToNoiseRatioDb.coerceIn(5.0, 42.0) / 42.0) * 6.5) +
-                ((primary.sustainRt60Sec.coerceIn(4.0, 45.0) / 45.0) * 3.5)).coerceIn(0.0, 10.0)
+            QualityScorer.computeSoundPowerOutOfTen(
+                acoustic = primary,
+                strictness = report?.strictnessLevel ?: EvaluationStrictness.PROFESSIONAL
+            )
         } else 5.0
 
         val bars = listOf(
