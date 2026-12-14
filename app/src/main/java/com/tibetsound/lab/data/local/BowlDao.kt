@@ -34,8 +34,17 @@ interface BowlDao {
     suspend fun deleteBowl(bowl: SingingBowlEntity)
 }
 
-@Database(entities = [SingingBowlEntity::class], version = 2, exportSchema = false)
+@Database(entities = [SingingBowlEntity::class], version = 2, exportSchema = true)
 @TypeConverters(BowlTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bowlDao(): BowlDao
+
+    companion object {
+        /**
+         * Migrazioni esplicite. Quando si aumenta `version` NON usare la distruzione dei dati:
+         * aggiungere qui una Migration(vecchia, nuova) con gli ALTER TABLE necessari
+         * (gli schemi esportati sono in app/schemas/).
+         */
+        val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf()
+    }
 }
