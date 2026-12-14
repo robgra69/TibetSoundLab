@@ -82,6 +82,27 @@ data class FiveAxisProfile(
 )
 
 @Serializable
+data class BioacousticProfile(
+    val timbreWarmthScore: Int = -1,
+    val warmthCategory: String = "Equilibrato",
+    val somaticVibrationScore: Int = -1,
+    val vibrationTier: String = "Moderata",
+    val tissueResonanceScore: Int = -1,
+    val soundPenetrationScore: Int = -1,
+    val penetrationTier: String = "Moderata",
+    val modalFocusScore: Int = 60,
+    val boneConductionScore: Int = 55,
+    val warmthDescription: String = "Equilibrio timbrico bilanciato tra fondamentale e sovratoni armonici.",
+    val vibrationDescription: String = "Trasmissione vibrazionale regolare e percepibile al contatto.",
+    val penetrationDescription: String = "Buona definizione spettrale e proiezione acustica nello spazio.",
+    val technicalVerdictShort: String = "Strumento acusticamente equilibrato con buona risposta modale.",
+    val diagnosticSummary: String = "Decadimento regolare e emissione armonica coerente lungo la coda sonora.",
+    val mainCharacteristic: String = "Bilanciamento tra corpo medio-grave e chiarezza dei parziali.",
+    val recommendedUse: String = "Meditazione, pratica personale e sessioni di armonizzazione sonora.",
+    val therapeuticTags: List<String> = listOf("Armonizzazione", "Meditazione", "Sound Healing")
+)
+
+@Serializable
 data class QualityReport(
     val strictnessLevel: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL,
     val totalScore: Int,
@@ -92,7 +113,9 @@ data class QualityReport(
     val pitchStabilityScore: Int,
     val qualityTier: String,
     val aspectEvaluations: List<AspectEvaluation>,
-    val fullDiagnosisItalian: String
+    val fullDiagnosisItalian: String,
+    val timbralPurityScore: Int = 75,
+    val bioacousticProfile: BioacousticProfile = BioacousticProfile()
 )
 
 @Serializable
@@ -198,6 +221,179 @@ object QualityScorer {
         return FiveAxisProfile(stab, sust, arm, depth, power)
     }
 
+    fun computeBioacousticProfile(
+        acoustic: AcousticAnalysisResult,
+        diameterMm: Double = 210.0,
+        weightGrams: Double = 1100.0,
+        totalScore: Int = 75,
+        tier: String = "Qualità Professionale Superiore"
+    ): BioacousticProfile {
+        val f0 = maxOf(acoustic.fundamentalHz, 35.0)
+        val subPct = acoustic.bandBalance.subWarmthPercent.coerceIn(0.0, 100.0)
+        val bodyPct = acoustic.bandBalance.bodyMidPercent.coerceIn(0.0, 100.0)
+        val shimmerPct = acoustic.bandBalance.shimmerHighPercent.coerceIn(0.0, 100.0)
+
+        // 1. CALORE TIMBRICO (0 = Freddo/Metallico, 100 = Caldo/Vellutato)
+        val warmBandEnergy = (subPct + bodyPct * 0.72).coerceIn(0.0, 100.0)
+        val consonanceFactor = acoustic.modalConsonanceIndex.coerceIn(0.0, 100.0)
+        val selSustainFactor = (((acoustic.selectiveSustainRatio - 0.75) / 0.65) * 100.0).coerceIn(10.0, 100.0)
+        val centroidFactor = (100.0 - ((acoustic.spectralCentroidHz - 140.0) / 9.5)).coerceIn(8.0, 100.0)
+
+        var warmthRaw = (warmBandEnergy * 0.38) +
+            (consonanceFactor * 0.26) +
+            (selSustainFactor * 0.20) +
+            (centroidFactor * 0.16)
+
+        if (acoustic.hasMetallicBuzzOrCrack) warmthRaw -= 16.0
+        if (shimmerPct > 45.0) warmthRaw -= ((shimmerPct - 45.0) * 0.45).coerceAtMost(14.0)
+
+        val warmthScore = warmthRaw.roundToInt().coerceIn(8, 99)
+        val warmthCat = when {
+            warmthScore < 38 -> "Freddo • Metallico"
+            warmthScore in 38..64 -> "Equilibrato • Armonico"
+            warmthScore in 65..78 -> "Caldo • Avvolgente"
+            else -> "Caldo • Vellutato"
+        }
+
+        // 2. VIBRAZIONE SOMATICA (trasmissione fisica al corpo: fascia Pacini/Meissner 40–250 Hz + massa/inerzia)
+        val freqSomaticFactor = when {
+            f0 <= 110.0 -> 96.0
+            f0 <= 165.0 -> 96.0 - ((f0 - 110.0) / 55.0) * 14.0
+            f0 <= 250.0 -> 82.0 - ((f0 - 165.0) / 85.0) * 24.0
+            f0 <= 400.0 -> 58.0 - ((f0 - 250.0) / 150.0) * 26.0
+            else -> (32.0 - ((f0 - 400.0) / 250.0) * 14.0).coerceAtLeast(14.0)
+        }
+        val subEnergyFactor = ((subPct / 52.0) * 100.0).coerceIn(12.0, 100.0)
+        val beatPulseFactor = if (acoustic.beatModulationDepthPercent >= 6.0 && acoustic.beatFrequencyHz in 0.3..6.5) {
+            (55.0 + (acoustic.beatModulationDepthPercent * 0.35) + (acoustic.beatPhaseCoherence * 15.0))
+                .coerceIn(45.0, 99.0)
+        } else {
+            48.0
+        }
+        val massInertiaFactor = (((weightGrams / 2200.0) * 65.0) + ((diameterMm / 300.0) * 35.0))
+            .coerceIn(25.0, 100.0)
+
+        val somaticRaw = (freqSomaticFactor * 0.38) +
+            (subEnergyFactor * 0.30) +
+            (beatPulseFactor * 0.18) +
+            (massInertiaFactor * 0.14)
+        val somaticScore = somaticRaw.roundToInt().coerceIn(15, 99)
+        val tissueResonance = ((freqSomaticFactor * 0.55) + (subEnergyFactor * 0.45)).roundToInt().coerceIn(18, 99)
+        val vibTier = when {
+            somaticScore >= 85 -> "Intensa"
+            somaticScore >= 70 -> "Elevata"
+            somaticScore >= 52 -> "Moderata"
+            else -> "Lieve"
+        }
+
+        // 3. PENETRAZIONE DEL SUONO (proiezione spaziale + conduzione ossea a bassa impedenza)
+        val flatness = acoustic.spectralFlatness.coerceIn(0.0, 1.0)
+        val modalFocus = ((1.0 - (flatness / 0.18).coerceIn(0.0, 1.0)) * 100.0).roundToInt().coerceIn(15, 99)
+        val hnrFactor = (((acoustic.harmonicToNoiseRatioDb - 8.0) / 24.0) * 100.0).coerceIn(15.0, 100.0)
+        val persistenceFactor = ((maxOf(acoustic.sustainT20Sec, 0.5) / 22.0) * 100.0).coerceIn(15.0, 100.0)
+        val boneConduction = ((acoustic.soundDepthIndex * 0.62) + (hnrFactor * 0.38)).roundToInt().coerceIn(18, 99)
+
+        val penetrationRaw = (hnrFactor * 0.38) +
+            (modalFocus * 0.28) +
+            (persistenceFactor * 0.22) +
+            (boneConduction * 0.12)
+        val penetrationScore = penetrationRaw.roundToInt().coerceIn(18, 99)
+        val penTier = when {
+            penetrationScore >= 85 -> "Profonda"
+            penetrationScore >= 70 -> "Elevata"
+            penetrationScore >= 52 -> "Moderata"
+            else -> "Circoscritta"
+        }
+
+        val warmthDesc = when {
+            warmthScore >= 78 ->
+                "Timbro caldo e vellutato: risonanza morbida e avvolgente, priva di asprezze metalliche. Gli armonici acuti sfumano lasciando vibrare il cuore profondo."
+            warmthScore >= 60 ->
+                "Timbro armonioso e ben bilanciato, con fusione naturale tra il calore della fondamentale e la luminosità dei sovratoni."
+            warmthScore >= 40 ->
+                "Timbro chiaro ed equilibrato, con presenza definita sia nel registro fondamentale sia negli armonici superiori."
+            else ->
+                "Timbro brillante e cristallino con forte proiezione degli armonici acuti e attacco metallico netto."
+        }
+
+        val vibDesc = when {
+            somaticScore >= 80 ->
+                "Forte emissione fisica palpabile, ideale per contatto diretto sul corpo, massaggio sonoro e radicamento profondo."
+            somaticScore >= 62 ->
+                "Buona trasmissione vibrazionale percepibile sul palmo e nei trattamenti ravvicinati su fasce e articolazioni."
+            else ->
+                "Vibrazione delicata e leggera, più orientata all'ascolto spaziale e alla stimolazione sottile."
+        }
+
+        val penDesc = when {
+            penetrationScore >= 80 ->
+                "Suono ad alta direzionalità e persistenza: penetra in profondità nello spazio e nei tessuti con ottima conduzione."
+            penetrationScore >= 62 ->
+                "Proiezione stabile e ben focalizzata nell'ambiente, capace di mantenere chiarezza lungo tutta la coda sonora."
+            else ->
+                "Proiezione raccolta e intima, indicata per ambienti silenziosi e ascolto ravvicinato."
+        }
+
+        val tags = buildList {
+            if (somaticScore >= 75) add("Radicamento Corporeo")
+            if (somaticScore >= 70) add("Trattamento Fasciale")
+            if (acoustic.beatFrequencyHz in 0.5..4.5 && acoustic.beatModulationDepthPercent >= 10.0) {
+                add("Stati Theta & Rilassamento")
+            }
+            if (warmthScore >= 70) add("Timbro Storico / Caldo")
+            if (penetrationScore >= 75) add("Bagno Sonoro & Spazio")
+            add("Sound Healing")
+        }.distinct().take(4)
+
+        val verdictShort = buildString {
+            append("Esemplare di caratura $tier ($totalScore/100). ")
+            append(
+                if (warmthScore >= 72) "Strumento dal timbro caldo e consonante, privo di risonanze metalliche parassite."
+                else "Strumento dalla risposta modale ben definita e intonazione controllata."
+            )
+        }
+
+        val diagSummary = "Decadimento regolare con Schroeder EDT di ${fmt1(acoustic.schroederEdtSec)} s e persistenza RT60 di " +
+            "${fmt1(acoustic.sustainRt60Sec)} s. La fondamentale Hum (${fmt1(acoustic.fundamentalHz)} Hz) " +
+            if (acoustic.beatModulationDepthPercent >= 8.0) {
+                "produce un battimento naturale Wha-Wha a ${fmt2(acoustic.beatFrequencyHz)} Hz, stabile per tutta la durata del sustain."
+            } else {
+                "mantiene un'emissione lineare e centrata entro ±${fmt1(acoustic.fundamentalStabilityCents)} cents."
+            }
+
+        val mainChar = "Timbro ${warmthCat.lowercase(Locale.ITALY)} ($warmthScore/100) abbinato a una Vibrazione Somatica " +
+            "${vibTier.lowercase(Locale.ITALY)} ($somaticScore/100) e Penetrazione Sonora ${penTier.lowercase(Locale.ITALY)} ($penetrationScore/100)."
+
+        val recUse = when {
+            somaticScore >= 78 && warmthScore >= 72 ->
+                "Ideale per Sound Healing professionale, massaggio sonoro corporeo (addome, colonna e fasce), terapia vibroacustica profonda e meditazione."
+            penetrationScore >= 78 ->
+                "Indicata per bagni sonori di gruppo, armonizzazione di ambienti, apertura/chiusura di sessioni meditative e concerti."
+            else ->
+                "Consigliata per meditazione individuale, mindfulness, riequilibrio energetico e pratica quotidiana."
+        }
+
+        return BioacousticProfile(
+            timbreWarmthScore = warmthScore,
+            warmthCategory = warmthCat,
+            somaticVibrationScore = somaticScore,
+            vibrationTier = vibTier,
+            tissueResonanceScore = tissueResonance,
+            soundPenetrationScore = penetrationScore,
+            penetrationTier = penTier,
+            modalFocusScore = modalFocus,
+            boneConductionScore = boneConduction,
+            warmthDescription = warmthDesc,
+            vibrationDescription = vibDesc,
+            penetrationDescription = penDesc,
+            technicalVerdictShort = verdictShort,
+            diagnosticSummary = diagSummary,
+            mainCharacteristic = mainChar,
+            recommendedUse = recUse,
+            therapeuticTags = tags
+        )
+    }
+
     private fun evaluateTimbralPurity(
         acoustic: AcousticAnalysisResult,
         strictness: EvaluationStrictness
@@ -298,6 +494,11 @@ object QualityScorer {
         val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
         val modeFactor = if (isRimming) 0.78 else 1.0
 
+        // Normalizzazione organologica leggera in base a diametro/massa (1.0 sullo standard 210mm / 1100g)
+        val diamNorm = (diameterMm / 210.0).coerceIn(0.65, 1.45)
+        val massNorm = (weightGrams / 1100.0).coerceIn(0.55, 1.80)
+        val sizeSustainFactor = ((diamNorm * 0.65) + (massNorm * 0.35)).coerceIn(0.75, 1.30)
+
         val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
         val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.85)
         val effectiveSessionSec = (sessionDurationSec ?: maxOf(acoustic.durationSec, measuredT20, 20.0))
@@ -305,9 +506,9 @@ object QualityScorer {
 
         // 1. DURATA / SUSTAIN
         val decayRateDbPerSec = 20.0 / measuredT20
-        val normalizedDurationSec = estimatedTotalSec / (strictness.sustainTargetMultiplier * modeFactor)
+        val normalizedDurationSec = estimatedTotalSec / (strictness.sustainTargetMultiplier * modeFactor * sizeSustainFactor)
         val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
-        val decayRateScore = computeDecayRateScore(decayRateDbPerSec / modeFactor, strictness)
+        val decayRateScore = computeDecayRateScore((decayRateDbPerSec / modeFactor) * sizeSustainFactor, strictness)
 
         val f0 = maxOf(acoustic.fundamentalHz, 40.0)
         val qFactor = 27.3 * f0 * (measuredT20 / 20.0)
@@ -418,7 +619,14 @@ object QualityScorer {
         // 5. PUREZZA TIMBRICA, PROFONDITÀ E POTENZA
         val (purityScore, purityComment) = evaluateTimbralPurity(acoustic, strictness)
         val powerScore = computeSoundPowerScore(acoustic, strictness)
-        val depthScore = acoustic.soundDepthIndex.roundToInt().coerceIn(20, 99)
+        // Normalizzazione organologica della profondità in base a diametro/massa della campana
+        val sizeDepthOffset = when {
+            diameterMm <= 145.0 || weightGrams <= 550.0 -> 8.0
+            diameterMm <= 175.0 || weightGrams <= 800.0 -> 4.0
+            diameterMm >= 260.0 || weightGrams >= 1800.0 -> -3.0
+            else -> 0.0
+        }
+        val depthScore = (acoustic.soundDepthIndex + sizeDepthOffset).roundToInt().coerceIn(20, 99)
 
         // 6. PUNTEGGIO ACUSTICO GLOBALE (90% acustica reale, 10% manifattura)
         val sustainWeight = when (strictness) {
@@ -445,8 +653,9 @@ object QualityScorer {
                 beatScore * beatWeight
             ).roundToInt().coerceIn(20, 100)
 
-        val craftRaw = 48 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
-            (if (rimThicknessMm >= 3.0) 6 else 2)
+        val aspectBonus = if (heightMm > 0.0 && diameterMm > 0.0 && (heightMm / diameterMm) in 0.35..0.60) 1 else 0
+        val craftRaw = 47 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
+            (if (rimThicknessMm >= 3.0) 6 else 2) + aspectBonus
         val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
 
         val totalScore = (acousticSubScore * 0.90 + craftsmanshipSubScore * 0.10)
@@ -461,13 +670,20 @@ object QualityScorer {
             else -> "Livello Base / Didattico"
         }
 
+        val bioacoustic = computeBioacousticProfile(
+            acoustic = acoustic,
+            diameterMm = diameterMm,
+            weightGrams = weightGrams,
+            totalScore = totalScore,
+            tier = tier
+        )
+
         val ratioF1 = if (acoustic.secondaryHz > 0.0) {
             " (rapporto F1/F0 = ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)"
         } else {
             ""
         }
 
-        // Esaltazione dei pregi rilevati (in particolare punti 3 Armonici + 4 Profondità = calore e bellezza timbrica)
         val highlights = mutableListOf<String>()
         if (modalRichnessScore >= 78 && depthScore >= 68) {
             highlights.add("straordinario calore armonico e ricchezza timbrica tipica delle migliori campane antiche")
@@ -577,10 +793,12 @@ object QualityScorer {
                 append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz ")
                 append("(rapporto ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x). ")
             }
+            append("Calore Timbrico ${bioacoustic.timbreWarmthScore}/100 (${bioacoustic.warmthCategory}), ")
+            append("Vibrazione Somatica ${bioacoustic.somaticVibrationScore}/100 (${bioacoustic.vibrationTier}), ")
+            append("Penetrazione Sonora ${bioacoustic.soundPenetrationScore}/100 (${bioacoustic.penetrationTier}). ")
             append("Su una sessione di ${fmt0(effectiveSessionSec)} s (decadimento ${fmt2(decayRateDbPerSec)} dB/s, ")
             append("T20 = ${fmt1(measuredT20)} s, RT60 = ${fmt0(estimatedTotalSec)} s), ")
-            append("il Fattore Q misura ${fmt0(qFactor)}, la Profondità ${depthScore}/100, ")
-            append("la Potenza ${fmt1(powerScore / 10.0)}/10 e l'HNR ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
+            append("il Fattore Q misura ${fmt0(qFactor)} e l'HNR ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
         }
 
         return QualityReport(
@@ -593,7 +811,9 @@ object QualityScorer {
             pitchStabilityScore = pitchStabilityScore,
             qualityTier = tier,
             aspectEvaluations = aspects,
-            fullDiagnosisItalian = diagnosis
+            fullDiagnosisItalian = diagnosis,
+            timbralPurityScore = purityScore,
+            bioacousticProfile = bioacoustic
         )
     }
 
