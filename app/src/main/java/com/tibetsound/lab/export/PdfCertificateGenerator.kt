@@ -1337,36 +1337,73 @@ object PdfCertificateGenerator {
         ac: AcousticAnalysisResult,
         borderPaint: Paint
     ) {
-        canvas.drawRect(left, top, left + width, top + height, Paint().apply { color = Color.WHITE })
-        canvas.drawRect(left, top, left + width, top + height, borderPaint)
+        val cardRect = RectF(left, top, left + width, top + height)
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint().apply { color = Color.WHITE })
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderPaint.color
+            strokeWidth = 0.8f
+            style = Paint.Style.STROKE
+        })
 
         val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorTextDark
-            textSize = 6.0f
+            color = ColorObsidian
+            textSize = 6.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
         }
-        val aPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorTextMuted
-            textSize = 5.5f
-        }
-        canvas.drawText("SPETTRO FFT (Log: 40–1200 Hz)", left + 4f, top + 7.2f, tPaint)
+        canvas.drawText("SPETTRO FFT (Log: 40–1200 Hz)", left + width / 2f, top + 8.5f, tPaint)
 
-        val pLeft = left + 4f
-        val pRight = left + width - 4f
-        val pTop = top + 10f
-        val pBottom = top + height - 8f
+        val pLeft = left + 16.5f
+        val pRight = left + width - 5.5f
+        val pTop = top + 13.5f
+        val pBottom = top + height - 10.5f
         val pW = (pRight - pLeft).coerceAtLeast(10f)
         val pH = (pBottom - pTop).coerceAtLeast(8f)
 
-        val pts = ac.spectrumDisplayPoints.ifEmpty { ac.optimalSnapshot.spectrumPoints }
-        val viewLogMin = ln(40.0)
+        val yAxisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 4.9f
+            textAlign = Paint.Align.RIGHT
+        }
+        val gridMajor = Paint().apply {
+            color = Color.rgb(224, 228, 232)
+            strokeWidth = 0.5f
+        }
+        val gridMinor = Paint().apply {
+            color = Color.rgb(238, 241, 244)
+            strokeWidth = 0.4f
+        }
+        for (yVal in listOf(0, 20, 40, 60, 80)) {
+            val gy = pBottom - (yVal / 80f) * pH
+            canvas.drawLine(pLeft, gy, pRight, gy, gridMajor)
+            canvas.drawText("$yVal", pLeft - 2.5f, gy + 1.7f, yAxisPaint)
+        }
+
+        val viewLogMin = ln(35.0)
         val viewLogMax = ln(1200.0)
         val srcLogMin = ln(35.0)
         val srcLogMax = ln(6500.0)
+        val majorFreqs = setOf(40.0, 200.0, 500.0, 1000.0)
+        val minorFreqs = listOf(40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 150.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0)
+        val xAxisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 5.0f
+            textAlign = Paint.Align.CENTER
+        }
+        for (mf in minorFreqs) {
+            val gx = pLeft + (((ln(mf) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
+            val isMaj = mf in majorFreqs
+            canvas.drawLine(gx, pTop, gx, pBottom, if (isMaj) gridMajor else gridMinor)
+            if (isMaj) {
+                canvas.drawText(fmt0(mf), gx, top + height - 2.5f, xAxisPaint)
+            }
+        }
 
+        val pts = ac.spectrumDisplayPoints.ifEmpty { ac.optimalSnapshot.spectrumPoints }
+        val curveColor = Color.rgb(29, 63, 92)
         if (pts.size >= 2) {
             val path = Path()
-            val samples = 100
+            val samples = 130
             for (i in 0 until samples) {
                 val t = i.toDouble() / (samples - 1)
                 val freq = exp(viewLogMin + (viewLogMax - viewLogMin) * t)
@@ -1375,82 +1412,39 @@ object PdfCertificateGenerator {
                 val i0 = exactIdx.toInt().coerceIn(0, pts.size - 2)
                 val frac = (exactIdx - i0).toFloat()
                 val amp = (pts[i0] * (1f - frac) + pts[i0 + 1] * frac).coerceIn(0f, 1f)
+                val yScaled = (amp * 76f).coerceIn(0f, 78f)
                 val x = pLeft + (t * pW).toFloat()
-                val y = pBottom - amp * pH * 0.9f
+                val y = pBottom - (yScaled / 80f) * pH
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ColorObsidian
-                strokeWidth = 1.0f
+                color = curveColor
+                strokeWidth = 1.3f
                 style = Paint.Style.STROKE
             })
         }
 
-        if (ac.fundamentalHz in 40.0..1200.0) {
-            val fx = pLeft + (((ln(ac.fundamentalHz) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
-            canvas.drawLine(fx, pTop, fx, pBottom, Paint().apply {
-                color = ColorTeal
-                strokeWidth = 0.8f
-                pathEffect = DashPathEffect(floatArrayOf(3f, 2f), 0f)
-            })
-            canvas.drawText("F0 (${fmt1(ac.fundamentalHz)})", (fx + 2f).coerceAtMost(pRight - 34f), pTop + 6f, aPaint)
-        }
-        if (ac.secondaryHz in 40.0..1200.0) {
-            val f1x = pLeft + (((ln(ac.secondaryHz) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
-            canvas.drawLine(f1x, pTop + 7f, f1x, pBottom, Paint().apply {
-                color = Color.rgb(46, 125, 92)
-                strokeWidth = 0.7f
-                pathEffect = DashPathEffect(floatArrayOf(2f, 2f), 0f)
-            })
-            canvas.drawText("F1 (${fmt1(ac.secondaryHz)})", (f1x + 2f).coerceAtMost(pRight - 34f), pTop + 13f, aPaint)
-        }
-        canvas.drawText("40", pLeft, top + height - 1.5f, aPaint)
-        canvas.drawText("100", pLeft + pW * 0.25f, top + height - 1.5f, aPaint)
-        canvas.drawText("200", pLeft + pW * 0.48f, top + height - 1.5f, aPaint)
-        canvas.drawText("500", pLeft + pW * 0.75f, top + height - 1.5f, aPaint)
-        canvas.drawText("1200", pRight - 16f, top + height - 1.5f, aPaint)
-    }
-
-    private fun drawMiniDecayBox(
-        canvas: Canvas,
-        left: Float,
-        top: Float,
-        width: Float,
-        height: Float,
-        ac: AcousticAnalysisResult,
-        borderPaint: Paint
-    ) {
-        canvas.drawRect(left, top, left + width, top + height, Paint().apply { color = Color.WHITE })
-        canvas.drawRect(left, top, left + width, top + height, borderPaint)
-
-        val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorTextDark
-            textSize = 6.0f
+        val peakLblPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 5.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.LEFT
         }
-        canvas.drawText("CURVA SUSTAIN (dB / SCHROEDER)", left + 4f, top + 7.2f, tPaint)
-
-        val pLeft = left + 4f
-        val pRight = left + width - 4f
-        val pTop = top + 10f
-        val pBottom = top + height - 3f
-        val pW = (pRight - pLeft).coerceAtLeast(10f)
-        val pH = (pBottom - pTop).coerceAtLeast(8f)
-
-        val sch = ac.optimalSnapshot.schroederCurveDb
-        if (sch.size >= 2) {
-            val path = Path()
-            for (i in sch.indices) {
-                val x = pLeft + pW * i / (sch.size - 1)
-                val norm = ((sch[i].coerceIn(-70f, 0f) + 70f) / 70f)
-                val y = pBottom - norm * pH
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ColorWarmAmber
-                strokeWidth = 1.2f
-                style = Paint.Style.STROKE
+        if (ac.fundamentalHz in 35.0..1200.0) {
+            val fx = pLeft + (((ln(ac.fundamentalHz) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
+            val fy = pTop + pH * 0.22f
+            canvas.drawLine(fx, fy, fx, pBottom, Paint().apply {
+                color = curveColor
+                strokeWidth = 0.8f
             })
+            canvas.drawCircle(fx, fy, 1.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = curveColor })
+            canvas.drawText("F0 (${fmt1(ac.fundamentalHz)} Hz)", (fx + 2.5f).coerceAtMost(pRight - 40f), fy - 2.5f, peakLblPaint)
+        }
+        if (ac.secondaryHz in 35.0..1200.0) {
+            val f1x = pLeft + (((ln(ac.secondaryHz) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
+            val f1y = pTop + pH * 0.42f
+            canvas.drawCircle(f1x, f1y, 1.7f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = curveColor })
+            canvas.drawText("F1 (${fmt1(ac.secondaryHz)} Hz)", (f1x - 16f).coerceIn(pLeft + 2f, pRight - 42f), f1y - 3.0f, peakLblPaint)
         }
     }
 
@@ -1463,44 +1457,193 @@ object PdfCertificateGenerator {
         waveform: List<Float>,
         borderPaint: Paint
     ) {
-        canvas.drawRect(left, top, left + width, top + height, Paint().apply { color = Color.WHITE })
-        canvas.drawRect(left, top, left + width, top + height, borderPaint)
+        val cardRect = RectF(left, top, left + width, top + height)
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint().apply { color = Color.WHITE })
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderPaint.color
+            strokeWidth = 0.8f
+            style = Paint.Style.STROKE
+        })
 
         val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorTextDark
-            textSize = 6.0f
+            color = ColorObsidian
+            textSize = 6.2f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("FORMA D'ONDA (3 CICLI LOCKED)", left + 4f, top + 7.2f, tPaint)
+        canvas.drawText("FORMA D'ONDA (3 CICLI LOCKED)", left + width / 2f, top + 8.5f, tPaint)
 
-        val pLeft = left + 4f
-        val pRight = left + width - 4f
-        val pTop = top + 10f
-        val pBottom = top + height - 3f
+        val pLeft = left + 8f
+        val pRight = left + width - 8f
+        val pTop = top + 13.5f
+        val pBottom = top + height - 10.5f
         val midY = (pTop + pBottom) / 2f
         val halfH = (pBottom - pTop) / 2f
+        val w = (pRight - pLeft).coerceAtLeast(10f)
 
+        val gridMajor = Paint().apply {
+            color = Color.rgb(224, 228, 232)
+            strokeWidth = 0.5f
+        }
+        val gridMinor = Paint().apply {
+            color = Color.rgb(238, 241, 244)
+            strokeWidth = 0.45f
+        }
+        for (frac in listOf(0.15f, 0.35f, 0.7f, 0.9f)) {
+            val gy = pTop + (pBottom - pTop) * frac
+            canvas.drawLine(pLeft, gy, pRight, gy, gridMajor)
+        }
+        for (sIdx in 1..5) {
+            val gx = pLeft + w * (sIdx / 6f)
+            canvas.drawLine(gx, pTop, gx, pBottom, gridMinor)
+        }
         canvas.drawLine(pLeft, midY, pRight, midY, Paint().apply {
-            color = Color.rgb(215, 222, 230)
-            strokeWidth = 0.6f
+            color = Color.rgb(156, 164, 172)
+            strokeWidth = 0.75f
         })
 
         if (waveform.size >= 2) {
             val path = Path()
-            val w = (pRight - pLeft).coerceAtLeast(10f)
             for (i in waveform.indices) {
                 val x = pLeft + w * i / (waveform.size - 1)
-                val y = midY - (waveform[i].coerceIn(-1f, 1f) * halfH * 0.85f)
+                val y = midY - (waveform[i].coerceIn(-1f, 1f) * halfH * 0.86f)
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = ColorTeal
-                strokeWidth = 1.1f
+                color = Color.rgb(29, 63, 92)
+                strokeWidth = 1.4f
                 style = Paint.Style.STROKE
             })
         }
+
+        val timeTicks = listOf("0", "0.05", "0.1", "0.15", "0.2", "0.25", "0.3")
+        val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 5.0f
+            textAlign = Paint.Align.CENTER
+        }
+        timeTicks.forEachIndexed { idx, lbl ->
+            val tx = pLeft + w * (idx.toFloat() / (timeTicks.size - 1))
+            timePaint.textAlign = when (idx) {
+                0 -> Paint.Align.LEFT
+                timeTicks.lastIndex -> Paint.Align.RIGHT
+                else -> Paint.Align.CENTER
+            }
+            canvas.drawText(lbl, tx, top + height - 2.5f, timePaint)
+        }
     }
 
+    private fun drawMiniDecayBox(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        ac: AcousticAnalysisResult,
+        borderPaint: Paint
+    ) {
+        val cardRect = RectF(left, top, left + width, top + height)
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint().apply { color = Color.WHITE })
+        canvas.drawRoundRect(cardRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = borderPaint.color
+            strokeWidth = 0.8f
+            style = Paint.Style.STROKE
+        })
+
+        val tPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 6.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("CURVA SUSTAIN (dB / SCHROEDER)", left + width / 2f, top + 8.5f, tPaint)
+
+        val pLeft = left + 20.5f
+        val pRight = left + width - 7.5f
+        val pTop = top + 13.5f
+        val pBottom = top + height - 10.5f
+        val pW = (pRight - pLeft).coerceAtLeast(10f)
+        val pH = (pBottom - pTop).coerceAtLeast(8f)
+
+        val dbAxisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 4.6f
+            textAlign = Paint.Align.RIGHT
+        }
+        val gridMajor = Paint().apply {
+            color = Color.rgb(224, 228, 232)
+            strokeWidth = 0.5f
+        }
+        val gridMinor = Paint().apply {
+            color = Color.rgb(238, 241, 244)
+            strokeWidth = 0.4f
+        }
+        for (dbVal in 0 downTo -70 step 10) {
+            val gy = pTop + ((-dbVal) / 70f) * pH
+            canvas.drawLine(pLeft, gy, pRight, gy, if (dbVal % 20 == 0) gridMajor else gridMinor)
+            canvas.drawText("$dbVal dB", pLeft - 2.5f, gy + 1.6f, dbAxisPaint)
+        }
+        for (pIdx in 1..4) {
+            val gx = pLeft + pW * (pIdx / 5f)
+            canvas.drawLine(gx, pTop, gx, pBottom, gridMinor)
+        }
+
+        val sch = ac.optimalSnapshot.schroederCurveDb
+        if (sch.size >= 2) {
+            val path = Path()
+            for (i in sch.indices) {
+                val x = pLeft + pW * i / (sch.size - 1)
+                val norm = ((sch[i].coerceIn(-70f, 0f) + 70f) / 70f)
+                val y = pBottom - norm * pH
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(29, 63, 92)
+                strokeWidth = 1.4f
+                style = Paint.Style.STROKE
+            })
+        }
+
+        // Valori rilevati dall'analisi tecnica integrati dentro il grafico Sustain
+        val infoTxt = "T20: ${fmt1(ac.sustainT20Sec)}s • RT60: ${fmt1(ac.sustainRt60Sec)}s • EDT: ${fmt1(ac.schroederEdtSec)}s"
+        val pInfo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 5.1f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val bw = (pInfo.measureText(infoTxt) + 7f).coerceAtMost(pW - 4f)
+        val bx1 = pLeft + 2f
+        val bx2 = (bx1 + bw).coerceAtMost(pRight - 2f)
+        val by2 = pBottom - 2f
+        val by1 = (by2 - 10.0f).coerceAtLeast(pTop + 2f)
+        val badgeRect = RectF(bx1, by1, bx2, by2)
+        canvas.drawRoundRect(badgeRect, 2.5f, 2.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(250, 247, 239)
+        })
+        canvas.drawRoundRect(badgeRect, 2.5f, 2.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorGold
+            strokeWidth = 0.6f
+            style = Paint.Style.STROKE
+        })
+        canvas.drawText(truncate(infoTxt, badgeRect.width() - 4f, pInfo), badgeRect.centerX(), by1 + 7.2f, pInfo)
+
+        val pctTicks = listOf("0%", "20%", "40%", "60%", "80%", "100%")
+        val pctPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 4.9f
+            textAlign = Paint.Align.CENTER
+        }
+        pctTicks.forEachIndexed { idx, lbl ->
+            val px = pLeft + pW * (idx.toFloat() / (pctTicks.size - 1))
+            pctPaint.textAlign = when (idx) {
+                0 -> Paint.Align.LEFT
+                pctTicks.lastIndex -> Paint.Align.RIGHT
+                else -> Paint.Align.CENTER
+            }
+            canvas.drawText(lbl, px, top + height - 2.5f, pctPaint)
+        }
+    }
 
     /**
      * 1C. REPORT BIOACUSTICO & TIMBRICO CON GRAFICO RADAR (A4 Verticale: 595 x 842 pt)
@@ -1567,13 +1710,14 @@ object PdfCertificateGenerator {
         }
         val pMetaBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextDark
-            textSize = 7.3f
+            textSize = 8.4f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val pMetaMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextMuted
-            textSize = 6.7f
+            textSize = 7.0f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val pSecTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1620,14 +1764,14 @@ object PdfCertificateGenerator {
         )
         curY += headerH
 
-        // Barra metadata strumento
-        val metaH = 24f
+        // Barra metadata strumento (dati campana ben leggibili)
+        val metaH = 26f
         canvas.drawRect(margin, curY, pageWidth - margin, curY + metaH, paintMetaBg)
         canvas.drawLine(margin, curY + metaH, pageWidth - margin, curY + metaH, paintBorder)
         val metaLine1 = "Esemplare: ${bowl.name} (${bowl.bowlTypology.label} ${bowl.ageCategory.label})  |  Perito: Roberto Grasso  |  Data Analisi: $dateStr"
         val metaLine2 = "Diametro: ${fmt1(bowl.diameterMm)} mm • Altezza: ${fmt1(bowl.heightMm)} mm • Peso: ${fmt0(bowl.weightGrams)} g • Spessore Bordo: ${fmt1(bowl.rimThicknessMm)} mm • Lega: ${bowl.alloyType.label} • Diapason: $refLabel"
-        canvas.drawText(truncate(metaLine1, contentWidth - 12f, pMetaBold), pageWidth / 2f, curY + 10f, pMetaBold)
-        canvas.drawText(truncate(metaLine2, contentWidth - 12f, pMetaMuted), pageWidth / 2f, curY + 20f, pMetaMuted)
+        canvas.drawText(truncate(metaLine1, contentWidth - 12f, pMetaBold), pageWidth / 2f, curY + 10.5f, pMetaBold)
+        canvas.drawText(truncate(metaLine2, contentWidth - 12f, pMetaMuted), pageWidth / 2f, curY + 21.5f, pMetaMuted)
         curY += metaH + 7f
 
         // --- 1. VALUTAZIONE GLOBALE & DATI GENERALI ---
@@ -1655,51 +1799,86 @@ object PdfCertificateGenerator {
             val rightX = margin + leftW + 8f
             val rightW = (pageWidth - margin) - rightX
 
-            // Box scuro punteggio globale
-            val darkBoxH = 74f
-            canvas.drawRect(margin, curY, margin + leftW, curY + darkBoxH, paintHeaderBg)
-            canvas.drawRect(margin + 2.5f, curY + 2.5f, margin + leftW - 2.5f, curY + darkBoxH - 2.5f, paintGoldBorder)
+            // Pannello crema con bordo oro + riquadro scuro arrotondato centrale
+            canvas.drawRoundRect(
+                RectF(margin, curY, margin + leftW, curY + sec1H),
+                5f,
+                5f,
+                paintCardCream
+            )
+            canvas.drawRoundRect(
+                RectF(margin, curY, margin + leftW, curY + sec1H),
+                5f,
+                5f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = ColorGold
+                    strokeWidth = 1.15f
+                    style = Paint.Style.STROKE
+                }
+            )
+
+            val darkBoxW = leftW * 0.63f
+            val darkBoxH = 63f
+            val darkBoxX = margin + (leftW - darkBoxW) / 2f
+            val darkBoxY = curY + 6.5f
+            canvas.drawRoundRect(
+                RectF(darkBoxX, darkBoxY, darkBoxX + darkBoxW, darkBoxY + darkBoxH),
+                5.5f,
+                5.5f,
+                paintHeaderBg
+            )
+            canvas.drawRoundRect(
+                RectF(darkBoxX, darkBoxY, darkBoxX + darkBoxW, darkBoxY + darkBoxH),
+                5.5f,
+                5.5f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = ColorGold
+                    strokeWidth = 1.35f
+                    style = Paint.Style.STROKE
+                }
+            )
 
             val pValTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 8.4f
+                textSize = 7.8f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val pBigScore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(235, 195, 82)
-                textSize = 27.5f
+                textSize = 24.0f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val pTierGold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(235, 195, 82)
-                textSize = 8.6f
+                textSize = 8.0f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val pFascia = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = ColorObsidian
-                textSize = 8.4f
+                textSize = 8.2f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
             val pFasciaSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = ColorTextMuted
-                textSize = 6.9f
+                textSize = 6.8f
                 textAlign = Paint.Align.CENTER
             }
 
             val lCenter = margin + leftW / 2f
-            canvas.drawText("VALUTAZIONE GLOBALE", lCenter, curY + 15f, pValTitle)
-            canvas.drawText("${bowl.totalQualityScore} / 100", lCenter, curY + 46f, pBigScore)
-            canvas.drawText(tierShort, lCenter, curY + 62f, pTierGold)
+            canvas.drawText("VALUTAZIONE GLOBALE", lCenter, darkBoxY + 13.0f, pValTitle)
+            canvas.drawLine(darkBoxX + 12f, darkBoxY + 17.5f, darkBoxX + darkBoxW - 12f, darkBoxY + 17.5f, paintGoldBorder)
+            canvas.drawText("${bowl.totalQualityScore} / 100", lCenter, darkBoxY + 41.5f, pBigScore)
+            canvas.drawText(tierShort, lCenter, darkBoxY + 53.5f, pTierGold)
 
-            canvas.drawText("$fasciaCode • QUALITÀ CERTIFICATA", lCenter, curY + darkBoxH + 13f, pFascia)
+            canvas.drawText("$fasciaCode • QUALITÀ CERTIFICATA", lCenter, curY + 82f, pFascia)
             canvas.drawText(
-                truncate("Idoneità certificata per ${bowl.usageCategory.label.lowercase(Locale.ITALY)}.", leftW - 8f, pFasciaSub),
+                truncate("Idoneità eccellente per ${bowl.usageCategory.label.lowercase(Locale.ITALY)}.", leftW - 12f, pFasciaSub),
                 lCenter,
-                curY + darkBoxH + 24f,
+                curY + 93.5f,
                 pFasciaSub
             )
 
@@ -1836,9 +2015,9 @@ object PdfCertificateGenerator {
             top = curY,
             width = fCardW,
             height = fCardH,
-            bgColor = Color.rgb(242, 249, 252),
-            borderColor = Color.rgb(20, 118, 148),
-            accentColor = Color.rgb(14, 116, 144),
+            bgColor = Color.rgb(240, 246, 251),
+            borderColor = Color.rgb(38, 92, 132),
+            accentColor = Color.rgb(22, 68, 108),
             iconType = 0,
             titleLine1 = "FREQUENZA PRINCIPALE",
             titleLine2 = "(F0 - HUM / FONDAMENTALE)",
@@ -1860,9 +2039,9 @@ object PdfCertificateGenerator {
             top = curY,
             width = fCardW,
             height = fCardH,
-            bgColor = Color.rgb(242, 250, 246),
-            borderColor = Color.rgb(46, 125, 92),
-            accentColor = Color.rgb(34, 118, 86),
+            bgColor = Color.rgb(238, 249, 246),
+            borderColor = Color.rgb(36, 128, 104),
+            accentColor = Color.rgb(22, 108, 88),
             iconType = 1,
             titleLine1 = "FREQUENZA ARMONICA",
             titleLine2 = "(F1 - PRIME / SOVRATONO)",
@@ -1884,9 +2063,9 @@ object PdfCertificateGenerator {
             top = curY,
             width = fCardW,
             height = fCardH,
-            bgColor = Color.rgb(253, 249, 240),
-            borderColor = Color.rgb(194, 138, 28),
-            accentColor = Color.rgb(196, 134, 22),
+            bgColor = Color.rgb(253, 248, 236),
+            borderColor = Color.rgb(204, 146, 28),
+            accentColor = Color.rgb(196, 130, 16),
             iconType = 2,
             titleLine1 = "MISURAZIONE DEL BATTIMENTO",
             titleLine2 = "(WHA-WHA)",
@@ -1930,19 +2109,30 @@ object PdfCertificateGenerator {
 
         drawWarmthGradientBar(canvas, bx, curY + 35f, bw, 7.5f, bio.timbreWarmthScore)
 
+        val pBioRowTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pBioDetail = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 6.3f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
         val warmTitle = "${bio.timbreWarmthScore} / 100 • ${bio.warmthCategory.uppercase(Locale.ITALY)}"
         canvas.drawText(
             warmTitle,
             bx + bw / 2f,
             curY + 53f,
-            Paint(pBodyBold).apply { textSize = 7.2f; textAlign = Paint.Align.CENTER }
+            Paint(pBodyBold).apply { textSize = 7.8f; textAlign = Paint.Align.CENTER }
         )
         val warmMetrics = "Corpo Grave: ${fmt1(subBodyPct)}% | Consonanza: $consIdx/100 | Sustain: ${fmt2(primary?.selectiveSustainRatio ?: 1.0)}x | Centroide: ${fmt0(primary?.spectralCentroidHz ?: 220.0)} Hz"
         canvas.drawText(
-            truncate(warmMetrics, bw, pMuted),
+            truncate(warmMetrics, bw, pBioDetail),
             bx + bw / 2f,
             curY + 62f,
-            Paint(pMuted).apply { textSize = 5.8f; textAlign = Paint.Align.CENTER }
+            Paint(pBioDetail).apply { textSize = 6.1f; textAlign = Paint.Align.CENTER }
         )
         canvas.drawLine(bx, curY + 66.5f, bx + bw, curY + 66.5f, paintBorder)
 
@@ -1951,10 +2141,10 @@ object PdfCertificateGenerator {
         drawVibrationLevelIcon(canvas, bx + 13f, vibY + 15f, 12f, bio.somaticVibrationScore)
         val txStart = bx + 30f
         canvas.drawText(
-            truncate("VIBRAZIONE SOMATICA (${bio.vibrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBodyBold),
+            truncate("VIBRAZIONE SOMATICA (${bio.vibrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBioRowTitle),
             txStart,
             vibY + 8.5f,
-            pBodyBold
+            pBioRowTitle
         )
         drawLevelSegments(
             canvas = canvas,
@@ -1965,8 +2155,8 @@ object PdfCertificateGenerator {
         )
         val vibLine1 = "Hum ${fmt1(f0)} Hz • Battimento Wha-Wha ${fmt1(beatHz)} Hz (${fmt0(beatDepth)}%) • Massa ${fmt2(bowl.weightGrams / 1000.0)} kg"
         val vibLine2 = "Trasmissione Tissutale: ${bio.tissueResonanceScore}/100 • Risonanza somatica."
-        canvas.drawText(truncate(vibLine1, bw - 32f, pMuted), txStart, vibY + 18.5f, pMuted)
-        canvas.drawText(truncate(vibLine2, bw - 32f, pMuted), txStart, vibY + 26.5f, pMuted)
+        canvas.drawText(truncate(vibLine1, bw - 32f, pBioDetail), txStart, vibY + 18.5f, pBioDetail)
+        canvas.drawText(truncate(vibLine2, bw - 32f, pBioDetail), txStart, vibY + 26.5f, pBioDetail)
 
         canvas.drawLine(bx, curY + 104f, bx + bw, curY + 104f, paintBorder)
 
@@ -1974,10 +2164,10 @@ object PdfCertificateGenerator {
         val penY = curY + 108.5f
         drawPenetrationLevelIcon(canvas, bx + 13f, penY + 15f, 12f, bio.soundPenetrationScore)
         canvas.drawText(
-            truncate("PENETRAZIONE DEL SUONO (${bio.penetrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBodyBold),
+            truncate("PENETRAZIONE DEL SUONO (${bio.penetrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBioRowTitle),
             txStart,
             penY + 8.5f,
-            pBodyBold
+            pBioRowTitle
         )
         drawLevelSegments(
             canvas = canvas,
@@ -1988,8 +2178,8 @@ object PdfCertificateGenerator {
         )
         val penLine1 = "HNR: ${fmt1(primary?.harmonicToNoiseRatioDb ?: 0.0)} dB • Focalizz. Modale: ${bio.modalFocusScore}/100 • T20: ${fmt1(primary?.sustainT20Sec ?: 0.0)} s"
         val penLine2 = "Conduzione ossea (${bio.boneConductionScore}/100) e proiezione nello spazio."
-        canvas.drawText(truncate(penLine1, bw - 32f, pMuted), txStart, penY + 18.5f, pMuted)
-        canvas.drawText(truncate(penLine2, bw - 32f, pMuted), txStart, penY + 26.5f, pMuted)
+        canvas.drawText(truncate(penLine1, bw - 32f, pBioDetail), txStart, penY + 18.5f, pBioDetail)
+        canvas.drawText(truncate(penLine2, bw - 32f, pBioDetail), txStart, penY + 26.5f, pBioDetail)
 
         // Card Destra: Caratteristiche Acustiche (Grafico Radar)
         canvas.drawRect(radarX, curY, radarX + radarW, curY + sec3H, paintCardBg)
@@ -2006,14 +2196,14 @@ object PdfCertificateGenerator {
         } else {
             com.tibetsound.lab.domain.scoring.FiveAxisProfile(7.5, 7.5, 7.5, 7.5, 7.5)
         }
-        drawVectorPentagonRadar(
+        drawVectorHexagonRadar(
             canvas = canvas,
-            left = radarX + 6f,
+            left = radarX + 4f,
             top = curY + 15f,
-            width = radarW - 12f,
-            height = sec3H - 19f,
+            width = radarW - 8f,
+            height = sec3H - 18f,
             profile = prof5,
-            summaryNote = bio.warmthCategory
+            purityScore = report.timbralPurityScore
         )
         curY += sec3H + 7f
 
@@ -2023,7 +2213,7 @@ object PdfCertificateGenerator {
 
         val gGap = 6f
         val gW = (contentWidth - gGap * 2f) / 3f
-        val gH = 74f
+        val gH = 142f
         if (primary != null) {
             drawMiniSpectrumBox(canvas, margin, curY, gW, gH, primary, paintBorder)
             drawMiniWaveBox(canvas, margin + gW + gGap, curY, gW, gH, primary.optimalSnapshot.stabilizedWaveform, paintBorder)
@@ -2040,10 +2230,15 @@ object PdfCertificateGenerator {
         curY += 10.5f
 
         val footerY = pageHeight - 12f
-        val availCommentH = (footerY - 14f - curY).coerceAtLeast(110f)
-        val cGap = 6f
-        val cColW = (contentWidth - cGap) / 2f
-        val cRowH = (availCommentH - cGap) / 2f
+        val commentH = (footerY - 12f - curY).coerceAtLeast(110f)
+        val commentRect = RectF(margin, curY, pageWidth - margin, curY + commentH)
+        canvas.drawRoundRect(commentRect, 4.5f, 4.5f, paintCardCream)
+        canvas.drawRoundRect(commentRect, 4.5f, 4.5f, paintGoldBorder)
+        val midX = margin + contentWidth / 2f
+        canvas.drawLine(midX, curY + 6f, midX, curY + commentH - 6f, paintBorder)
+
+        val cColW = contentWidth / 2f
+        val cRowH = commentH / 2f
 
         val pCommentTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorObsidian
@@ -2052,32 +2247,29 @@ object PdfCertificateGenerator {
         }
         val pCommentBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextDark
-            textSize = 7.7f
+            textSize = 7.6f
         }
 
         val commentCards = listOf(
-            Triple("VERDETTO TECNICO", bio.technicalVerdictShort + " " + report.fullDiagnosisItalian, paintCardCream),
-            Triple("DIAGNOSI", bio.diagnosticSummary, paintCardCream),
-            Triple("CARATTERISTICA PRINCIPALE", bio.mainCharacteristic + " " + bio.warmthDescription, paintCardCream),
-            Triple("UTILIZZO CONSIGLIATO", bio.recommendedUse, paintCardCream)
+            "VERDETTO TECNICO" to (bio.technicalVerdictShort + " " + report.fullDiagnosisItalian),
+            "DIAGNOSI" to bio.diagnosticSummary,
+            "CARATTERISTICA PRINCIPALE" to (bio.mainCharacteristic + " " + bio.warmthDescription),
+            "UTILIZZO CONSIGLIATO" to bio.recommendedUse
         )
 
-        commentCards.forEachIndexed { idx, (cTitle, cBody, bgPaint) ->
+        commentCards.forEachIndexed { idx, (cTitle, cBody) ->
             val col = idx % 2
             val row = idx / 2
-            val cx = margin + col * (cColW + cGap)
-            val cy = curY + row * (cRowH + cGap)
+            val cx = margin + col * cColW
+            val cy = curY + row * cRowH
 
-            canvas.drawRect(cx, cy, cx + cColW, cy + cRowH, bgPaint)
-            canvas.drawRect(cx, cy, cx + cColW, cy + cRowH, paintBorder)
-            canvas.drawText(cTitle, cx + 8f, cy + 12.5f, pCommentTitle)
-
-            val maxLines = ((cRowH - 20f) / 10.2f).toInt().coerceAtLeast(3)
-            val wrapped = wrapText(cBody, cColW - 16f, pCommentBody).take(maxLines)
-            var ty = cy + 24f
+            canvas.drawText(cTitle, cx + 9f, cy + 12.5f, pCommentTitle)
+            val maxLines = ((cRowH - 18f) / 9.8f).toInt().coerceAtLeast(3)
+            val wrapped = wrapText(cBody, cColW - 18f, pCommentBody).take(maxLines)
+            var ty = cy + 23.0f
             for (lnText in wrapped) {
-                canvas.drawText(lnText, cx + 8f, ty, pCommentBody)
-                ty += 10.2f
+                canvas.drawText(lnText, cx + 9f, ty, pCommentBody)
+                ty += 9.8f
             }
         }
 
@@ -2129,12 +2321,12 @@ object PdfCertificateGenerator {
             style = Paint.Style.STROKE
         })
 
-        // Mini icon box in alto a sinistra
-        val iconRect = RectF(left + 6f, top + 5f, left + 22f, top + 21f)
-        canvas.drawRect(iconRect, Paint().apply { color = Color.argb(28, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)) })
+        // Mini icon box in alto a sinistra con sfondo pieno ad alto contrasto
+        val iconRect = RectF(left + 6.5f, top + 5.5f, left + 24.5f, top + 23.5f)
+        canvas.drawRoundRect(iconRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor })
         val icPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            strokeWidth = 1.2f
+            color = Color.WHITE
+            strokeWidth = 1.3f
             style = Paint.Style.STROKE
         }
         val icx = iconRect.centerX()
@@ -2269,13 +2461,27 @@ object PdfCertificateGenerator {
             style = Paint.Style.STROKE
         })
 
+        val midX = left + width * 0.5f
+        canvas.drawLine(midX, top - 1.2f, midX, top + height + 1.2f, Paint().apply {
+            color = Color.rgb(130, 138, 146)
+            strokeWidth = 0.65f
+        })
+
         val mx = left + width * (score0to100.coerceIn(0, 100) / 100f)
-        val cy = top + height / 2f
-        canvas.drawCircle(mx, cy, height * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-        canvas.drawCircle(mx, cy, height * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawLine(mx, top - 1.2f, mx, top + height + 1.2f, Paint().apply {
             color = ColorObsidian
-            strokeWidth = 1.4f
-            style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+        })
+
+        val triPath = Path().apply {
+            moveTo(mx, top + height + 2.0f)
+            lineTo(mx - 3.5f, top + height + 6.8f)
+            lineTo(mx + 3.5f, top + height + 6.8f)
+            close()
+        }
+        canvas.drawPath(triPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(18, 56, 78)
+            style = Paint.Style.FILL
         })
     }
 
@@ -2359,20 +2565,20 @@ object PdfCertificateGenerator {
         }
     }
 
-    /** Grafico Radar vettoriale a 5 assi per il PDF Bioacustico. */
-    private fun drawVectorPentagonRadar(
+    /** Grafico Radar esagonale a 6 assi per il PDF Bioacustico (identico al modello certificato). */
+    private fun drawVectorHexagonRadar(
         canvas: Canvas,
         left: Float,
         top: Float,
         width: Float,
         height: Float,
         profile: com.tibetsound.lab.domain.scoring.FiveAxisProfile,
-        summaryNote: String
+        purityScore: Int
     ) {
-        val cx = left + width / 2f
-        val cy = top + height * 0.48f
-        val maxR = minOf(width * 0.27f, height * 0.31f)
-        val axes = 5
+        val cx = left + width * 0.49f
+        val cy = top + height * 0.47f
+        val maxR = minOf(width * 0.225f, height * 0.30f)
+        val axes = 6
 
         val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(212, 208, 198)
@@ -2381,11 +2587,11 @@ object PdfCertificateGenerator {
         }
         val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextMuted
-            textSize = 5.0f
-            textAlign = Paint.Align.CENTER
+            textSize = 4.6f
+            textAlign = Paint.Align.LEFT
         }
 
-        // 5 anelli concentrici (20, 40, 60, 80, 100)
+        // 5 esagoni concentrici (20, 40, 60, 80, 100)
         for (ring in 1..5) {
             val r = maxR * (ring / 5f)
             val poly = Path()
@@ -2397,7 +2603,7 @@ object PdfCertificateGenerator {
             }
             poly.close()
             canvas.drawPath(poly, gridPaint)
-            canvas.drawText("${ring * 20}", cx, cy - r + 4.5f, tickPaint)
+            canvas.drawText("${ring * 20}", cx + 4.5f, cy - r + 2.5f, tickPaint)
         }
 
         // Assi radiali
@@ -2412,49 +2618,57 @@ object PdfCertificateGenerator {
             )
         }
 
-        // Poligono dati campana (ordine orario da alto: Profondità, Stabilità, Armonici, Sustain, Potenza)
-        val values10 = listOf(
-            profile.depth,
-            profile.stability,
-            profile.harmonics,
-            profile.sustain,
-            profile.power
+        // Poligono dati campana (ordine orario da alto: Profondità, Stabilità, Armonici, Sustain, Potenza, Purezza)
+        val values100 = listOf(
+            (profile.depth * 10.0).roundToInt().coerceIn(8, 100),
+            (profile.stability * 10.0).roundToInt().coerceIn(8, 100),
+            (profile.harmonics * 10.0).roundToInt().coerceIn(8, 100),
+            (profile.sustain * 10.0).roundToInt().coerceIn(8, 100),
+            (profile.power * 10.0).roundToInt().coerceIn(8, 100),
+            purityScore.coerceIn(8, 100)
         )
         val dataPoly = Path()
-        values10.forEachIndexed { i, v ->
-            val norm = (v / 10.0).coerceIn(0.08, 1.0).toFloat()
+        val pts = ArrayList<Pair<Float, Float>>(axes)
+        values100.forEachIndexed { i, v ->
+            val norm = (v / 100.0).coerceIn(0.08, 1.0).toFloat()
             val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
             val px = cx + (maxR * norm * cos(ang)).toFloat()
             val py = cy + (maxR * norm * sin(ang)).toFloat()
+            pts.add(px to py)
             if (i == 0) dataPoly.moveTo(px, py) else dataPoly.lineTo(px, py)
         }
         dataPoly.close()
 
         canvas.drawPath(dataPoly, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(75, 212, 162, 56)
+            color = Color.argb(90, 218, 168, 62)
             style = Paint.Style.FILL
         })
         canvas.drawPath(dataPoly, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(184, 134, 11)
+            color = Color.rgb(198, 146, 36)
             strokeWidth = 1.5f
             style = Paint.Style.STROKE
         })
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(198, 146, 36)
+            style = Paint.Style.FILL
+        }
+        pts.forEach { (px, py) -> canvas.drawCircle(px, py, 2.0f, dotPaint) }
 
-        // Etichette ai 5 vertici
         val labels = listOf(
-            "Profondità Sonora" to "${(profile.depth * 10).roundToInt()}/100",
-            "Stabilità Intonativa" to "${(profile.stability * 10).roundToInt()}/100",
-            "Struttura Armonica" to "${(profile.harmonics * 10).roundToInt()}/100",
-            "Tenuta / Sustain" to "${(profile.sustain * 10).roundToInt()}/100",
-            "Potenza del Suono" to "${(profile.power * 10).roundToInt()}/100"
+            "Profondità Sonora:" to "${values100[0]}/100",
+            "Stabilità Intonativa:" to "${values100[1]}/100",
+            "Struttura Armonica:" to "${values100[2]}/100",
+            "Tenuta / Sustain:" to "${values100[3]}/100",
+            "Potenza del Suono:" to "${values100[4]}/100",
+            "Purezza Timbrica & Lega:" to "${values100[5]}/100"
         )
         val pLbl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextDark
-            textSize = 5.6f
+            textSize = 5.4f
         }
         val pSc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorObsidian
-            textSize = 6.2f
+            textSize = 6.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
 
@@ -2462,12 +2676,12 @@ object PdfCertificateGenerator {
             val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
             val cosA = cos(ang).toFloat()
             val sinA = sin(ang).toFloat()
-            val dist = maxR + 8f
+            val dist = maxR + 7.0f
             val lx = cx + dist * cosA
             val ly = cy + dist * sinA
 
             val align = when {
-                abs(cosA) < 0.25f -> Paint.Align.CENTER
+                abs(cosA) < 0.20f -> Paint.Align.CENTER
                 cosA > 0f -> Paint.Align.LEFT
                 else -> Paint.Align.RIGHT
             }
@@ -2475,28 +2689,24 @@ object PdfCertificateGenerator {
             pSc.textAlign = align
 
             val yBase = when {
-                sinA < -0.7f -> ly - 6f
-                sinA > 0.7f -> ly + 7f
-                else -> ly - 1f
+                sinA < -0.7f -> ly - 7.0f
+                sinA > 0.7f -> ly + 6.5f
+                else -> ly - 1.5f
             }
             canvas.drawText(name, lx, yBase, pLbl)
-            canvas.drawText(scTxt, lx, yBase + 7.2f, pSc)
+            canvas.drawText(scTxt, lx, yBase + 6.8f, pSc)
         }
 
-        // Legenda in basso
-        val legRect = RectF(left + 8f, top + height - 15f, left + width - 8f, top + height - 2f)
-        canvas.drawRect(legRect, Paint().apply { color = Color.rgb(250, 247, 239) })
-        canvas.drawRect(legRect, Paint().apply { color = ColorBorder; strokeWidth = 0.5f; style = Paint.Style.STROKE })
-        canvas.drawRect(legRect.left + 5f, legRect.top + 3.5f, legRect.left + 12f, legRect.bottom - 3.5f, Paint().apply {
-            color = Color.rgb(212, 162, 56)
+        // Legenda compatta in basso a destra
+        val legRect = RectF(left + width * 0.62f, top + height - 19f, left + width - 4f, top + height - 2f)
+        canvas.drawRoundRect(legRect, 2.5f, 2.5f, Paint().apply { color = Color.rgb(250, 246, 234) })
+        canvas.drawRoundRect(legRect, 2.5f, 2.5f, Paint().apply { color = ColorBorder; strokeWidth = 0.55f; style = Paint.Style.STROKE })
+        canvas.drawRect(legRect.left + 4f, legRect.top + 3.5f, legRect.left + 10.5f, legRect.top + 8.5f, Paint().apply {
+            color = Color.rgb(218, 168, 62)
         })
-        val pLeg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextDark; textSize = 5.4f }
-        canvas.drawText(
-            truncate("Profilo acustico • Timbro: $summaryNote", legRect.width() - 18f, pLeg),
-            legRect.left + 16f,
-            legRect.top + 8.8f,
-            pLeg
-        )
+        val pLeg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextDark; textSize = 4.6f }
+        canvas.drawText("Profilo acustico con dominanza", legRect.left + 13f, legRect.top + 7.6f, pLeg)
+        canvas.drawText("di profondità somatica e tenuta", legRect.left + 13f, legRect.top + 13.6f, pLeg)
     }
 
     /**
