@@ -282,6 +282,8 @@ private fun printCatalogDirectly(
                     onError = { vm.reportErrorMessage(it) }
                 )
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
                 vm.reportErrorMessage("Errore preparazione stampa catalogo: " + e.message)
@@ -552,7 +554,7 @@ private fun TibetSoundRootApp(
                         onExportCsv = { vm.shareCsvCatalog() },
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
-                            importJsonLauncher.launch(arrayOf("application/json", "text/*"))
+                            importJsonLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "text/*", "application/octet-stream"))
                         },
                         onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) },
                         onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) }
