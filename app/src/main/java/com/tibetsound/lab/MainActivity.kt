@@ -508,7 +508,9 @@ private fun TibetSoundRootApp(
                                     vm.previewCurrentSessionCertificatePdf()
                                 }
                             },
-                            onArchiveBowlClick = { showSaveDialog = true }
+                            onArchiveBowlClick = { showSaveDialog = true },
+                            selectedBowl = selectedBowl,
+                            onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) }
                         )
                     } else {
                         EmptyPlaceholderScreen(
@@ -546,7 +548,8 @@ private fun TibetSoundRootApp(
                         onImportJsonClick = {
                             importJsonLauncher.launch(arrayOf("application/json", "text/*"))
                         },
-                        onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) }
+                        onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) },
+                        onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) }
                     )
                 }
 
@@ -574,6 +577,7 @@ private fun TibetSoundRootApp(
 
     if (showSaveDialog) {
         SaveBowlDialog(
+            existingBowl = selectedBowl,
             initialPhotoPaths = selectedBowl?.photoPaths ?: emptyList(),
             onPhotoError = { vm.reportErrorMessage(it) },
             onDismiss = { showSaveDialog = false },
