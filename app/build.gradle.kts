@@ -78,6 +78,11 @@ android {
     }
 }
 
+ksp {
+    // Esporta gli schemi Room (versionati nel repository) per scrivere e testare le migrazioni
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)
