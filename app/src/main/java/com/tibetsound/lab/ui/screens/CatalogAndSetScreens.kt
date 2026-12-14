@@ -110,13 +110,16 @@ fun CatalogScreen(
     onExportCsv: () -> Unit,
     onExportZip: () -> Unit,
     onImportJsonClick: () -> Unit,
-    onDeleteBowl: (SingingBowlEntity) -> Unit = {}
+    onDeleteBowl: (SingingBowlEntity) -> Unit = {},
+    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> }
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filterAge by remember { mutableStateOf<BowlAgeCategory?>(null) }
     var selectedTypologies by remember { mutableStateOf<Set<BowlTypology>>(emptySet()) }
     var excludeTypologyMode by remember { mutableStateOf(false) }
     var bowlPendingDelete by remember { mutableStateOf<SingingBowlEntity?>(null) }
+    var bowlPendingRename by remember { mutableStateOf<SingingBowlEntity?>(null) }
+    var renameDraftText by remember { mutableStateOf("") }
 
     val filteredBowls = remember(bowls, searchQuery, filterAge, selectedTypologies, excludeTypologyMode) {
         bowls.filter { b ->
@@ -396,10 +399,55 @@ fun CatalogScreen(
                     onOpenReport = { onSelectBowl(bowl) },
                     onReanalyze = { onReanalyzeBowl(bowl) },
                     onPreviewPdf = { onExportPdf(bowl) },
+                    onRequestRename = {
+                        bowlPendingRename = bowl
+                        renameDraftText = bowl.name
+                    },
                     onRequestDelete = { bowlPendingDelete = bowl }
                 )
             }
         }
+    }
+
+    bowlPendingRename?.let { target ->
+        AlertDialog(
+            onDismissRequest = { bowlPendingRename = null },
+            title = { Text("Modifica Nome Campana", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Codice: ${target.catalogCode}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = renameDraftText,
+                        onValueChange = { renameDraftText = it },
+                        label = { Text("Denominazione / Nome Campana") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (renameDraftText.isNotBlank()) {
+                            onRenameBowl(target, renameDraftText.trim())
+                            bowlPendingRename = null
+                        }
+                    },
+                    enabled = renameDraftText.isNotBlank()
+                ) {
+                    Text("Salva Nome", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { bowlPendingRename = null }) {
+                    Text("Annulla")
+                }
+            }
+        )
     }
 
     bowlPendingDelete?.let { target ->
@@ -439,6 +487,7 @@ private fun CatalogBowlCard(
     onOpenReport: () -> Unit,
     onReanalyze: () -> Unit,
     onPreviewPdf: () -> Unit,
+    onRequestRename: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
@@ -488,6 +537,17 @@ private fun CatalogBowlCard(
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRequestRename,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Modifica nome campana",
+                            tint = AmberLight,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
@@ -1309,9 +1369,13 @@ private fun ArchiveBowlMultiPickerDialog(
     )
 }
 
+private fun formatCleanNumber(v: Double): String =
+    if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.1f", v)
+
 @Composable
 fun SaveBowlDialog(
-    initialPhotoPaths: List<String> = emptyList(),
+    existingBowl: SingingBowlEntity? = null,
+    initialPhotoPaths: List<String> = existingBowl?.photoPaths ?: emptyList(),
     onPhotoError: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onConfirmSave: (
@@ -1333,28 +1397,65 @@ fun SaveBowlDialog(
         photoPaths: List<String>
     ) -> Unit
 ) {
-    var name by remember { mutableStateOf("") }
-    var diameterText by remember { mutableStateOf("210") }
-    var heightText by remember { mutableStateOf("95") }
-    var weightText by remember { mutableStateOf("1100") }
-    var rimText by remember { mutableStateOf("3.5") }
-    var selectedTypology by remember { mutableStateOf(BowlTypology.THADOBATI) }
+    var name by remember(existingBowl) { mutableStateOf(existingBowl?.name ?: "") }
+    var diameterText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.diameterMm?.let { formatCleanNumber(it) } ?: "210")
+    }
+    var heightText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.heightMm?.let { formatCleanNumber(it) } ?: "95")
+    }
+    var weightText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.weightGrams?.let { formatCleanNumber(it) } ?: "1100")
+    }
+    var rimText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.rimThicknessMm?.let { formatCleanNumber(it) } ?: "3.5")
+    }
+    var selectedTypology by remember(existingBowl) {
+        mutableStateOf(existingBowl?.bowlTypology ?: BowlTypology.THADOBATI)
+    }
     var typologyMenuExpanded by remember { mutableStateOf(false) }
-    var selectedAge by remember { mutableStateOf(BowlAgeCategory.ANTICA) }
-    var selectedAlloy by remember { mutableStateOf(AlloyType.SEVEN_METALS_BRONZE) }
-    var selectedCraft by remember { mutableStateOf(CraftsmanshipType.HAND_HAMMERED) }
-    var origin by remember { mutableStateOf("Nepal / Himalaya") }
-    var era by remember { mutableStateOf("") }
-    var purchasePriceText by remember { mutableStateOf("0") }
-    var estimatedValueText by remember { mutableStateOf("0") }
-    var selectedCategory by remember { mutableStateOf(BowlUsageCategory.entries.first()) }
-    var notes by remember { mutableStateOf("") }
-    var photoPaths by remember(initialPhotoPaths) { mutableStateOf(initialPhotoPaths) }
+    var selectedAge by remember(existingBowl) {
+        mutableStateOf(existingBowl?.ageCategory ?: BowlAgeCategory.ANTICA)
+    }
+    var selectedAlloy by remember(existingBowl) {
+        mutableStateOf(existingBowl?.alloyType ?: AlloyType.SEVEN_METALS_BRONZE)
+    }
+    var selectedCraft by remember(existingBowl) {
+        mutableStateOf(existingBowl?.craftsmanshipType ?: CraftsmanshipType.HAND_HAMMERED)
+    }
+    var origin by remember(existingBowl) {
+        mutableStateOf(existingBowl?.originRegion ?: "Nepal / Himalaya")
+    }
+    var era by remember(existingBowl) {
+        mutableStateOf(existingBowl?.estimatedEra ?: "")
+    }
+    var purchasePriceText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.purchasePriceEur?.let { formatCleanNumber(it) } ?: "0")
+    }
+    var estimatedValueText by remember(existingBowl) {
+        mutableStateOf(existingBowl?.estimatedValueEur?.let { formatCleanNumber(it) } ?: "0")
+    }
+    var selectedCategory by remember(existingBowl) {
+        mutableStateOf(existingBowl?.usageCategory ?: BowlUsageCategory.entries.first())
+    }
+    var notes by remember(existingBowl) {
+        mutableStateOf(existingBowl?.conditionNotes ?: "")
+    }
+    var photoPaths by remember(existingBowl, initialPhotoPaths) {
+        mutableStateOf(initialPhotoPaths)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Archivia Campana in Catalogo", fontWeight = FontWeight.Bold)
+            Text(
+                text = if (existingBowl != null) {
+                    "Modifica / Aggiorna (${existingBowl.catalogCode})"
+                } else {
+                    "Archivia Campana in Catalogo"
+                },
+                fontWeight = FontWeight.Bold
+            )
         },
         text = {
             Column(
