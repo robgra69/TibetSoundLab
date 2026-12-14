@@ -578,12 +578,25 @@ class AudioAnalyzerEngine {
             warnings.add("Stabilità intonativa non misurabile: valore indicativo.")
         }
 
-        val decayDbCurve = frameRms.drop(peakFrame).map { r ->
-            (20.0 * log10(maxOf(r / maxOf(maxRms, 1e-6), 1e-5))).toFloat().coerceIn(-70f, 0f)
-        }
-        val schroederCurve = computeSchroederCurve(decayDbCurve, peakAbsDb)
         val frameStepSec = hop.toDouble() / SAMPLE_RATE
-        val iso = computeIsoDecayMetrics(schroederCurve, frameStepSec, peakAbsDb)
+        val releaseFrame = if (requestedMode == ExcitationMode.RIMMING) {
+            detectRimmingReleaseFrame(frameRms, peakFrame, frameStepSec)
+        } else {
+            null
+        }
+        if (requestedMode == ExcitationMode.RIMMING && releaseFrame == null) {
+            warnings.add("Sfregamento continuo fino al termine: rilascio libero non rilevato, T20 stimato sul tratto finale.")
+        }
+
+        val decayAnchorFrame = releaseFrame ?: peakFrame
+        val decayAnchorRms = maxOf(frameRms.getOrElse(decayAnchorFrame) { maxRms }, 1e-6)
+        val decayAnchorAbsDb = 20.0 * log10(decayAnchorRms)
+
+        val decayDbCurve = frameRms.drop(decayAnchorFrame).map { r ->
+            (20.0 * log10(maxOf(r / decayAnchorRms, 1e-5))).toFloat().coerceIn(-70f, 0f)
+        }
+        val schroederCurve = computeSchroederCurve(decayDbCurve, decayAnchorAbsDb)
+        val iso = computeIsoDecayMetrics(schroederCurve, frameStepSec, decayAnchorAbsDb)
             ?: throw AudioAnalysisException(
                 "Decadimento non misurabile: dopo il picco il segnale registrato è troppo breve."
             )
@@ -1366,6 +1379,56 @@ class AudioAnalyzerEngine {
             }
         }
         return if (bestBin > 0) bestBin * binHz else 0.0
+    }
+
+    /**
+     * Rileva automaticamente l'istante di "rilascio" del batacchio nella modalità Sfregamento (Rimming):
+     * individua l'ultimo frame del plateau sostenuto prima di un decadimento libero continuo di almeno 1.8 s.
+     */
+    private fun detectRimmingReleaseFrame(
+        frameRms: List<Double>,
+        peakFrame: Int,
+        frameStepSec: Double
+    ): Int? {
+        if (frameRms.size < 12 || frameStepSec <= 0.0) return null
+        val minFreeDecayFrames = maxOf(8, (1.8 / frameStepSec).toInt())
+        val maxCandidateFrame = frameRms.size - minFreeDecayFrames
+        if (maxCandidateFrame <= 2) return null
+
+        val smoothDb = DoubleArray(frameRms.size) { i ->
+            val from = maxOf(0, i - 1)
+            val to = minOf(frameRms.size - 1, i + 1)
+            var sum = 0.0
+            for (k in from..to) {
+                sum += 20.0 * log10(maxOf(frameRms[k], 1e-6))
+            }
+            sum / (to - from + 1)
+        }
+
+        val peakDb = smoothDb[peakFrame.coerceIn(0, smoothDb.lastIndex)]
+        // Cerca dall'ultima finestra utile a ritroso l'ultimo momento in cui il canto era ancora sostenuto (entro 7 dB dal picco)
+        // e da cui parte una discesa monotona senza nuovi impulsi di sfregamento.
+        for (cand in maxCandidateFrame downTo maxOf(1, peakFrame)) {
+            if (smoothDb[cand] < peakDb - 7.5) continue
+            var monotonic = true
+            var rebounds = 0
+            val checkEnd = minOf(smoothDb.lastIndex, cand + minFreeDecayFrames + 6)
+            for (k in (cand + 1)..checkEnd) {
+                val delta = smoothDb[k] - smoothDb[k - 1]
+                if (delta > 1.2) {
+                    rebounds++
+                    if (rebounds > 1 || delta > 2.4) {
+                        monotonic = false
+                        break
+                    }
+                }
+            }
+            val totalDrop = smoothDb[cand] - smoothDb[checkEnd]
+            if (monotonic && totalDrop >= 3.5) {
+                return cand
+            }
+        }
+        return null
     }
 
     private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> {
