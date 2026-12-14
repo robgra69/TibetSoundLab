@@ -44,6 +44,9 @@ object CsvJsonExporter {
                         "Profilo_Morfologico",
                         "Quality_Score", "SubScore_Acustico", "SubScore_Artigianale",
                         "Score_SustainBalance", "Score_RicchezzaModale", "Score_StabilitaPitch",
+                        "Calore_Timbrico_0_100", "Categoria_Calore",
+                        "Vibrazione_Somatica_0_100", "Livello_Vibrazione",
+                        "Penetrazione_Sonora_0_100", "Livello_Penetrazione",
                         "Fascia_Qualita"
                     )
                 )
@@ -107,12 +110,19 @@ object CsvJsonExporter {
                     add(ac?.let { String.format("%.1f", it.bandBalance.shimmerHighPercent) } ?: "")
                     add(escapeCsv(ac?.acousticMorphologyProfile ?: ""))
 
+                    val bio = b.qualityReport.bioacousticProfile
                     add(b.totalQualityScore.toString())
                     add(b.qualityReport.acousticSubScore.toString())
                     add(b.qualityReport.craftsmanshipSubScore.toString())
                     add(b.qualityReport.sustainBalanceScore.toString())
                     add(b.qualityReport.modalRichnessScore.toString())
                     add(b.qualityReport.pitchStabilityScore.toString())
+                    add(bio.timbreWarmthScore.toString())
+                    add(escapeCsv(bio.warmthCategory))
+                    add(bio.somaticVibrationScore.toString())
+                    add(escapeCsv(bio.vibrationTier))
+                    add(bio.soundPenetrationScore.toString())
+                    add(escapeCsv(bio.penetrationTier))
                     add(escapeCsv(b.qualityReport.qualityTier))
 
                     for (pIdx in 0 until 6) {
