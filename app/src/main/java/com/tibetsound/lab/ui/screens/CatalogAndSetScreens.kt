@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tibetsound.lab.data.local.BowlAgeCategory
 import com.tibetsound.lab.data.local.BowlTypology
 import com.tibetsound.lab.data.local.BowlUsageCategory
@@ -679,15 +680,19 @@ private fun FiveAxisRadarChart(
             }
         }
 
-        // Etichette assi
+        // Etichette assi su una sola riga
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
             axisLabels.forEachIndexed { idx, lbl ->
                 Text(
-                    text = "${idx + 1}. $lbl",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "${idx + 1}.$lbl",
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
                     color = Color(0xFFB0BEC5)
                 )
             }
