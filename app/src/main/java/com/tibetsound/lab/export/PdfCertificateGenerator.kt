@@ -13,6 +13,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.media.ExifInterface
 import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.scoring.BioacousticProfile
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
@@ -24,13 +25,18 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
-enum class CertificateTemplate(val label: String) {
-    TECHNICAL_CLASSIC("Tecnico Classico"),
-    PARCHMENT_ARCHIVAL("Pergamena Archivio")
+enum class CertificateTemplate(val label: String, val shortLabel: String) {
+    TECHNICAL_CLASSIC("Tecnico Classico", "Classico"),
+    PARCHMENT_ARCHIVAL("Pergamena Archivio", "Pergamena"),
+    BIOACOUSTIC_REPORT("Bioacustico & Radar", "Bioacustico")
 }
 
 object PdfCertificateGenerator {
@@ -52,8 +58,10 @@ object PdfCertificateGenerator {
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
     /**
-     * Genera il certificato acustico e organologico nel modello selezionato
-     * ([CertificateTemplate.TECHNICAL_CLASSIC] oppure [CertificateTemplate.PARCHMENT_ARCHIVAL]).
+     * Genera il certificato acustico e organologico nel modello selezionato:
+     * - [CertificateTemplate.TECHNICAL_CLASSIC]
+     * - [CertificateTemplate.PARCHMENT_ARCHIVAL]
+     * - [CertificateTemplate.BIOACOUSTIC_REPORT]
      */
     fun generateCertificate(
         bowl: SingingBowlEntity,
@@ -64,9 +72,30 @@ object PdfCertificateGenerator {
         return when (template) {
             CertificateTemplate.TECHNICAL_CLASSIC -> generateTechnicalClassicCertificate(bowl, outputPdfFile, includePhoto)
             CertificateTemplate.PARCHMENT_ARCHIVAL -> generateParchmentArchivalCertificate(bowl, outputPdfFile, includePhoto)
+            CertificateTemplate.BIOACOUSTIC_REPORT -> generateBioacousticRadarCertificate(bowl, outputPdfFile, includePhoto)
         }
     }
 
+    private fun resolveBioacoustic(bowl: SingingBowlEntity, primaryAc: AcousticAnalysisResult?): BioacousticProfile {
+        val rep = bowl.qualityReport
+        val existing = rep.bioacousticProfile
+        if (primaryAc == null) return existing
+        // Se i valori non sono quelli di default (55/55/55), usa quelli salvati, altrimenti calcolali al volo
+        val isDefaultPlaceholder = existing.timbreWarmthScore < 0 ||
+            existing.somaticVibrationScore < 0 ||
+            existing.soundPenetrationScore < 0
+        return if (!isDefaultPlaceholder) {
+            existing
+        } else {
+            QualityScorer.computeBioacousticProfile(
+                acoustic = primaryAc,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                totalScore = bowl.totalQualityScore,
+                tier = rep.qualityTier
+            )
+        }
+    }
 
     // ------------------------------------------------------------------
     // DOCUMENTAZIONE FOTOGRAFICA (pagina aggiuntiva dei certificati)
@@ -605,10 +634,7 @@ object PdfCertificateGenerator {
         val sustainScore: Int? = report?.sustainBalanceScore
         val harmonicScore: Int? = report?.modalRichnessScore
         val stabilityScore: Int? = report?.pitchStabilityScore
-        val modalRaw = report?.modalRichnessScore
-        val sustainRaw = report?.sustainBalanceScore
-        val purityScore: Int? =
-            if (modalRaw != null && sustainRaw != null) ((modalRaw + sustainRaw) / 2.0).toInt() else null
+        val purityScore: Int? = report?.timbralPurityScore
 
         fun scoreLabel(s: Int?): String = if (s != null) "$s/100" else "--"
         val noData = "Dato non disponibile"
@@ -919,7 +945,48 @@ object PdfCertificateGenerator {
             truncate("Lega: ${bowl.alloyType.label}   |   Manifattura: ${bowl.craftsmanshipType.label}", contentWidth - 16f, pBody),
             margin + 8f, curY + 22f, pBody
         )
-        curY += orgH + 10f
+        curY += orgH + 8f
+
+        // --- PROFILO BIOACUSTICO & TIMBRICO ---
+        val bioParch = resolveBioacoustic(bowl, primary)
+        canvas.drawText("PROFILO BIOACUSTICO & TIMBRICO", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+        val bioBoxH = 38f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + bioBoxH, pBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + bioBoxH, pBorder)
+        canvas.drawText(
+            "Calore Timbrico: ${bioParch.timbreWarmthScore} / 100 (${bioParch.warmthCategory})",
+            margin + 8f,
+            curY + 11f,
+            pBodyBold
+        )
+        drawWarmthGradientBar(canvas, margin + 215f, curY + 5f, contentWidth - 225f, 6.5f, bioParch.timbreWarmthScore)
+        val colHalf = (contentWidth - 16f) / 2f
+        canvas.drawText(
+            "Vibrazione Somatica: ${bioParch.somaticVibrationScore} / 100 (${bioParch.vibrationTier})",
+            margin + 8f,
+            curY + 25f,
+            pBodyBold
+        )
+        canvas.drawText(
+            truncate(bioParch.vibrationDescription, colHalf - 6f, pMuted),
+            margin + 8f,
+            curY + 33.5f,
+            pMuted
+        )
+        canvas.drawText(
+            "Penetrazione Sonora: ${bioParch.soundPenetrationScore} / 100 (${bioParch.penetrationTier})",
+            margin + 8f + colHalf + 8f,
+            curY + 25f,
+            pBodyBold
+        )
+        canvas.drawText(
+            truncate(bioParch.penetrationDescription, colHalf - 6f, pMuted),
+            margin + 8f + colHalf + 8f,
+            curY + 33.5f,
+            pMuted
+        )
+        curY += bioBoxH + 8f
 
         // --- CARATTERISTICHE ACUSTICHE PRINCIPALI (SCALA 0 - 10) ---
         canvas.drawText("CARATTERISTICHE ACUSTICHE PRINCIPALI (Scala 0 – 10)", margin, curY + 7f, pSecTitle)
@@ -1328,6 +1395,15 @@ object PdfCertificateGenerator {
             })
             canvas.drawText("F0 (${fmt1(ac.fundamentalHz)})", (fx + 2f).coerceAtMost(pRight - 34f), pTop + 6f, aPaint)
         }
+        if (ac.secondaryHz in 40.0..1200.0) {
+            val f1x = pLeft + (((ln(ac.secondaryHz) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f) * pW)
+            canvas.drawLine(f1x, pTop + 7f, f1x, pBottom, Paint().apply {
+                color = Color.rgb(46, 125, 92)
+                strokeWidth = 0.7f
+                pathEffect = DashPathEffect(floatArrayOf(2f, 2f), 0f)
+            })
+            canvas.drawText("F1 (${fmt1(ac.secondaryHz)})", (f1x + 2f).coerceAtMost(pRight - 34f), pTop + 13f, aPaint)
+        }
         canvas.drawText("40", pLeft, top + height - 1.5f, aPaint)
         canvas.drawText("100", pLeft + pW * 0.25f, top + height - 1.5f, aPaint)
         canvas.drawText("200", pLeft + pW * 0.48f, top + height - 1.5f, aPaint)
@@ -1423,6 +1499,1004 @@ object PdfCertificateGenerator {
                 style = Paint.Style.STROKE
             })
         }
+    }
+
+
+    /**
+     * 1C. REPORT BIOACUSTICO & TIMBRICO CON GRAFICO RADAR (A4 Verticale: 595 x 842 pt)
+     * Margini ridotti, sezione frequenze (F0, F1, Battimento Wha-Wha), profilo bioacustico
+     * con icone di livello, grafico radar a 5 assi, 3 grafici strumentali e verdetto esteso.
+     */
+    private fun generateBioacousticRadarCertificate(
+        bowl: SingingBowlEntity,
+        outputPdfFile: File,
+        includePhoto: Boolean = true
+    ): File {
+        val photoBmp: Bitmap? = if (includePhoto) loadFirstPhotoBitmap(bowl) else null
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 18f
+        val contentWidth = pageWidth - (margin * 2f)
+
+        val pdfDocument = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+        val page = pdfDocument.startPage(pageInfo)
+        val canvas = page.canvas
+
+        // Sfondo avorio caldo pulito
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), pageHeight.toFloat(), Paint().apply {
+            color = Color.rgb(252, 250, 245)
+        })
+
+        val perc = bowl.percussionAnalysis
+        val rim = bowl.rimmingAnalysis
+        val primary = perc ?: rim
+        val report = bowl.qualityReport
+        val bio = resolveBioacoustic(bowl, primary)
+        val tuningRef = primary?.preferredReference ?: TuningReference.HZ_432
+        val refLabel = if (tuningRef == TuningReference.HZ_440) "440 Hz" else "432 Hz"
+        val dateStr = SimpleDateFormat("dd MMMM yyyy", Locale.ITALY).format(Date())
+
+        val paintHeaderBg = Paint().apply { color = ColorObsidian }
+        val paintGoldLine = Paint().apply { color = ColorGold; strokeWidth = 2.0f }
+        val paintMetaBg = Paint().apply { color = Color.rgb(245, 241, 232) }
+        val paintCardBg = Paint().apply { color = Color.WHITE }
+        val paintCardCream = Paint().apply { color = Color.rgb(250, 247, 239) }
+        val paintBorder = Paint().apply {
+            color = Color.rgb(206, 200, 186)
+            strokeWidth = 0.75f
+            style = Paint.Style.STROKE
+        }
+        val paintGoldBorder = Paint().apply {
+            color = ColorGold
+            strokeWidth = 1.0f
+            style = Paint.Style.STROKE
+        }
+
+        val pHdrTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(235, 195, 82)
+            textSize = 13.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val pHdrSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 8.0f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val pMetaBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 7.3f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val pMetaMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 6.7f
+            textAlign = Paint.Align.CENTER
+        }
+        val pSecTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 8.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pCardHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 7.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 6.8f
+        }
+        val pBodyBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 6.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pMuted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 6.2f
+        }
+
+        var curY = margin
+
+        // --- TESTATA PRINCIPALE ---
+        val headerH = 38f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + headerH, paintHeaderBg)
+        canvas.drawLine(margin, curY + headerH, pageWidth - margin, curY + headerH, paintGoldLine)
+        canvas.drawText(
+            "TIBETSOUND LAB • LABORATORIO DI ANALISI ACUSTICA",
+            pageWidth / 2f,
+            curY + 16.5f,
+            pHdrTitle
+        )
+        canvas.drawText(
+            "REPORT BIOACUSTICO & TIMBRICO • CERTIFICATO DI ANALISI STRUMENTALE N. ${bowl.catalogCode}",
+            pageWidth / 2f,
+            curY + 30.5f,
+            pHdrSub
+        )
+        curY += headerH
+
+        // Barra metadata strumento
+        val metaH = 24f
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + metaH, paintMetaBg)
+        canvas.drawLine(margin, curY + metaH, pageWidth - margin, curY + metaH, paintBorder)
+        val metaLine1 = "Esemplare: ${bowl.name} (${bowl.bowlTypology.label} ${bowl.ageCategory.label})  |  Perito: Roberto Grasso  |  Data Analisi: $dateStr"
+        val metaLine2 = "Diametro: ${fmt1(bowl.diameterMm)} mm • Altezza: ${fmt1(bowl.heightMm)} mm • Peso: ${fmt0(bowl.weightGrams)} g • Spessore Bordo: ${fmt1(bowl.rimThicknessMm)} mm • Lega: ${bowl.alloyType.label} • Diapason: $refLabel"
+        canvas.drawText(truncate(metaLine1, contentWidth - 12f, pMetaBold), pageWidth / 2f, curY + 10f, pMetaBold)
+        canvas.drawText(truncate(metaLine2, contentWidth - 12f, pMetaMuted), pageWidth / 2f, curY + 20f, pMetaMuted)
+        curY += metaH + 7f
+
+        // --- 1. VALUTAZIONE GLOBALE & DATI GENERALI ---
+        canvas.drawText("1. VALUTAZIONE GLOBALE & DATI GENERALI", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+
+        val sec1H = 104f
+        val tierShort = when {
+            bowl.totalQualityScore >= 88 -> "LIVELLO MASTER"
+            bowl.totalQualityScore >= 76 -> "PROFESSIONALE SUPERIORE"
+            bowl.totalQualityScore >= 64 -> "QUALITÀ TERAPEUTICA"
+            bowl.totalQualityScore >= 50 -> "QUALITÀ STANDARD"
+            else -> "LIVELLO BASE"
+        }
+        val fasciaCode = when {
+            bowl.totalQualityScore >= 92 -> "FASCIA A+"
+            bowl.totalQualityScore >= 85 -> "FASCIA A"
+            bowl.totalQualityScore >= 75 -> "FASCIA B+"
+            bowl.totalQualityScore >= 64 -> "FASCIA B"
+            else -> "FASCIA C"
+        }
+
+        if (photoBmp != null) {
+            val leftW = contentWidth * 0.55f
+            val rightX = margin + leftW + 8f
+            val rightW = (pageWidth - margin) - rightX
+
+            // Box scuro punteggio globale
+            val darkBoxH = 74f
+            canvas.drawRect(margin, curY, margin + leftW, curY + darkBoxH, paintHeaderBg)
+            canvas.drawRect(margin + 2.5f, curY + 2.5f, margin + leftW - 2.5f, curY + darkBoxH - 2.5f, paintGoldBorder)
+
+            val pValTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 8.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pBigScore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(235, 195, 82)
+                textSize = 27.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pTierGold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(235, 195, 82)
+                textSize = 8.6f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pFascia = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorObsidian
+                textSize = 8.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pFasciaSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorTextMuted
+                textSize = 6.9f
+                textAlign = Paint.Align.CENTER
+            }
+
+            val lCenter = margin + leftW / 2f
+            canvas.drawText("VALUTAZIONE GLOBALE", lCenter, curY + 15f, pValTitle)
+            canvas.drawText("${bowl.totalQualityScore} / 100", lCenter, curY + 46f, pBigScore)
+            canvas.drawText(tierShort, lCenter, curY + 62f, pTierGold)
+
+            canvas.drawText("$fasciaCode • QUALITÀ CERTIFICATA", lCenter, curY + darkBoxH + 13f, pFascia)
+            canvas.drawText(
+                truncate("Idoneità certificata per ${bowl.usageCategory.label.lowercase(Locale.ITALY)}.", leftW - 8f, pFasciaSub),
+                lCenter,
+                curY + darkBoxH + 24f,
+                pFasciaSub
+            )
+
+            // Box foto esemplare a destra
+            canvas.drawRect(rightX, curY, rightX + rightW, curY + sec1H, paintCardBg)
+            canvas.drawRect(rightX, curY, rightX + rightW, curY + sec1H, paintBorder)
+            val pPhotoHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorObsidian
+                textSize = 7.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pPhotoCap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorTextDark
+                textSize = 6.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("FOTO DELL'ESEMPLARE (${bowl.catalogCode})", rightX + rightW / 2f, curY + 11.5f, pPhotoHead)
+            val imgRect = RectF(rightX + 26f, curY + 15f, rightX + rightW - 26f, curY + sec1H - 14f)
+            drawBitmapCenterCrop(canvas, photoBmp, imgRect)
+            canvas.drawRect(imgRect, paintBorder)
+            canvas.drawText(
+                truncate("Fig. 1 — ${bowl.name} (${bowl.catalogCode})", rightW - 12f, pPhotoCap),
+                rightX + rightW / 2f,
+                curY + sec1H - 4.5f,
+                pPhotoCap
+            )
+        } else {
+            // Versione senza foto: card punteggio a sinistra + scheda organologica e morfologica a destra
+            val leftW = contentWidth * 0.43f
+            val rightX = margin + leftW + 8f
+            val rightW = (pageWidth - margin) - rightX
+
+            val darkBoxH = 74f
+            canvas.drawRect(margin, curY, margin + leftW, curY + darkBoxH, paintHeaderBg)
+            canvas.drawRect(margin + 2.5f, curY + 2.5f, margin + leftW - 2.5f, curY + darkBoxH - 2.5f, paintGoldBorder)
+
+            val pValTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 8.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pBigScore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(235, 195, 82)
+                textSize = 27.0f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pTierGold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(235, 195, 82)
+                textSize = 8.4f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pFascia = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorObsidian
+                textSize = 8.2f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val pFasciaSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = ColorTextMuted
+                textSize = 6.7f
+                textAlign = Paint.Align.CENTER
+            }
+            val lCenter = margin + leftW / 2f
+            canvas.drawText("VALUTAZIONE GLOBALE", lCenter, curY + 15f, pValTitle)
+            canvas.drawText("${bowl.totalQualityScore} / 100", lCenter, curY + 46f, pBigScore)
+            canvas.drawText(tierShort, lCenter, curY + 62f, pTierGold)
+            canvas.drawText("$fasciaCode • QUALITÀ CERTIFICATA", lCenter, curY + darkBoxH + 13f, pFascia)
+            canvas.drawText(
+                truncate("Taratura: ${report.strictnessLevel.shortLabel}", leftW - 8f, pFasciaSub),
+                lCenter,
+                curY + darkBoxH + 24f,
+                pFasciaSub
+            )
+
+            canvas.drawRect(rightX, curY, rightX + rightW, curY + sec1H, paintCardCream)
+            canvas.drawRect(rightX, curY, rightX + rightW, curY + sec1H, paintBorder)
+            canvas.drawText("SCHEDA ORGANOLOGICA & PROFILO STRUMENTALE", rightX + 8f, curY + 13f, pCardHead)
+            canvas.drawLine(rightX + 8f, curY + 16.5f, rightX + rightW - 8f, curY + 16.5f, paintGoldLine)
+            val orgLines = listOf(
+                "Tipologia & Epoca: ${bowl.bowlTypology.label} (${bowl.ageCategory.label}) • ${bowl.estimatedEra}",
+                "Origine & Lavorazione: ${bowl.originRegion} • ${bowl.craftsmanshipType.label}",
+                "Destinazione d'Uso: ${bowl.usageCategory.label}",
+                "Profilo Acustico: ${primary?.acousticMorphologyProfile ?: bowl.bowlTypology.acousticTrait}",
+                if (bowl.conditionNotes.isNotBlank()) "Note: ${bowl.conditionNotes}" else "Integrità Strutturale: Verificata strumentalmente"
+            )
+            var oy = curY + 29f
+            for (ol in orgLines) {
+                canvas.drawText(truncate(ol, rightW - 16f, pBody), rightX + 8f, oy, pBody)
+                oy += 14.5f
+            }
+        }
+        curY += sec1H + 7f
+
+        // --- 2. ANALISI DELLE FREQUENZE & MISURAZIONE DEL BATTIMENTO ---
+        canvas.drawText("2. ANALISI DELLE FREQUENZE & MISURAZIONE DEL BATTIMENTO", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+
+        val fCardGap = 6f
+        val fCardW = (contentWidth - fCardGap * 2f) / 3f
+        val fCardH = 88f
+
+        val f0 = primary?.fundamentalHz ?: 0.0
+        val f1 = primary?.secondaryHz ?: 0.0
+        val stab = primary?.fundamentalStabilityCents ?: 0.0
+        val subBodyPct = primary?.let { it.bandBalance.subWarmthPercent + it.bandBalance.bodyMidPercent } ?: 0.0
+        val consIdx = primary?.modalConsonanceIndex?.toInt() ?: 0
+        val beatHz = primary?.beatFrequencyHz ?: 0.0
+        val beatDepth = primary?.beatModulationDepthPercent ?: 0.0
+        val phaseCohPct = ((primary?.beatPhaseCoherence ?: 0.0) * 100.0).coerceIn(0.0, 100.0)
+
+        val f0NoteText = if (f0 > 0.0) {
+            "Nota: " + AudioAnalyzerEngine.formatFrequencyAsNote(f0, tuningRef, includeCents = true)
+        } else "Nota: --"
+        val f1NoteText = if (f1 > 0.0) {
+            val n1 = AudioAnalyzerEngine.formatFrequencyAsNote(f1, tuningRef, includeCents = false)
+            if (f0 > 0.0) "Nota: $n1 (Rapporto: ${fmt2(f1 / f0)}x F0)" else "Nota: $n1"
+        } else "Sovratono non rilevato"
+        val f1Partial = primary?.partials?.getOrNull(1)
+        val f1RelDbStr = f1Partial?.let { String.format(Locale.US, "%+.1f dB", it.relativeDb) } ?: "--"
+        val f1T20Str = f1Partial?.decayRt60Sec?.let { "${fmt1(it / 2.85)} s" }
+            ?: (primary?.let { "${fmt1(it.sustainT20Sec * 0.78)} s" } ?: "--")
+
+        val periodStr = if (beatHz > 0.05) "${fmt2(1.0 / beatHz)} s" else "--"
+
+        // Card 2A: Frequenza Principale F0 (Blu/Teal)
+        drawFrequencyDetailCard(
+            canvas = canvas,
+            left = margin,
+            top = curY,
+            width = fCardW,
+            height = fCardH,
+            bgColor = Color.rgb(242, 249, 252),
+            borderColor = Color.rgb(20, 118, 148),
+            accentColor = Color.rgb(14, 116, 144),
+            iconType = 0,
+            titleLine1 = "FREQUENZA PRINCIPALE",
+            titleLine2 = "(F0 - HUM / FONDAMENTALE)",
+            bigValueText = if (f0 > 0.0) "${fmt1(f0)} Hz" else "--",
+            badgeText = f0NoteText,
+            subtitleText = "Onda Fondamentale • Radicamento Profondo",
+            stat1Label = "Ampiezza:",
+            stat1Val = "0.0 dB (Rif.)",
+            stat2Label = "Stabilità:",
+            stat2Val = "±${fmt1(stab)} cents",
+            stat3Label = "Energia Spettrale:",
+            stat3Val = "${fmt1(subBodyPct)}%"
+        )
+
+        // Card 2B: Frequenza Armonica F1 (Verde Smeraldo)
+        drawFrequencyDetailCard(
+            canvas = canvas,
+            left = margin + fCardW + fCardGap,
+            top = curY,
+            width = fCardW,
+            height = fCardH,
+            bgColor = Color.rgb(242, 250, 246),
+            borderColor = Color.rgb(46, 125, 92),
+            accentColor = Color.rgb(34, 118, 86),
+            iconType = 1,
+            titleLine1 = "FREQUENZA ARMONICA",
+            titleLine2 = "(F1 - PRIME / SOVRATONO)",
+            bigValueText = if (f1 > 0.0) "${fmt1(f1)} Hz" else "--",
+            badgeText = f1NoteText,
+            subtitleText = "Primo Modo Armonico • Fusione Timbrica",
+            stat1Label = "Ampiezza Rel.:",
+            stat1Val = f1RelDbStr,
+            stat2Label = "Consonanza:",
+            stat2Val = "$consIdx/100",
+            stat3Label = "Decadimento T20:",
+            stat3Val = f1T20Str
+        )
+
+        // Card 2C: Misurazione del Battimento Wha-Wha (Ambra/Oro)
+        drawFrequencyDetailCard(
+            canvas = canvas,
+            left = margin + (fCardW + fCardGap) * 2f,
+            top = curY,
+            width = fCardW,
+            height = fCardH,
+            bgColor = Color.rgb(253, 249, 240),
+            borderColor = Color.rgb(194, 138, 28),
+            accentColor = Color.rgb(196, 134, 22),
+            iconType = 2,
+            titleLine1 = "MISURAZIONE DEL BATTIMENTO",
+            titleLine2 = "(WHA-WHA)",
+            bigValueText = if (beatDepth >= 6.0 && beatHz > 0.0) "${fmt1(beatHz)} Hz" else "Lineare",
+            badgeText = if (beatDepth >= 6.0) "Profondità: ${fmt0(beatDepth)}% • Periodo: $periodStr" else "Modulazione minima (<6%)",
+            subtitleText = "Battimento Naturale Modulato • Pulsazione",
+            stat1Label = "Oscill. Bordo:",
+            stat1Val = if (beatHz > 0.0) "${fmt2(beatHz)} Hz" else "--",
+            stat2Label = "Coerenza Fase:",
+            stat2Val = "${fmt0(phaseCohPct)}%",
+            stat3Label = "Pulsazione:",
+            stat3Val = if (beatDepth >= 10.0) "Continua" else "Lieve"
+        )
+        curY += fCardH + 7f
+
+        // --- 3. PROFILO BIOACUSTICO & CARATTERISTICHE ACUSTICHE (GRAFICO RADAR) ---
+        canvas.drawText("3. PROFILO BIOACUSTICO & CARATTERISTICHE ACUSTICHE (GRAFICO RADAR)", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+
+        val sec3H = 148f
+        val bioLeftW = contentWidth * 0.53f
+        val radarX = margin + bioLeftW + 7f
+        val radarW = (pageWidth - margin) - radarX
+
+        // Card Sinistra: Profilo Bioacustico & Timbrico
+        canvas.drawRect(margin, curY, margin + bioLeftW, curY + sec3H, paintCardBg)
+        canvas.drawRect(margin, curY, margin + bioLeftW, curY + sec3H, paintBorder)
+        canvas.drawText(
+            "PROFILO BIOACUSTICO & TIMBRICO",
+            margin + bioLeftW / 2f,
+            curY + 11f,
+            Paint(pCardHead).apply { textAlign = Paint.Align.CENTER }
+        )
+
+        val bx = margin + 8f
+        val bw = bioLeftW - 16f
+        canvas.drawText("• TEMPERATURA TIMBRICA (CALDO vs. FREDDO)", bx, curY + 23f, pBodyBold)
+        canvas.drawText("FREDDO • METALLICO (0)", bx, curY + 32f, Paint(pMuted).apply { textSize = 5.6f })
+        canvas.drawText("EQUILIBRATO (50)", bx + bw / 2f, curY + 32f, Paint(pMuted).apply { textSize = 5.6f; textAlign = Paint.Align.CENTER })
+        canvas.drawText("CALDO • VELLUTATO (100)", bx + bw, curY + 32f, Paint(pMuted).apply { textSize = 5.6f; textAlign = Paint.Align.RIGHT })
+
+        drawWarmthGradientBar(canvas, bx, curY + 35f, bw, 7.5f, bio.timbreWarmthScore)
+
+        val warmTitle = "${bio.timbreWarmthScore} / 100 • ${bio.warmthCategory.uppercase(Locale.ITALY)}"
+        canvas.drawText(
+            warmTitle,
+            bx + bw / 2f,
+            curY + 53f,
+            Paint(pBodyBold).apply { textSize = 7.2f; textAlign = Paint.Align.CENTER }
+        )
+        val warmMetrics = "Corpo Grave: ${fmt1(subBodyPct)}% | Consonanza: $consIdx/100 | Sustain: ${fmt2(primary?.selectiveSustainRatio ?: 1.0)}x | Centroide: ${fmt0(primary?.spectralCentroidHz ?: 220.0)} Hz"
+        canvas.drawText(
+            truncate(warmMetrics, bw, pMuted),
+            bx + bw / 2f,
+            curY + 62f,
+            Paint(pMuted).apply { textSize = 5.8f; textAlign = Paint.Align.CENTER }
+        )
+        canvas.drawLine(bx, curY + 66.5f, bx + bw, curY + 66.5f, paintBorder)
+
+        // Riga Vibrazione Somatica con icona dinamica + barre di livello
+        val vibY = curY + 71f
+        drawVibrationLevelIcon(canvas, bx + 13f, vibY + 15f, 12f, bio.somaticVibrationScore)
+        val txStart = bx + 30f
+        canvas.drawText(
+            truncate("VIBRAZIONE SOMATICA (${bio.vibrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBodyBold),
+            txStart,
+            vibY + 8.5f,
+            pBodyBold
+        )
+        drawLevelSegments(
+            canvas = canvas,
+            rightX = bx + bw,
+            topY = vibY + 2.5f,
+            score = bio.somaticVibrationScore,
+            activeColor = Color.rgb(206, 146, 32)
+        )
+        val vibLine1 = "Hum ${fmt1(f0)} Hz • Battimento Wha-Wha ${fmt1(beatHz)} Hz (${fmt0(beatDepth)}%) • Massa ${fmt2(bowl.weightGrams / 1000.0)} kg"
+        val vibLine2 = "Trasmissione Tissutale: ${bio.tissueResonanceScore}/100 • Risonanza somatica."
+        canvas.drawText(truncate(vibLine1, bw - 32f, pMuted), txStart, vibY + 18.5f, pMuted)
+        canvas.drawText(truncate(vibLine2, bw - 32f, pMuted), txStart, vibY + 26.5f, pMuted)
+
+        canvas.drawLine(bx, curY + 104f, bx + bw, curY + 104f, paintBorder)
+
+        // Riga Penetrazione del Suono con icona dinamica + barre di livello
+        val penY = curY + 108.5f
+        drawPenetrationLevelIcon(canvas, bx + 13f, penY + 15f, 12f, bio.soundPenetrationScore)
+        canvas.drawText(
+            truncate("PENETRAZIONE DEL SUONO (${bio.penetrationTier.uppercase(Locale.ITALY)})", bw - 88f, pBodyBold),
+            txStart,
+            penY + 8.5f,
+            pBodyBold
+        )
+        drawLevelSegments(
+            canvas = canvas,
+            rightX = bx + bw,
+            topY = penY + 2.5f,
+            score = bio.soundPenetrationScore,
+            activeColor = ColorTeal
+        )
+        val penLine1 = "HNR: ${fmt1(primary?.harmonicToNoiseRatioDb ?: 0.0)} dB • Focalizz. Modale: ${bio.modalFocusScore}/100 • T20: ${fmt1(primary?.sustainT20Sec ?: 0.0)} s"
+        val penLine2 = "Conduzione ossea (${bio.boneConductionScore}/100) e proiezione nello spazio."
+        canvas.drawText(truncate(penLine1, bw - 32f, pMuted), txStart, penY + 18.5f, pMuted)
+        canvas.drawText(truncate(penLine2, bw - 32f, pMuted), txStart, penY + 26.5f, pMuted)
+
+        // Card Destra: Caratteristiche Acustiche (Grafico Radar)
+        canvas.drawRect(radarX, curY, radarX + radarW, curY + sec3H, paintCardBg)
+        canvas.drawRect(radarX, curY, radarX + radarW, curY + sec3H, paintBorder)
+        canvas.drawText(
+            "CARATTERISTICHE ACUSTICHE (GRAFICO RADAR)",
+            radarX + radarW / 2f,
+            curY + 11f,
+            Paint(pCardHead).apply { textAlign = Paint.Align.CENTER }
+        )
+
+        val prof5 = if (primary != null) {
+            QualityScorer.computeFiveAxisProfile(primary, report)
+        } else {
+            com.tibetsound.lab.domain.scoring.FiveAxisProfile(7.5, 7.5, 7.5, 7.5, 7.5)
+        }
+        drawVectorPentagonRadar(
+            canvas = canvas,
+            left = radarX + 6f,
+            top = curY + 15f,
+            width = radarW - 12f,
+            height = sec3H - 19f,
+            profile = prof5,
+            summaryNote = bio.warmthCategory
+        )
+        curY += sec3H + 7f
+
+        // --- 4. ANALISI GRAFICA STRUMENTALE (I TRE GRAFICI PRINCIPALI) ---
+        canvas.drawText("4. ANALISI GRAFICA STRUMENTALE (I TRE GRAFICI PRINCIPALI)", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+
+        val gGap = 6f
+        val gW = (contentWidth - gGap * 2f) / 3f
+        val gH = 74f
+        if (primary != null) {
+            drawMiniSpectrumBox(canvas, margin, curY, gW, gH, primary, paintBorder)
+            drawMiniWaveBox(canvas, margin + gW + gGap, curY, gW, gH, primary.optimalSnapshot.stabilizedWaveform, paintBorder)
+            drawMiniDecayBox(canvas, margin + (gW + gGap) * 2f, curY, gW, gH, primary, paintBorder)
+        } else {
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + gH, paintCardCream)
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + gH, paintBorder)
+            canvas.drawText("Grafici strumentali non disponibili.", margin + 10f, curY + 38f, pBody)
+        }
+        curY += gH + 7f
+
+        // --- 5. COMMENTO COMPLETO & VERDETTO TECNICO (Caratteri ingranditi) ---
+        canvas.drawText("5. COMMENTO COMPLETO & VERDETTO TECNICO", margin, curY + 7f, pSecTitle)
+        curY += 10.5f
+
+        val footerY = pageHeight - 12f
+        val availCommentH = (footerY - 14f - curY).coerceAtLeast(110f)
+        val cGap = 6f
+        val cColW = (contentWidth - cGap) / 2f
+        val cRowH = (availCommentH - cGap) / 2f
+
+        val pCommentTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pCommentBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 7.7f
+        }
+
+        val commentCards = listOf(
+            Triple("VERDETTO TECNICO", bio.technicalVerdictShort + " " + report.fullDiagnosisItalian, paintCardCream),
+            Triple("DIAGNOSI", bio.diagnosticSummary, paintCardCream),
+            Triple("CARATTERISTICA PRINCIPALE", bio.mainCharacteristic + " " + bio.warmthDescription, paintCardCream),
+            Triple("UTILIZZO CONSIGLIATO", bio.recommendedUse, paintCardCream)
+        )
+
+        commentCards.forEachIndexed { idx, (cTitle, cBody, bgPaint) ->
+            val col = idx % 2
+            val row = idx / 2
+            val cx = margin + col * (cColW + cGap)
+            val cy = curY + row * (cRowH + cGap)
+
+            canvas.drawRect(cx, cy, cx + cColW, cy + cRowH, bgPaint)
+            canvas.drawRect(cx, cy, cx + cColW, cy + cRowH, paintBorder)
+            canvas.drawText(cTitle, cx + 8f, cy + 12.5f, pCommentTitle)
+
+            val maxLines = ((cRowH - 20f) / 10.2f).toInt().coerceAtLeast(3)
+            val wrapped = wrapText(cBody, cColW - 16f, pCommentBody).take(maxLines)
+            var ty = cy + 24f
+            for (lnText in wrapped) {
+                canvas.drawText(lnText, cx + 8f, ty, pCommentBody)
+                ty += 10.2f
+            }
+        }
+
+        // --- PIÈ DI PAGINA PULITO (senza firma perito e senza diritti riservati) ---
+        canvas.drawLine(margin, footerY - 8f, pageWidth - margin, footerY - 8f, paintBorder)
+        val cleanFooter = "TibetSound Lab — Report Tecnico di Certificazione Bioacustica ${bowl.catalogCode}"
+        val pCleanFoot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 6.8f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(cleanFooter, pageWidth / 2f, footerY, pCleanFoot)
+
+        pdfDocument.finishPage(page)
+        outputPdfFile.parentFile?.mkdirs()
+        FileOutputStream(outputPdfFile).use { out ->
+            pdfDocument.writeTo(out)
+        }
+        pdfDocument.close()
+        return outputPdfFile
+    }
+
+    private fun drawFrequencyDetailCard(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        bgColor: Int,
+        borderColor: Int,
+        accentColor: Int,
+        iconType: Int,
+        titleLine1: String,
+        titleLine2: String,
+        bigValueText: String,
+        badgeText: String,
+        subtitleText: String,
+        stat1Label: String,
+        stat1Val: String,
+        stat2Label: String,
+        stat2Val: String,
+        stat3Label: String,
+        stat3Val: String
+    ) {
+        canvas.drawRect(left, top, left + width, top + height, Paint().apply { color = bgColor })
+        canvas.drawRect(left, top, left + width, top + height, Paint().apply {
+            color = borderColor
+            strokeWidth = 1.1f
+            style = Paint.Style.STROKE
+        })
+
+        // Mini icon box in alto a sinistra
+        val iconRect = RectF(left + 6f, top + 5f, left + 22f, top + 21f)
+        canvas.drawRect(iconRect, Paint().apply { color = Color.argb(28, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor)) })
+        val icPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            strokeWidth = 1.2f
+            style = Paint.Style.STROKE
+        }
+        val icx = iconRect.centerX()
+        val icy = iconRect.centerY()
+        when (iconType) {
+            0 -> {
+                // Diapason stilizzato
+                canvas.drawLine(icx, icy + 1f, icx, icy + 6f, icPaint)
+                canvas.drawArc(RectF(icx - 3f, icy - 4f, icx + 3f, icy + 2f), 0f, 180f, false, icPaint)
+                canvas.drawLine(icx - 3f, icy - 5f, icx - 3f, icy - 1f, icPaint)
+                canvas.drawLine(icx + 3f, icy - 5f, icx + 3f, icy - 1f, icPaint)
+            }
+            1 -> {
+                // Onda armonica
+                val wp = Path()
+                wp.moveTo(icx - 5.5f, icy)
+                wp.quadTo(icx - 2.8f, icy - 5f, icx, icy)
+                wp.quadTo(icx + 2.8f, icy + 5f, icx + 5.5f, icy)
+                canvas.drawPath(wp, icPaint)
+            }
+            else -> {
+                // Battimento modulato
+                val bp = Path()
+                bp.moveTo(icx - 6f, icy)
+                bp.lineTo(icx - 3.5f, icy - 4.5f)
+                bp.lineTo(icx - 1f, icy + 4.5f)
+                bp.lineTo(icx + 1.5f, icy - 3f)
+                bp.lineTo(icx + 4f, icy + 3f)
+                bp.lineTo(icx + 6f, icy)
+                canvas.drawPath(bp, icPaint)
+            }
+        }
+
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 6.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val pSubTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 5.6f
+        }
+        canvas.drawText(truncate(titleLine1, width - 28f, pTitle), left + 25f, top + 11.5f, pTitle)
+        canvas.drawText(truncate(titleLine2, width - 28f, pSubTitle), left + 25f, top + 19.0f, pSubTitle)
+
+        // Valore principale in Hz
+        val pBig = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            textSize = 15.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(bigValueText, left + width / 2f, top + 36.5f, pBig)
+
+        // Pill badge
+        val badgeRect = RectF(left + 10f, top + 40.5f, left + width - 10f, top + 51.5f)
+        canvas.drawRoundRect(badgeRect, 3f, 3f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor })
+        val pBadge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 5.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(truncate(badgeText, badgeRect.width() - 6f, pBadge), badgeRect.centerX(), badgeRect.top + 8.0f, pBadge)
+
+        val pDesc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 5.5f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(truncate(subtitleText, width - 8f, pDesc), left + width / 2f, top + 60.5f, pDesc)
+
+        // 3 mini-colonne statistiche in basso
+        val statsTop = top + 64f
+        val divPaint = Paint().apply { color = Color.argb(65, Color.red(borderColor), Color.green(borderColor), Color.blue(borderColor)); strokeWidth = 0.6f }
+        canvas.drawLine(left + 4f, statsTop, left + width - 4f, statsTop, divPaint)
+
+        val col3W = (width - 8f) / 3f
+        val pSLbl = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 5.1f; textAlign = Paint.Align.CENTER }
+        val pSVal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 5.6f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val items = listOf(stat1Label to stat1Val, stat2Label to stat2Val, stat3Label to stat3Val)
+        items.forEachIndexed { idx, (lbl, v) ->
+            val cx = left + 4f + col3W * (idx + 0.5f)
+            if (idx > 0) {
+                val dx = left + 4f + col3W * idx
+                canvas.drawLine(dx, statsTop + 2f, dx, top + height - 3f, divPaint)
+            }
+            canvas.drawText(truncate(lbl, col3W - 2f, pSLbl), cx, statsTop + 8.5f, pSLbl)
+            canvas.drawText(truncate(v, col3W - 2f, pSVal), cx, statsTop + 16.5f, pSVal)
+        }
+    }
+
+    private fun drawWarmthGradientBar(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        score0to100: Int
+    ) {
+        val steps = 48
+        val sw = width / steps
+        val p = Paint()
+        for (i in 0 until steps) {
+            val t = i.toFloat() / (steps - 1)
+            val color = if (t < 0.5f) {
+                val u = t / 0.5f
+                Color.rgb(
+                    (58 + (216 - 58) * u).toInt(),
+                    (134 + (212 - 134) * u).toInt(),
+                    (188 + (182 - 188) * u).toInt()
+                )
+            } else {
+                val u = (t - 0.5f) / 0.5f
+                Color.rgb(
+                    (216 + (217 - 216) * u).toInt(),
+                    (212 + (134 - 212) * u).toInt(),
+                    (182 + (24 - 182) * u).toInt()
+                )
+            }
+            p.color = color
+            canvas.drawRect(left + i * sw, top, left + (i + 1) * sw + 0.4f, top + height, p)
+        }
+        canvas.drawRect(left, top, left + width, top + height, Paint().apply {
+            color = ColorBorder
+            strokeWidth = 0.6f
+            style = Paint.Style.STROKE
+        })
+
+        val mx = left + width * (score0to100.coerceIn(0, 100) / 100f)
+        val cy = top + height / 2f
+        canvas.drawCircle(mx, cy, height * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+        canvas.drawCircle(mx, cy, height * 0.72f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            strokeWidth = 1.4f
+            style = Paint.Style.STROKE
+        })
+    }
+
+    /** Icona vibrazione somatica: il numero di archi concentrici attivi (1..4) scala con il punteggio. */
+    private fun drawVibrationLevelIcon(canvas: Canvas, cx: Float, cy: Float, maxR: Float, score: Int) {
+        val activeRings = when {
+            score >= 82 -> 4
+            score >= 65 -> 3
+            score >= 45 -> 2
+            else -> 1
+        }
+        val activeCol = Color.rgb(206, 146, 32)
+        val inactiveCol = Color.rgb(222, 218, 208)
+
+        canvas.drawCircle(cx, cy, maxR * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activeCol })
+        for (ring in 1..4) {
+            val r = maxR * (0.34f + ring * 0.165f)
+            val paintArc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (ring <= activeRings) activeCol else inactiveCol
+                strokeWidth = if (ring <= activeRings) 1.25f else 0.75f
+                style = Paint.Style.STROKE
+            }
+            val rect = RectF(cx - r, cy - r, cx + r, cy + r)
+            canvas.drawArc(rect, -55f, 110f, false, paintArc)
+            canvas.drawArc(rect, 125f, 110f, false, paintArc)
+        }
+    }
+
+    /** Icona penetrazione sonora: il numero di onde direzionali attive (1..4) scala con il punteggio. */
+    private fun drawPenetrationLevelIcon(canvas: Canvas, cx: Float, cy: Float, maxR: Float, score: Int) {
+        val activeWaves = when {
+            score >= 82 -> 4
+            score >= 65 -> 3
+            score >= 45 -> 2
+            else -> 1
+        }
+        val activeCol = ColorTeal
+        val inactiveCol = Color.rgb(212, 224, 228)
+        val originX = cx - maxR * 0.65f
+
+        canvas.drawCircle(originX, cy, maxR * 0.24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activeCol })
+        for (w in 1..4) {
+            val r = maxR * (0.38f + w * 0.26f)
+            val paintWave = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (w <= activeWaves) activeCol else inactiveCol
+                strokeWidth = if (w <= activeWaves) 1.3f else 0.75f
+                style = Paint.Style.STROKE
+            }
+            val rect = RectF(originX - r, cy - r * 0.85f, originX + r, cy + r * 0.85f)
+            canvas.drawArc(rect, -48f, 96f, false, paintWave)
+        }
+    }
+
+    /** Indicatore a 5 tacche + valore numerico /100 allineato a destra. */
+    private fun drawLevelSegments(canvas: Canvas, rightX: Float, topY: Float, score: Int, activeColor: Int) {
+        val pVal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = activeColor
+            textSize = 6.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("$score/100", rightX, topY + 6f, pVal)
+
+        val filledCount = ((score / 100.0) * 5.0).roundToInt().coerceIn(1, 5)
+        val segW = 5.5f
+        val segH = 5.5f
+        val segGap = 2.0f
+        val totalSegW = 5 * segW + 4 * segGap
+        val startX = rightX - 27f - totalSegW
+
+        for (i in 0 until 5) {
+            val sx = startX + i * (segW + segGap)
+            canvas.drawRoundRect(
+                RectF(sx, topY + 0.5f, sx + segW, topY + 0.5f + segH),
+                1.2f,
+                1.2f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (i < filledCount) activeColor else Color.rgb(220, 224, 228)
+                }
+            )
+        }
+    }
+
+    /** Grafico Radar vettoriale a 5 assi per il PDF Bioacustico. */
+    private fun drawVectorPentagonRadar(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        profile: com.tibetsound.lab.domain.scoring.FiveAxisProfile,
+        summaryNote: String
+    ) {
+        val cx = left + width / 2f
+        val cy = top + height * 0.48f
+        val maxR = minOf(width * 0.27f, height * 0.31f)
+        val axes = 5
+
+        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(212, 208, 198)
+            strokeWidth = 0.65f
+            style = Paint.Style.STROKE
+        }
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextMuted
+            textSize = 5.0f
+            textAlign = Paint.Align.CENTER
+        }
+
+        // 5 anelli concentrici (20, 40, 60, 80, 100)
+        for (ring in 1..5) {
+            val r = maxR * (ring / 5f)
+            val poly = Path()
+            for (i in 0 until axes) {
+                val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
+                val px = cx + (r * cos(ang)).toFloat()
+                val py = cy + (r * sin(ang)).toFloat()
+                if (i == 0) poly.moveTo(px, py) else poly.lineTo(px, py)
+            }
+            poly.close()
+            canvas.drawPath(poly, gridPaint)
+            canvas.drawText("${ring * 20}", cx, cy - r + 4.5f, tickPaint)
+        }
+
+        // Assi radiali
+        for (i in 0 until axes) {
+            val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
+            canvas.drawLine(
+                cx,
+                cy,
+                cx + (maxR * cos(ang)).toFloat(),
+                cy + (maxR * sin(ang)).toFloat(),
+                gridPaint
+            )
+        }
+
+        // Poligono dati campana (ordine orario da alto: Profondità, Stabilità, Armonici, Sustain, Potenza)
+        val values10 = listOf(
+            profile.depth,
+            profile.stability,
+            profile.harmonics,
+            profile.sustain,
+            profile.power
+        )
+        val dataPoly = Path()
+        values10.forEachIndexed { i, v ->
+            val norm = (v / 10.0).coerceIn(0.08, 1.0).toFloat()
+            val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
+            val px = cx + (maxR * norm * cos(ang)).toFloat()
+            val py = cy + (maxR * norm * sin(ang)).toFloat()
+            if (i == 0) dataPoly.moveTo(px, py) else dataPoly.lineTo(px, py)
+        }
+        dataPoly.close()
+
+        canvas.drawPath(dataPoly, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(75, 212, 162, 56)
+            style = Paint.Style.FILL
+        })
+        canvas.drawPath(dataPoly, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(184, 134, 11)
+            strokeWidth = 1.5f
+            style = Paint.Style.STROKE
+        })
+
+        // Etichette ai 5 vertici
+        val labels = listOf(
+            "Profondità Sonora" to "${(profile.depth * 10).roundToInt()}/100",
+            "Stabilità Intonativa" to "${(profile.stability * 10).roundToInt()}/100",
+            "Struttura Armonica" to "${(profile.harmonics * 10).roundToInt()}/100",
+            "Tenuta / Sustain" to "${(profile.sustain * 10).roundToInt()}/100",
+            "Potenza del Suono" to "${(profile.power * 10).roundToInt()}/100"
+        )
+        val pLbl = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark
+            textSize = 5.6f
+        }
+        val pSc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 6.2f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+
+        labels.forEachIndexed { i, (name, scTxt) ->
+            val ang = (-PI / 2.0) + (2.0 * PI * i / axes)
+            val cosA = cos(ang).toFloat()
+            val sinA = sin(ang).toFloat()
+            val dist = maxR + 8f
+            val lx = cx + dist * cosA
+            val ly = cy + dist * sinA
+
+            val align = when {
+                abs(cosA) < 0.25f -> Paint.Align.CENTER
+                cosA > 0f -> Paint.Align.LEFT
+                else -> Paint.Align.RIGHT
+            }
+            pLbl.textAlign = align
+            pSc.textAlign = align
+
+            val yBase = when {
+                sinA < -0.7f -> ly - 6f
+                sinA > 0.7f -> ly + 7f
+                else -> ly - 1f
+            }
+            canvas.drawText(name, lx, yBase, pLbl)
+            canvas.drawText(scTxt, lx, yBase + 7.2f, pSc)
+        }
+
+        // Legenda in basso
+        val legRect = RectF(left + 8f, top + height - 15f, left + width - 8f, top + height - 2f)
+        canvas.drawRect(legRect, Paint().apply { color = Color.rgb(250, 247, 239) })
+        canvas.drawRect(legRect, Paint().apply { color = ColorBorder; strokeWidth = 0.5f; style = Paint.Style.STROKE })
+        canvas.drawRect(legRect.left + 5f, legRect.top + 3.5f, legRect.left + 12f, legRect.bottom - 3.5f, Paint().apply {
+            color = Color.rgb(212, 162, 56)
+        })
+        val pLeg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextDark; textSize = 5.4f }
+        canvas.drawText(
+            truncate("Profilo acustico • Timbro: $summaryNote", legRect.width() - 18f, pLeg),
+            legRect.left + 16f,
+            legRect.top + 8.8f,
+            pLeg
+        )
     }
 
     /**
