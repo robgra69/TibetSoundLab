@@ -1759,7 +1759,7 @@ fun AcousticReportScreen(
         ) {
             Icon(Icons.Default.PictureAsPdf, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Genera Certificato PDF (" + selectedCertificateTemplate.label + ")")
+            Text("Genera Certificato PDF", maxLines = 1, softWrap = false)
         }
 
         Spacer(Modifier.height(24.dp))
