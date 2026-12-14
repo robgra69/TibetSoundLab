@@ -1,6 +1,9 @@
 package com.tibetsound.lab.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,7 +17,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -28,15 +35,24 @@ import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
+import com.tibetsound.lab.domain.scoring.EvaluationStrictness
+import com.tibetsound.lab.domain.scoring.FiveAxisProfile
+import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.ui.components.BowlPhotoSelectorSection
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.ln
+import kotlin.math.sin
 
 private val CardDarkBg = Color(0xFF141B22)
 private val GoldAccent = Color(0xFFD4AF37)
 private val AmberLight = Color(0xFFFFD54F)
+private val CyanAccent = Color(0xFF4DD0E1)
+private val CoralAccent = Color(0xFFFF8A65)
+private val DangerRed = Color(0xFFEF5350)
 
 @Composable
 fun EmptyPlaceholderScreen(
@@ -91,19 +107,28 @@ fun CatalogScreen(
     onPrintCatalogPdf: () -> Unit = onExportCatalogPdf,
     onExportCsv: () -> Unit,
     onExportZip: () -> Unit,
-    onImportJsonClick: () -> Unit
+    onImportJsonClick: () -> Unit,
+    onDeleteBowl: (SingingBowlEntity) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filterAge by remember { mutableStateOf<BowlAgeCategory?>(null) }
+    var selectedTypologies by remember { mutableStateOf<Set<BowlTypology>>(emptySet()) }
+    var excludeTypologyMode by remember { mutableStateOf(false) }
+    var bowlPendingDelete by remember { mutableStateOf<SingingBowlEntity?>(null) }
 
-    val filteredBowls = remember(bowls, searchQuery, filterAge) {
+    val filteredBowls = remember(bowls, searchQuery, filterAge, selectedTypologies, excludeTypologyMode) {
         bowls.filter { b ->
             val matchesQuery = searchQuery.isBlank() ||
                 b.name.contains(searchQuery, ignoreCase = true) ||
                 b.catalogCode.contains(searchQuery, ignoreCase = true) ||
                 b.bowlTypology.label.contains(searchQuery, ignoreCase = true)
             val matchesAge = filterAge == null || b.ageCategory == filterAge
-            matchesQuery && matchesAge
+            val matchesTypology = when {
+                selectedTypologies.isEmpty() -> true
+                excludeTypologyMode -> b.bowlTypology !in selectedTypologies
+                else -> b.bowlTypology in selectedTypologies
+            }
+            matchesQuery && matchesAge && matchesTypology
         }
     }
 
@@ -271,6 +296,67 @@ fun CatalogScreen(
                             )
                         }
                     }
+
+                    // Filtro Tipologie con modalità Includi / Escludi
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (excludeTypologyMode) "Escludi tipologie:" else "Includi tipologie:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (excludeTypologyMode) CoralAccent else AmberLight
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(
+                                selected = !excludeTypologyMode,
+                                onClick = { excludeTypologyMode = false },
+                                label = { Text("Includi", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            FilterChip(
+                                selected = excludeTypologyMode,
+                                onClick = { excludeTypologyMode = true },
+                                label = { Text("Escludi", style = MaterialTheme.typography.labelSmall) }
+                            )
+                            if (selectedTypologies.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { selectedTypologies = emptySet() },
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
+                                ) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BowlTypology.entries.forEach { typ ->
+                            val isSelected = typ in selectedTypologies
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedTypologies = if (isSelected) {
+                                        selectedTypologies - typ
+                                    } else {
+                                        selectedTypologies + typ
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (excludeTypologyMode && isSelected) "✕ ${typ.label}" else typ.label,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -290,9 +376,9 @@ fun CatalogScreen(
                         )
                         Text(
                             text = if (bowls.isEmpty()) {
-                                "Esegui un'analisi nella prima scheda e premi 'Salva Campana' nel Report per archiviare lo strumento."
+                                "Esegui un'analisi nella prima scheda e premi 'Archivia' per salvare lo strumento."
                             } else {
-                                "Prova a modificare il filtro di ricerca."
+                                "Prova a modificare i filtri di ricerca o tipologia."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -307,10 +393,41 @@ fun CatalogScreen(
                     bowl = bowl,
                     onOpenReport = { onSelectBowl(bowl) },
                     onReanalyze = { onReanalyzeBowl(bowl) },
-                    onPreviewPdf = { onExportPdf(bowl) }
+                    onPreviewPdf = { onExportPdf(bowl) },
+                    onRequestDelete = { bowlPendingDelete = bowl }
                 )
             }
         }
+    }
+
+    bowlPendingDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { bowlPendingDelete = null },
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = DangerRed) },
+            title = { Text("Eliminare definitivamente?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Stai per eliminare la campana \"${target.name}\" (${target.catalogCode}) dall'archivio. " +
+                        "L'operazione è definitiva e non può essere annullata."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBowl(target)
+                        bowlPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DangerRed, contentColor = Color.White)
+                ) {
+                    Text("Elimina", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { bowlPendingDelete = null }) {
+                    Text("Annulla")
+                }
+            }
+        )
     }
 }
 
@@ -319,7 +436,8 @@ private fun CatalogBowlCard(
     bowl: SingingBowlEntity,
     onOpenReport: () -> Unit,
     onReanalyze: () -> Unit,
-    onPreviewPdf: () -> Unit
+    onPreviewPdf: () -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
     val f0NoteText = ac?.let {
@@ -354,17 +472,33 @@ private fun CatalogBowlCard(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "${bowl.totalQualityScore}/100",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "${bowl.totalQualityScore}/100",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onRequestDelete,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Elimina campana",
+                            tint = DangerRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -421,6 +555,154 @@ private fun CatalogBowlCard(
     }
 }
 
+private fun bowlToFiveAxisProfile(bowl: SingingBowlEntity): FiveAxisProfile {
+    val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
+    val rep = bowl.qualityReport
+    if (ac != null && rep != null) {
+        return QualityScorer.computeFiveAxisProfile(ac, rep)
+    }
+    return FiveAxisProfile(
+        stability = (rep?.pitchStabilityScore ?: 65) / 10.0,
+        sustain = (rep?.sustainBalanceScore ?: 65) / 10.0,
+        harmonics = (rep?.modalRichnessScore ?: 65) / 10.0,
+        depth = (ac?.soundDepthIndex ?: 55.0) / 10.0,
+        power = if (ac != null) QualityScorer.computeSoundPowerOutOfTen(ac, rep?.strictnessLevel ?: EvaluationStrictness.PROFESSIONAL) else 6.0
+    )
+}
+
+@Composable
+private fun FiveAxisRadarChart(
+    bowlsWithProfiles: List<Pair<SingingBowlEntity, FiveAxisProfile>>,
+    colors: List<Color>,
+    modifier: Modifier = Modifier
+) {
+    val axisLabels = listOf("Stabilità", "Sustain", "Armonici", "Profondità", "Potenza")
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0E141A))
+            .padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.size(200.dp)) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val maxR = (minOf(size.width, size.height) / 2f) * 0.86f
+                val axes = 5
+
+                // Griglia concentrica (2, 4, 6, 8, 10)
+                for (ring in 1..5) {
+                    val r = maxR * (ring / 5f)
+                    val path = Path()
+                    for (i in 0 until axes) {
+                        val angle = (-PI / 2.0) + (2.0 * PI * i / axes)
+                        val px = cx + (r * cos(angle)).toFloat()
+                        val py = cy + (r * sin(angle)).toFloat()
+                        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                    }
+                    path.close()
+                    drawPath(
+                        path = path,
+                        color = Color.White.copy(alpha = if (ring == 5) 0.25f else 0.12f),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+
+                // Raggi degli assi
+                for (i in 0 until axes) {
+                    val angle = (-PI / 2.0) + (2.0 * PI * i / axes)
+                    val px = cx + (maxR * cos(angle)).toFloat()
+                    val py = cy + (maxR * sin(angle)).toFloat()
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.20f),
+                        start = Offset(cx, cy),
+                        end = Offset(px, py),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                // Poligoni delle campane (1..3)
+                bowlsWithProfiles.forEachIndexed { idx, (_, prof) ->
+                    val col = colors[idx % colors.size]
+                    val vals = listOf(prof.stability, prof.sustain, prof.harmonics, prof.depth, prof.power)
+                    val poly = Path()
+                    vals.forEachIndexed { i, v ->
+                        val norm = (v / 10.0).coerceIn(0.05, 1.0).toFloat()
+                        val angle = (-PI / 2.0) + (2.0 * PI * i / axes)
+                        val px = cx + (maxR * norm * cos(angle)).toFloat()
+                        val py = cy + (maxR * norm * sin(angle)).toFloat()
+                        if (i == 0) poly.moveTo(px, py) else poly.lineTo(px, py)
+                    }
+                    poly.close()
+                    drawPath(path = poly, color = col.copy(alpha = 0.22f))
+                    drawPath(path = poly, color = col, style = Stroke(width = 2.2.dp.toPx()))
+                }
+            }
+        }
+
+        // Etichette assi
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            axisLabels.forEachIndexed { idx, lbl ->
+                Text(
+                    text = "${idx + 1}. $lbl",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB0BEC5)
+                )
+            }
+        }
+
+        // Legenda + punteggi sintetici
+        bowlsWithProfiles.forEachIndexed { idx, (bowl, prof) ->
+            val col = colors[idx % colors.size]
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(col)
+                    )
+                    Text(
+                        text = "${bowl.catalogCode} (${bowl.name})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Text(
+                    text = "St:${String.format(Locale.US, "%.1f", prof.stability)} " +
+                        "Su:${String.format(Locale.US, "%.1f", prof.sustain)} " +
+                        "Ar:${String.format(Locale.US, "%.1f", prof.harmonics)} " +
+                        "Pr:${String.format(Locale.US, "%.1f", prof.depth)} " +
+                        "Po:${String.format(Locale.US, "%.1f", prof.power)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = col
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun CompatibilityAndSetScreen(
     bowls: List<SingingBowlEntity>,
@@ -429,14 +711,23 @@ fun CompatibilityAndSetScreen(
     designedSet: HarmonicSetDesignResult?,
     onComparePair: (SingingBowlEntity, SingingBowlEntity) -> Unit,
     onDesignSet: (Int, TuningReference?) -> Unit,
+    onEvaluateCustomSet: (List<SingingBowlEntity>, TuningReference?) -> Unit = { _, _ -> },
     onExportSetPdf: (HarmonicSetDesignResult) -> Unit,
     onExportMatrixCsv: (CompatibilityMatrixReport) -> Unit,
     onExportSetJson: (HarmonicSetDesignResult) -> Unit
 ) {
-    var selectedBowlA by remember(bowls) { mutableStateOf(bowls.firstOrNull()) }
-    var selectedBowlB by remember(bowls) { mutableStateOf(bowls.getOrNull(1)) }
+    var radarSelectedIds by remember(bowls) {
+        mutableStateOf(bowls.take(2).map { it.id })
+    }
     var targetSetCount by remember { mutableIntStateOf(5) }
     var setTuningFilter by remember { mutableStateOf<TuningReference?>(null) }
+    var manualSetMode by remember { mutableStateOf(false) }
+    var manualSetSelectedIds by remember(bowls) { mutableStateOf<List<Long>>(emptyList()) }
+
+    val radarBowls = remember(bowls, radarSelectedIds) {
+        radarSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }.take(3)
+    }
+    val radarColors = listOf(AmberLight, CyanAccent, CoralAccent)
 
     Column(
         modifier = Modifier
@@ -453,29 +744,29 @@ fun CompatibilityAndSetScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "ARMONIA & ACCOPPIAMENTO",
+                    text = "ARMONIA, RADAR & ACCOPPIAMENTO",
                     style = MaterialTheme.typography.labelSmall,
                     color = GoldAccent,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Confronto Coppie e Progettazione Set",
+                    text = "Confronto Radar (1–3) e Set Armonico (fino a 9)",
                     style = MaterialTheme.typography.titleLarge,
                     color = Color.White,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Analizza gli intervalli armonici tra due campane o genera un set equilibrato dalla collezione.",
+                    text = "Confronta fino a 3 campane sul grafico radar a 5 assi o valuta l'abbinamento di un set fino a 9 campane.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFB0BEC5)
                 )
             }
         }
 
-        if (bowls.size < 2) {
+        if (bowls.isEmpty()) {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Salva almeno 2 campane in Catalogo per confrontare gli intervalli armonici e progettare set.",
+                    text = "Archivia almeno 1 campana in Catalogo per visualizzare il grafico radar (almeno 2 per confronti e set).",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp)
                 )
@@ -483,149 +774,229 @@ fun CompatibilityAndSetScreen(
             return@Column
         }
 
+        // SEZIONE 1: CONFRONTO 1-3 CAMPANE CON GRAFICO RADAR
         ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "1. Confronto Armonico tra Due Campane",
+                    text = "1. Confronto Visivo Radar (seleziona 1–3 campane)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
 
-                Text("Campana A:", style = MaterialTheme.typography.labelMedium)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    bowls.take(4).forEach { b ->
+                    bowls.forEach { b ->
+                        val isSelected = b.id in radarSelectedIds
                         FilterChip(
-                            selected = selectedBowlA?.id == b.id,
-                            onClick = { selectedBowlA = b },
-                            label = { Text(b.catalogCode, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                Text("Campana B:", style = MaterialTheme.typography.labelMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    bowls.take(4).forEach { b ->
-                        FilterChip(
-                            selected = selectedBowlB?.id == b.id,
-                            onClick = { selectedBowlB = b },
-                            label = { Text(b.catalogCode, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        val a = selectedBowlA
-                        val b = selectedBowlB
-                        if (a != null && b != null && a.id != b.id) {
-                            onComparePair(a, b)
-                        }
-                    },
-                    enabled = selectedBowlA != null && selectedBowlB != null && selectedBowlA?.id != selectedBowlB?.id,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.CompareArrows, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Calcola Compatibilità Coppia")
-                }
-
-                pairResult?.let {
-                    val acA = selectedBowlA?.percussionAnalysis ?: selectedBowlA?.rimmingAnalysis
-                    val acB = selectedBowlB?.percussionAnalysis ?: selectedBowlB?.rimmingAnalysis
-                    HorizontalDivider()
-                    if (acA != null && acB != null && acA.fundamentalHz > 0.0 && acB.fundamentalHz > 0.0) {
-                        val fLow = minOf(acA.fundamentalHz, acB.fundamentalHz)
-                        val fHigh = maxOf(acA.fundamentalHz, acB.fundamentalHz)
-                        val ratio = fHigh / fLow
-                        val diffHz = abs(acA.fundamentalHz - acB.fundamentalHz)
-                        val cents = 1200.0 * ln(ratio) / ln(2.0)
-
-                        Text(
-                            text = "Rapporto: ${String.format(Locale.US, "%.2f", ratio)}x  •  Δf: ${String.format(Locale.US, "%.2f", diffHz)} Hz (${String.format(Locale.US, "%.0f", cents)} cents)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = when {
-                                diffHz in 0.5..8.0 -> "Battimento binaurale attivo (${String.format(Locale.US, "%.2f", diffHz)} Hz): ideale per induzione alfa/theta e risonanza somatica."
-                                abs(ratio - 1.5) < 0.04 -> "Intervallo di Quinta Giusta (~3:2): massima consonanza armonica e apertura."
-                                abs(ratio - 2.0) < 0.05 -> "Intervallo di Ottava (2:1): fusione timbrica profonda e rinforzo della fondamentale."
-                                abs(ratio - 1.333) < 0.04 -> "Intervallo di Quarta Giusta (~4:3): equilibrio tonale stabile e distensivo."
-                                else -> "Complementarità timbrica su fasce spettrali distinte (${String.format(Locale.US, "%.1f", fLow)} Hz ↔ ${String.format(Locale.US, "%.1f", fHigh)} Hz)."
+                            selected = isSelected,
+                            onClick = {
+                                radarSelectedIds = when {
+                                    isSelected -> radarSelectedIds - b.id
+                                    radarSelectedIds.size < 3 -> radarSelectedIds + b.id
+                                    else -> radarSelectedIds.drop(1) + b.id
+                                }
                             },
-                            style = MaterialTheme.typography.bodySmall
+                            label = { Text("${b.catalogCode} • ${b.name.take(12)}", style = MaterialTheme.typography.labelSmall) }
                         )
-                    } else {
-                        Text(
-                            text = "Confronto registrato tra ${selectedBowlA?.catalogCode} e ${selectedBowlB?.catalogCode}.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                    }
+                }
+
+                if (radarBowls.isNotEmpty()) {
+                    val profiles = remember(radarBowls) {
+                        radarBowls.map { it to bowlToFiveAxisProfile(it) }
+                    }
+                    FiveAxisRadarChart(
+                        bowlsWithProfiles = profiles,
+                        colors = radarColors
+                    )
+                }
+
+                if (radarBowls.size == 2) {
+                    Button(
+                        onClick = { onComparePair(radarBowls[0], radarBowls[1]) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CompareArrows, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Analizza Compatibilità Coppia (${radarBowls[0].catalogCode} ↔ ${radarBowls[1].catalogCode})")
+                    }
+
+                    pairResult?.let {
+                        val acA = radarBowls[0].percussionAnalysis ?: radarBowls[0].rimmingAnalysis
+                        val acB = radarBowls[1].percussionAnalysis ?: radarBowls[1].rimmingAnalysis
+                        HorizontalDivider()
+                        if (acA != null && acB != null && acA.fundamentalHz > 0.0 && acB.fundamentalHz > 0.0) {
+                            val fLow = minOf(acA.fundamentalHz, acB.fundamentalHz)
+                            val fHigh = maxOf(acA.fundamentalHz, acB.fundamentalHz)
+                            val ratio = fHigh / fLow
+                            val diffHz = abs(acA.fundamentalHz - acB.fundamentalHz)
+                            val cents = 1200.0 * ln(ratio) / ln(2.0)
+
+                            Text(
+                                text = "Compatibilità: ${it.consonanceScore}/100  •  Rapporto ${String.format(Locale.US, "%.2f", ratio)}x  •  Δf: ${String.format(Locale.US, "%.2f", diffHz)} Hz (${String.format(Locale.US, "%.0f", cents)}c)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = it.therapeuticRecommendation,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // SEZIONE 2: COMPOSITORE SET ARMONICO (FINO A 9 CAMPANE)
         ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "2. Compositore Automatico Set Armonico",
+                    text = "2. Compositore e Valutatore Set (fino a 9 campane)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
 
-                Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(3, 4, 5, 7).forEach { n ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = !manualSetMode,
+                        onClick = { manualSetMode = false },
+                        label = { Text("Composizione Automatica") }
+                    )
+                    FilterChip(
+                        selected = manualSetMode,
+                        onClick = { manualSetMode = true },
+                        label = { Text("Selezione Manuale (fino a 9)") }
+                    )
+                }
+
+                if (!manualSetMode) {
+                    Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(3, 4, 5, 6, 7, 8, 9).forEach { n ->
+                            FilterChip(
+                                selected = targetSetCount == n,
+                                onClick = { targetSetCount = n },
+                                label = { Text("$n") }
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(
-                            selected = targetSetCount == n,
-                            onClick = { targetSetCount = n },
-                            label = { Text("$n campane") }
+                            selected = setTuningFilter == null,
+                            onClick = { setTuningFilter = null },
+                            label = { Text("Tutti") }
+                        )
+                        FilterChip(
+                            selected = setTuningFilter == TuningReference.HZ_432,
+                            onClick = { setTuningFilter = TuningReference.HZ_432 },
+                            label = { Text("432 Hz") }
+                        )
+                        FilterChip(
+                            selected = setTuningFilter == TuningReference.HZ_440,
+                            onClick = { setTuningFilter = TuningReference.HZ_440 },
+                            label = { Text("440 Hz") }
                         )
                     }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = setTuningFilter == null,
-                        onClick = { setTuningFilter = null },
-                        label = { Text("Tutti") }
+                    Button(
+                        onClick = { onDesignSet(targetSetCount, setTuningFilter) },
+                        enabled = bowls.size >= 3,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Genera Set Armonico Ottimale ($targetSetCount campane)")
+                    }
+                } else {
+                    Text(
+                        text = "Seleziona da 2 a 9 campane dall'archivio (${manualSetSelectedIds.size}/9):",
+                        style = MaterialTheme.typography.labelMedium
                     )
-                    FilterChip(
-                        selected = setTuningFilter == TuningReference.HZ_432,
-                        onClick = { setTuningFilter = TuningReference.HZ_432 },
-                        label = { Text("432 Hz") }
-                    )
-                    FilterChip(
-                        selected = setTuningFilter == TuningReference.HZ_440,
-                        onClick = { setTuningFilter = TuningReference.HZ_440 },
-                        label = { Text("440 Hz") }
-                    )
-                }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        bowls.forEach { b ->
+                            val isSelected = b.id in manualSetSelectedIds
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    manualSetSelectedIds = when {
+                                        isSelected -> manualSetSelectedIds - b.id
+                                        manualSetSelectedIds.size < 9 -> manualSetSelectedIds + b.id
+                                        else -> manualSetSelectedIds
+                                    }
+                                },
+                                label = { Text("${b.catalogCode} • ${b.name.take(12)}", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
 
-                Button(
-                    onClick = { onDesignSet(targetSetCount, setTuningFilter) },
-                    enabled = bowls.size >= 3,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Genera Set Armonico Ottimale")
+                    Button(
+                        onClick = {
+                            val chosen = manualSetSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }
+                            onEvaluateCustomSet(chosen, setTuningFilter)
+                        },
+                        enabled = manualSetSelectedIds.size >= 2,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Verified, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Valuta Abbinamento (${manualSetSelectedIds.size} campane)")
+                    }
                 }
 
                 designedSet?.let { setRes ->
                     HorizontalDivider()
-                    Text(
-                        text = "Set Selezionato (${setRes.selectedBowls.size} strumenti):",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CardDarkBg,
+                        border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "GIUDIZIO COMPATIBILITÀ SET (${setRes.selectedBowls.size} campane)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = GoldAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${setRes.overallSetHarmonyScore}/100",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = AmberLight,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Text(
+                                text = setRes.setSummaryItalian,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFECEFF1)
+                            )
+                        }
+                    }
+
                     setRes.selectedBowls.forEachIndexed { idx, b ->
                         val ac = b.percussionAnalysis ?: b.rimmingAnalysis
                         val f0Str = ac?.let {
@@ -704,6 +1075,7 @@ fun SaveBowlDialog(
     var weightText by remember { mutableStateOf("1100") }
     var rimText by remember { mutableStateOf("3.5") }
     var selectedTypology by remember { mutableStateOf(BowlTypology.THADOBATI) }
+    var typologyMenuExpanded by remember { mutableStateOf(false) }
     var selectedAge by remember { mutableStateOf(BowlAgeCategory.ANTICA) }
     var selectedAlloy by remember { mutableStateOf(AlloyType.SEVEN_METALS_BRONZE) }
     var selectedCraft by remember { mutableStateOf(CraftsmanshipType.HAND_HAMMERED) }
@@ -753,29 +1125,40 @@ fun SaveBowlDialog(
                     }
                 }
 
-                Text("Tipologia:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BowlTypology.entries.take(4).forEach { typ ->
-                        FilterChip(
-                            selected = selectedTypology == typ,
-                            onClick = { selectedTypology = typ },
-                            label = { Text(typ.label, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-                if (BowlTypology.entries.size > 4) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Selezione Tipologia tramite tendina (Dropdown)
+                Text("Tipologia Campana:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { typologyMenuExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        BowlTypology.entries.drop(4).forEach { typ ->
-                            FilterChip(
-                                selected = selectedTypology == typ,
-                                onClick = { selectedTypology = typ },
-                                label = { Text(typ.label, style = MaterialTheme.typography.labelSmall) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(selectedTypology.label, fontWeight = FontWeight.SemiBold)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Seleziona tipologia")
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = typologyMenuExpanded,
+                        onDismissRequest = { typologyMenuExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.75f)
+                    ) {
+                        BowlTypology.entries.forEach { typ ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = typ.label,
+                                        fontWeight = if (typ == selectedTypology) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    selectedTypology = typ
+                                    typologyMenuExpanded = false
+                                }
                             )
                         }
                     }
