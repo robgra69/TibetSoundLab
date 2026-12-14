@@ -322,6 +322,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 analyzer.setNoiseFloorDb(db)
                 val dbTxt = String.format(Locale.US, "%.1f", db)
                 _statusMessage.value = "Rumore ambientale calibrato: " + dbTxt + " dBFS"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore calibrazione ambientale: " + e.message
             } finally {
@@ -343,7 +345,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val autoStopEnabled = isManual && _autoStopOnMinThreshold.value
             val thresholdDb = _minSilenceThresholdDb.value
             val holdSec = _minSilenceHoldSec.value
-            val duration = if (isManual) 3600 else _testDurationSec.value
+            // 0 = modalità manuale: il motore usa MAX_MANUAL_DURATION_SEC come limite di memoria
+            val duration = if (isManual) 0 else _testDurationSec.value
             val strictness = _evaluationStrictness.value
             val startTimeMs = System.currentTimeMillis()
 
@@ -409,8 +412,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Rilevazione " + mode.label + " completata in " + elapsedTxt + "s (" + strictness.shortLabel + "). Microfono spento."
                 }
                 onCompleted()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                _statusMessage.value = "Memoria insufficiente per la registrazione: riduci la durata."
             } catch (e: Exception) {
-                _statusMessage.value = "Acquisizione interrotta: " + e.message
+                _statusMessage.value = "Acquisizione interrotta: " + (e.message ?: e.javaClass.simpleName)
             } finally {
                 autoStopWatchJob?.cancel()
                 autoStopWatchJob = null
@@ -598,6 +605,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     "Campana " + typology.label + " (" + ageCategory.label + ") salvata (" + code + ")"
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore archiviazione campana: " + e.message
             }
@@ -695,23 +704,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _latestAnalysis.value = primaryAnalysis
                 _latestQualityReport.value = updatedReport
                 _statusMessage.value = "Rianalisi DSP (" + strictness.shortLabel + ") completata per " + bowl.name
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore rianalisi: " + e.message
             }
         }
     }
 
+    /** Importa un backup del catalogo: JSON semplice oppure ZIP completo (JSON + foto + audio). */
     fun importCatalogFromJsonUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val content = getApplication<Application>().contentResolver
-                    .openInputStream(uri)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
+                val app = getApplication<Application>()
+                val photosDir = File(app.filesDir, "photos").apply { mkdirs() }
+                val audioDir = File(app.filesDir, "audio").apply { mkdirs() }
 
-                if (content.isNullOrBlank()) {
-                    _statusMessage.value = "File JSON vuoto o non leggibile."
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null || bytes.isEmpty()) {
+                    _statusMessage.value = "File di backup vuoto o non leggibile."
                     return@launch
+                }
+
+                val isZip = bytes.size > 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
+                var restoredFiles = 0
+                val content: String
+                if (isZip) {
+                    var json: String? = null
+                    java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(bytes)).use { zin ->
+                        var entry = zin.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                // Solo il nome file: evita percorsi con ".." (zip-slip)
+                                val safeName = File(entry.name).name
+                                when {
+                                    entry.name == "catalog_backup.json" ->
+                                        json = zin.readBytes().toString(Charsets.UTF_8)
+                                    entry.name.startsWith("photos/") && safeName.isNotBlank() -> {
+                                        File(photosDir, safeName).outputStream().use { zin.copyTo(it) }
+                                        restoredFiles++
+                                    }
+                                    entry.name.startsWith("audio/") && safeName.isNotBlank() -> {
+                                        File(audioDir, safeName).outputStream().use { zin.copyTo(it) }
+                                        restoredFiles++
+                                    }
+                                }
+                            }
+                            zin.closeEntry()
+                            entry = zin.nextEntry
+                        }
+                    }
+                    if (json.isNullOrBlank()) {
+                        _statusMessage.value = "Il backup ZIP non contiene catalog_backup.json."
+                        return@launch
+                    }
+                    content = json!!
+                } else {
+                    content = bytes.toString(Charsets.UTF_8)
                 }
 
                 val importedBowls = CsvJsonExporter.parseCatalogBackupJson(content)
@@ -720,23 +769,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                // I percorsi salvati sono assoluti del dispositivo di origine: si rimappano sul nome file locale.
+                fun remap(path: String?, dir: File): String? {
+                    if (path.isNullOrBlank()) return null
+                    val local = File(dir, File(path).name)
+                    return if (local.exists()) local.absolutePath else null
+                }
+
                 val existingMap = dao.getAllBowlsSnapshot().associateBy { it.catalogCode }
                 var restoredCount = 0
+                var missingMedia = 0
 
                 for (item in importedBowls) {
                     val existing = existingMap[item.catalogCode]
+                    val photos = item.photoPaths.mapNotNull { remap(it, photosDir) }
+                    val percWav = remap(item.percussionWavPath, audioDir)
+                    val rimWav = remap(item.rimmingWavPath, audioDir)
+                    missingMedia += (item.photoPaths.size - photos.size) +
+                        (if (item.percussionWavPath != null && percWav == null) 1 else 0) +
+                        (if (item.rimmingWavPath != null && rimWav == null) 1 else 0)
                     val sanitized = item.copy(
                         id = existing?.id ?: 0L,
-                        photoPaths = item.photoPaths.filter { File(it).exists() },
-                        percussionWavPath = item.percussionWavPath?.takeIf { File(it).exists() },
-                        rimmingWavPath = item.rimmingWavPath?.takeIf { File(it).exists() }
+                        photoPaths = photos,
+                        percussionWavPath = percWav,
+                        rimmingWavPath = rimWav,
+                        percussionAnalysis = item.percussionAnalysis?.let { a ->
+                            percWav?.let { a.copy(wavFilePath = it) } ?: a
+                        },
+                        rimmingAnalysis = item.rimmingAnalysis?.let { a ->
+                            rimWav?.let { a.copy(wavFilePath = it) } ?: a
+                        }
                     )
                     dao.insertOrUpdate(sanitized)
                     restoredCount++
                 }
-                _statusMessage.value = "Importate " + restoredCount + " campane dal backup JSON."
+                _statusMessage.value = "Importate " + restoredCount + " campane" +
+                    (if (isZip) " e " + restoredFiles + " file multimediali" else "") + "." +
+                    (if (missingMedia > 0) " Attenzione: " + missingMedia +
+                        " foto/audio non trovati (usa il backup ZIP completo per ripristinarli)." else "")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione JSON: " + e.message
+                _statusMessage.value = "Errore importazione backup: " + (e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -823,6 +897,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedBowlForReport.value = updated
                 }
                 _statusMessage.value = "Nome campana aggiornato: " + trimmed + " (" + bowl.catalogCode + ")"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore aggiornamento nome campana: " + e.message
             }
@@ -840,6 +916,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _editingBowlId.value = null
                 }
                 _statusMessage.value = "Campana ${bowl.name} (${bowl.catalogCode}) eliminata definitivamente dall'archivio."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore eliminazione campana: " + e.message
             }
@@ -907,6 +985,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF generato è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF: " + e.message
             }
@@ -985,6 +1065,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF di anteprima è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione certificato: " + e.message
             }
@@ -1009,6 +1091,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF del catalogo è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione catalogo PDF: " + e.message
             }
@@ -1028,6 +1112,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF del set armonico è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF set: " + e.message
             }
@@ -1066,6 +1152,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato " + template.label + " " + bowl.catalogCode)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore condivisione certificato: " + e.message
             }
@@ -1081,6 +1169,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (" + setDesign.targetCount + " campane)")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore condivisione PDF set: " + e.message
             }
@@ -1097,6 +1187,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione CSV: " + e.message
             }
@@ -1112,6 +1204,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione matrice CSV: " + e.message
             }
@@ -1127,6 +1221,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (" + setDesign.targetCount + " campane)")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione JSON set: " + e.message
             }
@@ -1143,6 +1239,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore creazione backup ZIP: " + e.message
             }
@@ -1168,7 +1266,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             ctx.startActivity(chooser)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
             _statusMessage.value = "Impossibile aprire la condivisione: " + e.message
         }
     }
@@ -1204,6 +1304,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     start()
                 }
                 mediaPlayer = mp
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 stopAudioPlayback()
                 _statusMessage.value = "Impossibile riprodurre l'audio: " + e.message
@@ -1264,6 +1366,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         delay(250L)
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore riproduzione sequenza set: " + e.message
             } finally {
