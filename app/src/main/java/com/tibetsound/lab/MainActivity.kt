@@ -325,6 +325,9 @@ private fun TibetSoundRootApp(
     val previewPdfState by vm.previewPdfState.collectAsState()
     val previewPhotoAvailable by vm.previewPhotoAvailable.collectAsState()
     val includeCertificatePhoto by vm.includeCertificatePhoto.collectAsState()
+    val activePlayingWavPath by vm.activePlayingWavPath.collectAsState()
+    val isPlayingSetSequence by vm.isPlayingSetSequence.collectAsState()
+    val playingSetBowlId by vm.playingSetBowlId.collectAsState()
     val statusMessage by vm.statusMessage.collectAsState()
 
     val telemetry by vm.analyzer.liveTelemetry.collectAsState()
@@ -373,6 +376,7 @@ private fun TibetSoundRootApp(
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
         if (hasPerm) {
+            vm.stopAudioPlayback()
             vm.startRecordingAnalysis()
         } else {
             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -510,7 +514,9 @@ private fun TibetSoundRootApp(
                             },
                             onArchiveBowlClick = { showSaveDialog = true },
                             selectedBowl = selectedBowl,
-                            onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) }
+                            onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) },
+                            activePlayingWavPath = activePlayingWavPath,
+                            onTogglePlayWav = { path -> vm.togglePlayWav(path) }
                         )
                     } else {
                         EmptyPlaceholderScreen(
@@ -564,7 +570,12 @@ private fun TibetSoundRootApp(
                         onEvaluateCustomSet = { list, tuning -> vm.evaluateCustomHarmonicSet(list, tuning) },
                         onExportSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
                         onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },
-                        onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) }
+                        onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) },
+                        activePlayingWavPath = activePlayingWavPath,
+                        isPlayingSetSequence = isPlayingSetSequence,
+                        playingSetBowlId = playingSetBowlId,
+                        onTogglePlayWav = { path -> vm.togglePlayWav(path) },
+                        onTogglePlaySet = { list -> vm.togglePlayHarmonicSet(list) }
                     )
                 }
 
