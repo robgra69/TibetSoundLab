@@ -262,7 +262,7 @@ fun CatalogScreen(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Importa JSON", color = AmberLight, style = MaterialTheme.typography.labelSmall)
+                            Text("Importa backup", color = AmberLight, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
