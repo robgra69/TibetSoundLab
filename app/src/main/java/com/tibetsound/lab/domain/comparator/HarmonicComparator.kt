@@ -375,4 +375,65 @@ object HarmonicComparator {
             matrix = finalMatrix
         )
     }
+
+    /**
+     * Valuta un set personalizzato scelto manualmente dall'utente (da 2 fino a 9 campane),
+     * calcolando il grado di compatibilità complessivo e suggerendo l'utilizzo ottimale.
+     */
+    fun evaluateCustomSet(
+        selectedBowls: List<SingingBowlEntity>,
+        preferredTuning: TuningReference? = null
+    ): HarmonicSetDesignResult? {
+        val limited = selectedBowls.distinctBy { it.id }.take(9)
+        if (limited.size < 2) return null
+
+        val sorted = limited.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0 }
+        val matrix = buildCompatibilityMatrix(sorted)
+        val freqs = matrix.frequenciesHz
+        val minF = freqs.minOrNull() ?: 100.0
+        val maxF = freqs.maxOrNull() ?: 500.0
+        val avgQuality = sorted.map { it.totalQualityScore }.average()
+        val overallScore = (matrix.averageConsonanceScore * 0.72 + avgQuality * 0.28).roundToInt().coerceIn(25, 100)
+
+        val compatLabel = when {
+            overallScore >= 85 -> "Compatibilità Eccellente (Set Armonico da Concerto / Master)"
+            overallScore >= 74 -> "Ottima Compatibilità (Set Terapeutico Equilibrato)"
+            overallScore >= 62 -> "Buona Compatibilità (Set Versatile con Contrasti Timbrici)"
+            else -> "Compatibilità Moderata (Consigliato uso sequenziale, non simultaneo)"
+        }
+
+        val optimalUsage = when {
+            sorted.size >= 7 && overallScore >= 75 ->
+                "Utilizzo ottimale: Bagno sonoro immersivo completo, armonizzazione dei 7 centri energetici e sessioni di gruppo."
+            sorted.size in 4..6 && overallScore >= 75 ->
+                "Utilizzo ottimale: Trattamento individuale completo (radicamento, cuore e rilassamento profondo) e meditazione guidata."
+            sorted.size in 2..3 && matrix.pairDetails.any { (it.directBeatHz ?: 99.0) in 0.8..6.0 } ->
+                "Utilizzo ottimale: Induzione binaurale (onde Alpha/Theta), rilassamento rapido e lavoro mirato sul sistema nervoso."
+            overallScore >= 68 ->
+                "Utilizzo ottimale: Pratiche meditative, transizioni sonore progressive e sessioni di riequilibrio."
+            else ->
+                "Utilizzo ottimale: Suonare le campane in sequenza alternata (una alla volta) per valorizzarne i timbri distinti."
+        }
+
+        val sequence = sorted.mapIndexed { idx, b ->
+            val f = (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: 0.0
+            "${idx + 1}. ${b.catalogCode} (${b.name}) — ${String.format("%.1f", f)} Hz"
+        }
+
+        val summary = "$compatLabel — Punteggio set: $overallScore/100 " +
+            "(consonanza media coppie: ${String.format("%.1f", matrix.averageConsonanceScore)}/100, " +
+            "estensione ${String.format("%.1f", minF)}–${String.format("%.1f", maxF)} Hz). $optimalUsage"
+
+        return HarmonicSetDesignResult(
+            targetCount = sorted.size,
+            tuningPreference = preferredTuning?.label ?: "Misto / Libero",
+            selectedBowls = sorted,
+            overallSetHarmonyScore = overallScore,
+            averagePairConsonance = matrix.averageConsonanceScore,
+            frequencySpanHz = minF to maxF,
+            recommendedSequence = sequence,
+            setSummaryItalian = summary,
+            matrix = matrix
+        )
+    }
 }
