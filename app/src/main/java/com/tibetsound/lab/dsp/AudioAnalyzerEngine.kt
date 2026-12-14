@@ -331,7 +331,7 @@ class AudioAnalyzerEngine {
         requestedMode: ExcitationMode = ExcitationMode.PERCUSSION,
         preferredTuning: TuningReference = TuningReference.HZ_432
     ): AcousticAnalysisResult = withContext(Dispatchers.IO) {
-        val isManualMode = durationSec <= 0
+        val isManualMode = durationSec <= 0 || durationSec > MAX_MANUAL_DURATION_SEC
         val effectiveMaxSec = if (isManualMode) MAX_MANUAL_DURATION_SEC else durationSec
         val totalSamplesTarget = SAMPLE_RATE * effectiveMaxSec
         val allSamples = FloatArray(totalSamplesTarget)
