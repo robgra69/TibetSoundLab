@@ -14,28 +14,36 @@ enum class EvaluationStrictness(
     val shortLabel: String,
     val description: String,
     val sustainTargetMultiplier: Double,
-    val scorePenaltyOffset: Double
+    val scorePenaltyOffset: Double,
+    val recommendedDurationSec: Int,
+    val minReliableSessionSec: Double
 ) {
     STANDARD(
         label = "1. Normale",
         shortLabel = "Normale",
-        description = "Scala didattica e da studio, più indulgente su durate medie e transiente iniziale.",
-        sustainTargetMultiplier = 0.75,
-        scorePenaltyOffset = 0.0
+        description = "Livello base (15–30 s): compensa rilevazioni brevi o ambienti non trattati.",
+        sustainTargetMultiplier = 0.72,
+        scorePenaltyOffset = 0.0,
+        recommendedDurationSec = 20,
+        minReliableSessionSec = 15.0
     ),
     PROFESSIONAL(
         label = "2. Professionale",
         shortLabel = "Pro",
-        description = "Taratura bilanciata su tenuta nell'intervallo, Q-factor, EDT e durata effettiva.",
+        description = "Standard certificato (30–45 s): parametri calibrati su campane professionali.",
         sustainTargetMultiplier = 1.00,
-        scorePenaltyOffset = 8.0
+        scorePenaltyOffset = 4.0,
+        recommendedDurationSec = 35,
+        minReliableSessionSec = 30.0
     ),
     MASTER(
         label = "3. Rigorosa",
         shortLabel = "Rigorosa",
-        description = "Taratura concertistica severa: richiede lunga tenuta reale, EDT lineare e sustain selettivo.",
-        sustainTargetMultiplier = 1.25,
-        scorePenaltyOffset = 13.5
+        description = "Livello concertistico (60 s o Manuale): nessuna tolleranza, richiede coda completa.",
+        sustainTargetMultiplier = 1.30,
+        scorePenaltyOffset = 7.5,
+        recommendedDurationSec = 60,
+        minReliableSessionSec = 55.0
     )
 }
 
@@ -94,28 +102,97 @@ object QualityScorer {
     private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
-    private fun computeDurationCurveScore(effectiveSec: Double): Double {
+    /**
+     * Curva realistica di durata udibile (RT60) per campane tibetane (scala Pro = 1.0x):
+     * 10s -> 24 | 20s -> 46 | 30s -> 64 | 45s -> 80 | 65s -> 92 | 95s+ -> 99-100
+     */
+    private fun computeDurationCurveScore(normalizedRt60Sec: Double): Double {
         return when {
-            effectiveSec <= 0.0 -> 10.0
-            effectiveSec < 15.0 -> 10.0 + (effectiveSec / 15.0) * 22.0
-            effectiveSec < 30.0 -> 32.0 + ((effectiveSec - 15.0) / 15.0) * 16.0
-            effectiveSec < 60.0 -> 48.0 + ((effectiveSec - 30.0) / 30.0) * 18.0
-            effectiveSec < 120.0 -> 66.0 + ((effectiveSec - 60.0) / 60.0) * 16.0
-            effectiveSec < 180.0 -> 82.0 + ((effectiveSec - 120.0) / 60.0) * 10.0
-            else -> (92.0 + ((effectiveSec - 180.0) / 120.0) * 8.0).coerceAtMost(100.0)
+            normalizedRt60Sec <= 0.0 -> 10.0
+            normalizedRt60Sec < 10.0 -> 10.0 + (normalizedRt60Sec / 10.0) * 14.0
+            normalizedRt60Sec < 20.0 -> 24.0 + ((normalizedRt60Sec - 10.0) / 10.0) * 22.0
+            normalizedRt60Sec < 30.0 -> 46.0 + ((normalizedRt60Sec - 20.0) / 10.0) * 18.0
+            normalizedRt60Sec < 45.0 -> 64.0 + ((normalizedRt60Sec - 30.0) / 15.0) * 16.0
+            normalizedRt60Sec < 65.0 -> 80.0 + ((normalizedRt60Sec - 45.0) / 20.0) * 12.0
+            normalizedRt60Sec < 95.0 -> 92.0 + ((normalizedRt60Sec - 65.0) / 30.0) * 6.5
+            else -> (98.5 + ((normalizedRt60Sec - 95.0) / 45.0) * 1.5).coerceAtMost(100.0)
         }
     }
 
-    private fun computeSessionReliability(sessionSec: Double): Double {
+    /**
+     * Punteggio di tenuta basato sul tasso di decadimento reale (dB/s = 20 / T20).
+     * Indipendente dalla durata della registrazione: non penalizza test lunghi (60s+).
+     */
+    private fun computeDecayRateScore(decayRateDbPerSec: Double, strictness: EvaluationStrictness): Double {
+        val targetSlowRate = when (strictness) {
+            EvaluationStrictness.STANDARD -> 1.15   // <= 1.15 dB/s -> eccellente in Normale
+            EvaluationStrictness.PROFESSIONAL -> 0.85 // <= 0.85 dB/s -> eccellente in Pro
+            EvaluationStrictness.MASTER -> 0.62     // <= 0.62 dB/s -> eccellente in Rigorosa
+        }
+        val ratio = (decayRateDbPerSec / targetSlowRate).coerceAtLeast(0.3)
         return when {
-            sessionSec <= 5.0 -> 0.65
-            sessionSec < 15.0 -> 0.65 + ((sessionSec - 5.0) / 10.0) * 0.12
-            sessionSec < 30.0 -> 0.77 + ((sessionSec - 15.0) / 15.0) * 0.09
-            sessionSec < 60.0 -> 0.86 + ((sessionSec - 30.0) / 30.0) * 0.07
-            sessionSec < 120.0 -> 0.93 + ((sessionSec - 60.0) / 60.0) * 0.05
-            else -> 1.00
+            ratio <= 0.75 -> 98.0
+            ratio <= 1.00 -> 90.0 + ((1.00 - ratio) / 0.25) * 8.0
+            ratio <= 1.50 -> 74.0 + ((1.50 - ratio) / 0.50) * 16.0
+            ratio <= 2.30 -> 50.0 + ((2.30 - ratio) / 0.80) * 24.0
+            ratio <= 3.50 -> 28.0 + ((3.50 - ratio) / 1.20) * 22.0
+            else -> (28.0 - (ratio - 3.50) * 8.0).coerceAtLeast(12.0)
         }
     }
+
+    /**
+     * Affidabilità della sessione rispetto al livello selezionato (0.70 .. 1.00).
+     */
+    private fun computeSessionReliability(sessionSec: Double, strictness: EvaluationStrictness): Double {
+        val minReq = strictness.minReliableSessionSec
+        val ratio = (sessionSec / minReq).coerceIn(0.25, 1.15)
+        return when {
+            ratio >= 1.0 -> 1.00
+            ratio >= 0.75 -> 0.90 + ((ratio - 0.75) / 0.25) * 0.10
+            ratio >= 0.50 -> 0.80 + ((ratio - 0.50) / 0.25) * 0.10
+            else -> 0.70 + ((ratio - 0.25) / 0.25) * 0.10
+        }
+    }
+
+    /**
+     * Unica fonte di verità per "Potenza del Suono" (0..100, dividere per 10 per scala 0..10).
+     * Calibrata su microfoni smartphone reali: combina proiezione pulita (HNR),
+     * focalizzazione modale e sostegno energetico (T20 + corpo F0/F1).
+     */
+    fun computeSoundPowerScore(
+        acoustic: AcousticAnalysisResult,
+        strictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL
+    ): Int {
+        val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
+        val hnr = acoustic.harmonicToNoiseRatioDb
+        val flatness = acoustic.spectralFlatness.coerceIn(0.0, 1.0)
+        val t20 = maxOf(acoustic.sustainT20Sec, 0.5)
+
+        val hnrFloor = if (isRimming) 10.0 else 12.0
+        val hnrCeil = when (strictness) {
+            EvaluationStrictness.STANDARD -> if (isRimming) 23.0 else 26.0
+            EvaluationStrictness.PROFESSIONAL -> if (isRimming) 27.0 else 31.0
+            EvaluationStrictness.MASTER -> if (isRimming) 31.0 else 35.0
+        }
+        val hnrNorm = ((hnr - hnrFloor) / (hnrCeil - hnrFloor)).coerceIn(0.0, 1.0) * 100.0
+
+        val focusScore = ((1.0 - (flatness / 0.20).coerceIn(0.0, 1.0)) * 100.0).coerceIn(15.0, 100.0)
+
+        val t20Target = when (strictness) {
+            EvaluationStrictness.STANDARD -> 14.0
+            EvaluationStrictness.PROFESSIONAL -> 20.0
+            EvaluationStrictness.MASTER -> 28.0
+        }
+        val energyBodyScore = ((t20 / t20Target).coerceIn(0.15, 1.15) / 1.15 * 100.0).coerceIn(15.0, 100.0)
+
+        val rawPower = (hnrNorm * 0.48) + (focusScore * 0.24) + (energyBodyScore * 0.28)
+        return rawPower.roundToInt().coerceIn(18, 99)
+    }
+
+    fun computeSoundPowerOutOfTen(
+        acoustic: AcousticAnalysisResult,
+        strictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL
+    ): Double = (computeSoundPowerScore(acoustic, strictness) / 10.0).coerceIn(0.0, 10.0)
 
     private fun evaluateTimbralPurity(
         acoustic: AcousticAnalysisResult,
@@ -127,33 +204,33 @@ object QualityScorer {
         val inharm = acoustic.inharmonicityIndex.coerceAtLeast(0.0)
         val highShimmer = acoustic.bandBalance.shimmerHighPercent.coerceIn(0.0, 100.0)
 
-        val spectralFocusPct = ((1.0 - (flatness / 0.18).coerceIn(0.0, 1.0)) * 100.0).coerceIn(5.0, 99.0)
+        val spectralFocusPct = ((1.0 - (flatness / 0.18).coerceIn(0.0, 1.0)) * 100.0).coerceIn(10.0, 99.0)
 
         val hnrTargetDb = if (isRimming) {
             when (strictness) {
-                EvaluationStrictness.STANDARD -> 27.0
-                EvaluationStrictness.PROFESSIONAL -> 31.0
-                EvaluationStrictness.MASTER -> 35.0
+                EvaluationStrictness.STANDARD -> 20.0
+                EvaluationStrictness.PROFESSIONAL -> 25.0
+                EvaluationStrictness.MASTER -> 30.0
             }
         } else {
             when (strictness) {
-                EvaluationStrictness.STANDARD -> 32.0
-                EvaluationStrictness.PROFESSIONAL -> 37.0
-                EvaluationStrictness.MASTER -> 41.0
+                EvaluationStrictness.STANDARD -> 24.0
+                EvaluationStrictness.PROFESSIONAL -> 29.0
+                EvaluationStrictness.MASTER -> 34.0
             }
         }
-        val hnrComponent = ((hnr / hnrTargetDb) * 100.0).coerceIn(15.0, 100.0)
+        val hnrComponent = (((hnr - 8.0) / (hnrTargetDb - 8.0)) * 100.0).coerceIn(15.0, 100.0)
 
         val inharmAllowance = when (strictness) {
-            EvaluationStrictness.STANDARD -> 95.0
-            EvaluationStrictness.PROFESSIONAL -> 75.0
-            EvaluationStrictness.MASTER -> 58.0
+            EvaluationStrictness.STANDARD -> 105.0
+            EvaluationStrictness.PROFESSIONAL -> 80.0
+            EvaluationStrictness.MASTER -> 60.0
         }
-        val alloyCoherenceComponent = (100.0 - ((inharm / inharmAllowance) * 45.0)).coerceIn(25.0, 100.0)
+        val alloyCoherenceComponent = (100.0 - ((inharm / inharmAllowance) * 48.0)).coerceIn(20.0, 100.0)
 
-        val shimmerThreshold = if (isRimming) 55.0 else 44.0
+        val shimmerThreshold = if (isRimming) 58.0 else 46.0
         val harshnessPenalty = if (highShimmer > shimmerThreshold) {
-            ((highShimmer - shimmerThreshold) * 0.75).coerceAtMost(22.0)
+            ((highShimmer - shimmerThreshold) * 0.65).coerceAtMost(20.0)
         } else {
             0.0
         }
@@ -170,28 +247,27 @@ object QualityScorer {
         }
 
         val rawPurity = (hnrComponent * 0.44) +
-            (spectralFocusPct * 0.34) +
-            (alloyCoherenceComponent * 0.22) -
-            harshnessPenalty -
-            (strictness.scorePenaltyOffset * 0.35)
+            (spectralFocusPct * 0.32) +
+            (alloyCoherenceComponent * 0.24) -
+            harshnessPenalty
 
-        val purityScore = rawPurity.roundToInt().coerceIn(20, 98)
+        val purityScore = rawPurity.roundToInt().coerceIn(20, 99)
 
         val cleanlinessLabel = when {
-            purityScore >= 84 -> "Emissione cristallina e vellutata"
-            purityScore >= 70 -> "Timbro pulito e ben focalizzato"
-            purityScore >= 55 -> "Purezza discreta con lieve alone di fondo"
+            purityScore >= 85 -> "Emissione cristallina e vellutata"
+            purityScore >= 72 -> "Timbro pulito e ben focalizzato"
+            purityScore >= 56 -> "Purezza discreta con lieve alone di fondo"
             else -> "Emissione sporcata da fruscio di contatto o dispersione spettrale"
         }
 
         val projectionLabel = when {
-            hnr >= 32.0 -> "proiezione potente"
-            hnr >= 22.0 -> "buona proiezione nello spazio"
+            hnr >= 26.0 -> "proiezione potente"
+            hnr >= 19.0 -> "buona proiezione nello spazio"
             else -> "emissione intima / raccolta"
         }
 
         val practicalAdvice = when {
-            isRimming && hnr < 22.0 -> "Riduci la pressione sul bordo per diminuire il fruscio del batacchio."
+            isRimming && hnr < 18.0 -> "Riduci la pressione sul bordo per diminuire il fruscio del batacchio."
             harshnessPenalty >= 8.0 -> "Forte presenza acuta (${fmt0(highShimmer)}%): usa un battente più morbido per arrotondare il timbro."
             spectralFocusPct >= 82.0 && inharm < 45.0 -> "Lega acusticamente molto omogenea con picchi modali netti."
             else -> "Profilo ${acoustic.acousticMorphologyProfile}."
@@ -216,140 +292,160 @@ object QualityScorer {
         sessionDurationSec: Double? = null
     ): QualityReport {
         val isRimming = acoustic.detectedExcitationMode == ExcitationMode.RIMMING
-        val modeFactor = if (isRimming) 0.72 else 1.0
+        val modeFactor = if (isRimming) 0.78 else 1.0
 
         val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
-        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.65)
-        val effectiveSessionSec = (sessionDurationSec ?: maxOf(measuredT20, acoustic.schroederEdtSec, 30.0))
+        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.85)
+        val effectiveSessionSec = (sessionDurationSec ?: maxOf(acoustic.durationSec, measuredT20, 20.0))
             .coerceAtLeast(1.0)
 
+        // 1. SUSTAIN / DURATA (curva realistica + tasso dB/s + Q-factor + EDT/RT60 corretto)
         val decayRateDbPerSec = 20.0 / measuredT20
-        val intervalDropDb = (decayRateDbPerSec * effectiveSessionSec).coerceIn(0.2, 60.0)
-        val intervalReductionPct = ((intervalDropDb / 60.0) * 100.0).coerceIn(0.5, 100.0)
-        val intervalRetentionPct = (100.0 - intervalReductionPct).coerceIn(0.0, 99.5)
-
-        val retentionDynamicWindowDb = when (strictness) {
-            EvaluationStrictness.STANDARD -> 48.0
-            EvaluationStrictness.PROFESSIONAL -> 36.0
-            EvaluationStrictness.MASTER -> 26.0
-        }
-        val retentionScore = (100.0 - ((intervalDropDb / retentionDynamicWindowDb) * 100.0))
-            .coerceIn(10.0, 98.0)
-
-        val blendedDurationSec = (estimatedTotalSec * 0.62) + (effectiveSessionSec * 0.38)
-        val normalizedDurationSec = blendedDurationSec / (strictness.sustainTargetMultiplier * modeFactor)
+        val normalizedDurationSec = estimatedTotalSec / (strictness.sustainTargetMultiplier * modeFactor)
         val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
+        val decayRateScore = computeDecayRateScore(decayRateDbPerSec / modeFactor, strictness)
 
         val f0 = maxOf(acoustic.fundamentalHz, 40.0)
         val qFactor = 27.3 * f0 * (measuredT20 / 20.0)
         val qScore = when {
-            qFactor >= 28000.0 -> 94.0 + minOf(6.0, (qFactor - 28000.0) / 8000.0)
-            qFactor >= 17000.0 -> 76.0 + ((qFactor - 17000.0) / 11000.0) * 18.0
-            qFactor >= 9500.0 -> 54.0 + ((qFactor - 9500.0) / 7500.0) * 22.0
-            qFactor >= 4500.0 -> 30.0 + ((qFactor - 4500.0) / 5000.0) * 24.0
-            else -> (qFactor / 4500.0) * 30.0
+            qFactor >= 24000.0 -> 94.0 + minOf(6.0, (qFactor - 24000.0) / 8000.0)
+            qFactor >= 14000.0 -> 76.0 + ((qFactor - 14000.0) / 10000.0) * 18.0
+            qFactor >= 7500.0 -> 54.0 + ((qFactor - 7500.0) / 6500.0) * 22.0
+            qFactor >= 3500.0 -> 30.0 + ((qFactor - 3500.0) / 4000.0) * 24.0
+            else -> (qFactor / 3500.0) * 30.0
         }
 
-        val reliability = computeSessionReliability(effectiveSessionSec)
-        val reliabilityAdj = (reliability - 0.88) * 18.0
+        val reliability = computeSessionReliability(effectiveSessionSec, strictness)
+        val reliabilityPenalty = if (reliability < 1.0) -((1.0 - reliability) * 18.0) else 0.0
 
-        val edtRatio = if (measuredT20 > 0.5) (acoustic.schroederEdtSec / measuredT20) else 0.75
+        // Confronto corretto sulla stessa scala (60 dB): EDT / RT60
+        val edtRatio = (acoustic.schroederEdtSec / maxOf(estimatedTotalSec, 1.0)).coerceIn(0.15, 1.50)
         val edtAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> if (edtRatio < 0.50) -3.0 else 1.5
+            EvaluationStrictness.STANDARD -> if (edtRatio < 0.45) -2.5 else 1.5
             EvaluationStrictness.PROFESSIONAL -> when {
-                edtRatio >= 0.82 -> 2.5
-                edtRatio >= 0.68 -> 0.0
-                edtRatio >= 0.52 -> -4.5
-                else -> -8.0
+                edtRatio >= 0.80 -> 2.5
+                edtRatio >= 0.62 -> 0.0
+                edtRatio >= 0.45 -> -3.5
+                else -> -6.5
             }
             EvaluationStrictness.MASTER -> when {
-                edtRatio >= 0.88 -> 3.0
-                edtRatio >= 0.75 -> -1.0
-                edtRatio >= 0.60 -> -6.5
-                else -> -11.0
+                edtRatio >= 0.85 -> 3.0
+                edtRatio >= 0.70 -> 0.0
+                edtRatio >= 0.55 -> -5.0
+                else -> -9.0
             }
         }
 
         val selRatio = acoustic.selectiveSustainRatio
         val selectiveAdj = when (strictness) {
-            EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 6.0).coerceIn(-3.0, 5.0)
+            EvaluationStrictness.STANDARD -> ((selRatio - 1.0) * 5.0).coerceIn(-2.0, 4.0)
             EvaluationStrictness.PROFESSIONAL -> when {
-                selRatio >= 1.15 -> 3.0
-                selRatio >= 1.02 -> 0.5
-                selRatio >= 0.92 -> -3.5
-                else -> -6.5
+                selRatio >= 1.12 -> 3.0
+                selRatio >= 0.98 -> 0.5
+                selRatio >= 0.88 -> -2.5
+                else -> -5.0
             }
             EvaluationStrictness.MASTER -> when {
-                selRatio >= 1.22 -> 4.0
-                selRatio >= 1.08 -> 0.5
-                selRatio >= 0.96 -> -5.5
-                else -> -9.5
+                selRatio >= 1.18 -> 3.5
+                selRatio >= 1.05 -> 0.5
+                selRatio >= 0.92 -> -4.5
+                else -> -8.0
             }
         }
 
-        val blendedSustain = (durationCurveScore * 0.58) +
-            (retentionScore * 0.24) +
+        val blendedSustain = (durationCurveScore * 0.52) +
+            (decayRateScore * 0.30) +
             (qScore * 0.18) +
-            reliabilityAdj +
+            reliabilityPenalty +
             edtAdj +
-            selectiveAdj -
-            (strictness.scorePenaltyOffset * 0.65)
+            selectiveAdj
         val sustainScore = blendedSustain.roundToInt().coerceIn(15, 100)
 
-        val stab = acoustic.fundamentalStabilityCents
-        val stabTolerance = when (strictness) {
-            EvaluationStrictness.STANDARD -> 1.35
-            EvaluationStrictness.PROFESSIONAL -> 1.0
-            EvaluationStrictness.MASTER -> 0.72
+        // 2. STABILITÀ INTONATIVA (curva continua in cents)
+        val stab = acoustic.fundamentalStabilityCents.coerceAtLeast(0.0)
+        val stabTarget = when (strictness) {
+            EvaluationStrictness.STANDARD -> 3.5
+            EvaluationStrictness.PROFESSIONAL -> 2.0
+            EvaluationStrictness.MASTER -> 1.0
         }
-        val adjStab = stab / stabTolerance
+        val stabRatio = stab / stabTarget
         val pitchStabilityScore = when {
-            adjStab <= 1.2 -> 96
-            adjStab <= 2.5 -> 86
-            adjStab <= 4.5 -> 74
-            adjStab <= 7.5 -> 60
-            adjStab <= 12.0 -> 45
-            else -> 30
+            stabRatio <= 0.5 -> 98
+            stabRatio <= 1.0 -> (95.0 + (1.0 - stabRatio) * 6.0).roundToInt()
+            stabRatio <= 2.0 -> (82.0 + (2.0 - stabRatio) * 13.0).roundToInt()
+            stabRatio <= 3.5 -> (64.0 + ((3.5 - stabRatio) / 1.5) * 18.0).roundToInt()
+            stabRatio <= 6.0 -> (42.0 + ((6.0 - stabRatio) / 2.5) * 22.0).roundToInt()
+            else -> (42.0 - (stabRatio - 6.0) * 4.0).roundToInt().coerceAtLeast(22)
+        }.coerceIn(22, 99)
+
+        // 3. STRUTTURA MODALE E ARMONICI (consonanza + modi + coerenza inarmonica)
+        val partialCountScore = when (acoustic.partials.size) {
+            0, 1 -> 25.0
+            2 -> 60.0
+            3 -> 78.0
+            4 -> 88.0
+            5 -> 94.0
+            else -> 98.0
         }
+        val inharmPenalty = when (strictness) {
+            EvaluationStrictness.STANDARD -> (acoustic.inharmonicityIndex * 0.10).coerceAtMost(12.0)
+            EvaluationStrictness.PROFESSIONAL -> (acoustic.inharmonicityIndex * 0.15).coerceAtMost(18.0)
+            EvaluationStrictness.MASTER -> (acoustic.inharmonicityIndex * 0.22).coerceAtMost(24.0)
+        }
+        val rawModal = (acoustic.modalConsonanceIndex * 0.58) +
+            (partialCountScore * 0.42) +
+            (if (acoustic.secondaryHz > 0.0) 4.0 else -14.0) -
+            inharmPenalty
+        val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 99)
 
-        val partialCountBonus = (acoustic.partials.size * 3.5).coerceAtMost(22.0)
-        val rawModal = (acoustic.modalConsonanceIndex * 0.72) + partialCountBonus +
-            (if (acoustic.secondaryHz > 0.0) 6.0 else -10.0) - (strictness.scorePenaltyOffset * 0.35)
-        val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 100)
-
+        // 4. BATTIMENTO NATURALE (WHA-WHA) - curva continua
+        val beatHz = acoustic.beatFrequencyHz
+        val beatDepth = acoustic.beatModulationDepthPercent
         val beatScore = when {
-            acoustic.beatModulationDepthPercent in 14.0..65.0 && acoustic.beatFrequencyHz in 0.4..4.5 -> 92
-            acoustic.beatModulationDepthPercent >= 8.0 && acoustic.beatFrequencyHz in 0.2..6.5 -> 78
-            acoustic.beatModulationDepthPercent < 8.0 -> 64
-            else -> 58
-        }
+            beatDepth < 6.0 -> 68 // suono continuo puro senza battimento
+            beatHz in 0.5..4.5 && beatDepth in 12.0..60.0 -> {
+                val depthOpt = 1.0 - (abs(beatDepth - 32.0) / 40.0).coerceIn(0.0, 0.5)
+                (84.0 + depthOpt * 14.0).roundToInt()
+            }
+            beatHz in 0.25..6.5 && beatDepth >= 6.0 -> 76
+            beatHz > 6.5 -> (68.0 - (beatHz - 6.5) * 3.0).roundToInt().coerceIn(45, 68)
+            else -> 64
+        }.coerceIn(45, 98)
 
+        // 5. PUREZZA TIMBRICA E POTENZA
         val (purityScore, purityComment) = evaluateTimbralPurity(acoustic, strictness)
+        val powerScore = computeSoundPowerScore(acoustic, strictness)
 
+        // 6. PUNTEGGIO ACUSTICO GLOBALE (90% acustica reale, 10% manifattura)
         val sustainWeight = when (strictness) {
-            EvaluationStrictness.STANDARD -> 0.32
-            EvaluationStrictness.PROFESSIONAL -> 0.37
-            EvaluationStrictness.MASTER -> 0.42
+            EvaluationStrictness.STANDARD -> 0.30
+            EvaluationStrictness.PROFESSIONAL -> 0.34
+            EvaluationStrictness.MASTER -> 0.38
         }
         val modalWeight = when (strictness) {
-            EvaluationStrictness.STANDARD -> 0.25
-            EvaluationStrictness.PROFESSIONAL -> 0.22
-            EvaluationStrictness.MASTER -> 0.20
+            EvaluationStrictness.STANDARD -> 0.22
+            EvaluationStrictness.PROFESSIONAL -> 0.20
+            EvaluationStrictness.MASTER -> 0.18
         }
+        val powerWeight = 0.12
+        val purityWeight = 0.14
+        val stabWeight = 0.14
+        val beatWeight = (1.0 - sustainWeight - modalWeight - powerWeight - purityWeight - stabWeight).coerceAtLeast(0.04)
 
         val acousticSubScore = (
             sustainScore * sustainWeight +
                 modalRichnessScore * modalWeight +
-                pitchStabilityScore * 0.16 +
-                purityScore * 0.14 +
-                beatScore * 0.08
+                pitchStabilityScore * stabWeight +
+                purityScore * purityWeight +
+                powerScore * powerWeight +
+                beatScore * beatWeight
             ).roundToInt().coerceIn(20, 100)
 
-        val craftRaw = 52 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
+        val craftRaw = 48 + alloy.artisanalBonus + craftsmanship.artisanalBonus +
             (if (rimThicknessMm >= 3.0) 6 else 2)
         val craftsmanshipSubScore = craftRaw.coerceIn(35, 100)
 
-        val totalScore = (acousticSubScore * 0.82 + craftsmanshipSubScore * 0.18)
+        val totalScore = (acousticSubScore * 0.90 + craftsmanshipSubScore * 0.10)
             .roundToInt()
             .coerceIn(20, 100)
 
@@ -367,18 +463,18 @@ object QualityScorer {
             "."
         }
 
-        val beatComment = if (acoustic.beatModulationDepthPercent >= 8.0) {
-            "Modulazione a ${fmt2(acoustic.beatFrequencyHz)} Hz con profondità ${fmt0(acoustic.beatModulationDepthPercent)}%."
+        val beatComment = if (beatDepth >= 8.0) {
+            "Modulazione a ${fmt2(beatHz)} Hz con profondità ${fmt0(beatDepth)}%."
         } else {
             "Emissione continua lineare con battimento minimo."
         }
 
         val sustainVerdictDetail = when {
-            estimatedTotalSec >= 180.0 -> "Durata prolungata oltre 3 minuti (${fmt0(estimatedTotalSec)} s) con tenuta eccellente."
-            normalizedDurationSec >= 90.0 && edtRatio >= 0.75 -> "Decadimento molto lento e curva lineare."
-            normalizedDurationSec >= 55.0 -> "Tenuta lunga e ben sostenuta."
-            normalizedDurationSec >= 30.0 -> "Tenuta equilibrata per l'intervallo analizzato."
-            else -> "Decadimento relativamente rapido rispetto alla taratura ${strictness.shortLabel}."
+            estimatedTotalSec >= 90.0 -> "Durata straordinaria oltre 90 secondi (${fmt0(estimatedTotalSec)} s) con tenuta da concerto."
+            normalizedDurationSec >= 55.0 -> "Tenuta molto lunga e decadimento lento (${fmt2(decayRateDbPerSec)} dB/s)."
+            normalizedDurationSec >= 35.0 -> "Buona tenuta e decadimento regolare per la taratura ${strictness.shortLabel}."
+            normalizedDurationSec >= 22.0 -> "Tenuta media, adatta a sessioni dinamiche."
+            else -> "Decadimento rapido rispetto alla taratura ${strictness.shortLabel}."
         }
 
         val depthCharacter = when {
@@ -389,12 +485,18 @@ object QualityScorer {
 
         val aspects = listOf(
             AspectEvaluation(
-                aspectName = "Durata, Riduzione & Tenuta (${strictness.shortLabel})",
+                aspectName = "Durata & Tenuta (${strictness.shortLabel})",
                 score = sustainScore,
-                technicalComment = "Sessione effettiva: ${fmt0(effectiveSessionSec)} s (affidabilità ${fmt0(reliability * 100)}%) • " +
-                    "Riduzione intervallo: ${fmt1(intervalReductionPct)}% (tenuta ${fmt0(intervalRetentionPct)}%, ${fmt2(decayRateDbPerSec)} dB/s) • " +
-                    "T20 = ${fmt1(measuredT20)} s • Durata stimata = ${fmt0(estimatedTotalSec)} s • " +
-                    "Q = ${fmt0(qFactor)} • Selettivo = ${fmt2(acoustic.selectiveSustainRatio)}x. $sustainVerdictDetail"
+                technicalComment = "Sessione: ${fmt0(effectiveSessionSec)} s (affidabilità ${fmt0(reliability * 100)}%) • " +
+                    "Decadimento: ${fmt2(decayRateDbPerSec)} dB/s • T20 = ${fmt1(measuredT20)} s • " +
+                    "Durata stimata RT60 = ${fmt0(estimatedTotalSec)} s • Q = ${fmt0(qFactor)} • " +
+                    "EDT/RT60 = ${fmt2(edtRatio)} • Selettivo = ${fmt2(selRatio)}x. $sustainVerdictDetail"
+            ),
+            AspectEvaluation(
+                aspectName = "Potenza e Proiezione Sonora",
+                score = powerScore,
+                technicalComment = "Proiezione acustica ${fmt1(powerScore / 10.0)}/10 • HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB • " +
+                    "Sostegno T20 = ${fmt1(measuredT20)} s • Profondità = ${acoustic.soundDepthIndex.toInt()}/100."
             ),
             AspectEvaluation(
                 aspectName = "Struttura Modale e Armonici",
@@ -427,9 +529,9 @@ object QualityScorer {
             }
             append("Profilo timbrico: $depthCharacter (Profondità ${acoustic.soundDepthIndex.toInt()}/100, ")
             append("energia sub <180 Hz: ${fmt0(acoustic.bandBalance.subWarmthPercent)}%). ")
-            append("Su una sessione effettiva di ${fmt0(effectiveSessionSec)} s (riduzione stimata nell'intervallo ${fmt1(intervalReductionPct)}%, ")
-            append("T20 = ${fmt1(measuredT20)} s, durata estrapolata ~${fmt0(estimatedTotalSec)} s), ")
-            append("il Fattore Q misura ${fmt0(qFactor)}, l'EDT ${fmt1(acoustic.schroederEdtSec)} s ")
+            append("Su una sessione effettiva di ${fmt0(effectiveSessionSec)} s (decadimento ${fmt2(decayRateDbPerSec)} dB/s, ")
+            append("T20 = ${fmt1(measuredT20)} s, RT60 = ${fmt0(estimatedTotalSec)} s), ")
+            append("il Fattore Q misura ${fmt0(qFactor)}, la Potenza ${fmt1(powerScore / 10.0)}/10 ")
             append("e la proiezione armonica registra un HNR di ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
         }
 
