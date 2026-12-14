@@ -802,6 +802,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } ?: bowl.qualityReport
     }
 
+
+    fun deleteBowlFromCatalog(bowl: SingingBowlEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                dao.deleteBowl(bowl)
+                if (_selectedBowlForReport.value?.id == bowl.id) {
+                    _selectedBowlForReport.value = null
+                }
+                if (_editingBowlId.value == bowl.id) {
+                    _editingBowlId.value = null
+                }
+                _statusMessage.value = "Campana ${bowl.name} (${bowl.catalogCode}) eliminata definitivamente dall'archivio."
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore eliminazione campana: " + e.message
+            }
+        }
+    }
+
+    fun evaluateCustomHarmonicSet(selectedBowls: List<SingingBowlEntity>, preferredTuning: TuningReference?) {
+        if (selectedBowls.size < 2) {
+            _statusMessage.value = "Seleziona almeno 2 campane (fino a 9) per valutare l'abbinamento."
+            return
+        }
+        _designedSet.value = HarmonicComparator.evaluateCustomSet(selectedBowls.take(9), preferredTuning)
+    }
+
     fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
         _pairComparison.value = HarmonicComparator.comparePair(a, b)
     }
