@@ -21,7 +21,7 @@ enum class EvaluationStrictness(
     STANDARD(
         label = "1. Normale",
         shortLabel = "Normale",
-        description = "Livello base (15–30 s): compensa rilevazioni brevi o ambienti non trattati.",
+        description = "Livello base (15–30 s): compensa rilevazioni brevi o ambienti non ottimali.",
         sustainTargetMultiplier = 0.72,
         scorePenaltyOffset = 0.0,
         recommendedDurationSec = 20,
@@ -39,7 +39,7 @@ enum class EvaluationStrictness(
     MASTER(
         label = "3. Rigorosa",
         shortLabel = "Rigorosa",
-        description = "Livello concertistico (60 s o Manuale): nessuna tolleranza, richiede coda completa.",
+        description = "Livello estremo (60 s o Manuale fino al silenzio): nessuna tolleranza, analisi completa.",
         sustainTargetMultiplier = 1.30,
         scorePenaltyOffset = 7.5,
         recommendedDurationSec = 60,
@@ -73,6 +73,15 @@ data class AspectEvaluation(
 )
 
 @Serializable
+data class FiveAxisProfile(
+    val stability: Double,   // 0..10
+    val sustain: Double,     // 0..10
+    val harmonics: Double,   // 0..10
+    val depth: Double,       // 0..10
+    val power: Double        // 0..10
+)
+
+@Serializable
 data class QualityReport(
     val strictnessLevel: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL,
     val totalScore: Int,
@@ -102,10 +111,6 @@ object QualityScorer {
     private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
-    /**
-     * Curva realistica di durata udibile (RT60) per campane tibetane (scala Pro = 1.0x):
-     * 10s -> 24 | 20s -> 46 | 30s -> 64 | 45s -> 80 | 65s -> 92 | 95s+ -> 99-100
-     */
     private fun computeDurationCurveScore(normalizedRt60Sec: Double): Double {
         return when {
             normalizedRt60Sec <= 0.0 -> 10.0
@@ -119,15 +124,11 @@ object QualityScorer {
         }
     }
 
-    /**
-     * Punteggio di tenuta basato sul tasso di decadimento reale (dB/s = 20 / T20).
-     * Indipendente dalla durata della registrazione: non penalizza test lunghi (60s+).
-     */
     private fun computeDecayRateScore(decayRateDbPerSec: Double, strictness: EvaluationStrictness): Double {
         val targetSlowRate = when (strictness) {
-            EvaluationStrictness.STANDARD -> 1.15   // <= 1.15 dB/s -> eccellente in Normale
-            EvaluationStrictness.PROFESSIONAL -> 0.85 // <= 0.85 dB/s -> eccellente in Pro
-            EvaluationStrictness.MASTER -> 0.62     // <= 0.62 dB/s -> eccellente in Rigorosa
+            EvaluationStrictness.STANDARD -> 1.15
+            EvaluationStrictness.PROFESSIONAL -> 0.85
+            EvaluationStrictness.MASTER -> 0.62
         }
         val ratio = (decayRateDbPerSec / targetSlowRate).coerceAtLeast(0.3)
         return when {
@@ -140,9 +141,6 @@ object QualityScorer {
         }
     }
 
-    /**
-     * Affidabilità della sessione rispetto al livello selezionato (0.70 .. 1.00).
-     */
     private fun computeSessionReliability(sessionSec: Double, strictness: EvaluationStrictness): Double {
         val minReq = strictness.minReliableSessionSec
         val ratio = (sessionSec / minReq).coerceIn(0.25, 1.15)
@@ -154,11 +152,6 @@ object QualityScorer {
         }
     }
 
-    /**
-     * Unica fonte di verità per "Potenza del Suono" (0..100, dividere per 10 per scala 0..10).
-     * Calibrata su microfoni smartphone reali: combina proiezione pulita (HNR),
-     * focalizzazione modale e sostegno energetico (T20 + corpo F0/F1).
-     */
     fun computeSoundPowerScore(
         acoustic: AcousticAnalysisResult,
         strictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL
@@ -175,7 +168,6 @@ object QualityScorer {
             EvaluationStrictness.MASTER -> if (isRimming) 31.0 else 35.0
         }
         val hnrNorm = ((hnr - hnrFloor) / (hnrCeil - hnrFloor)).coerceIn(0.0, 1.0) * 100.0
-
         val focusScore = ((1.0 - (flatness / 0.20).coerceIn(0.0, 1.0)) * 100.0).coerceIn(15.0, 100.0)
 
         val t20Target = when (strictness) {
@@ -193,6 +185,18 @@ object QualityScorer {
         acoustic: AcousticAnalysisResult,
         strictness: EvaluationStrictness = EvaluationStrictness.PROFESSIONAL
     ): Double = (computeSoundPowerScore(acoustic, strictness) / 10.0).coerceIn(0.0, 10.0)
+
+    fun computeFiveAxisProfile(
+        acoustic: AcousticAnalysisResult,
+        report: QualityReport
+    ): FiveAxisProfile {
+        val stab = (report.pitchStabilityScore / 10.0).coerceIn(0.0, 10.0)
+        val sust = (report.sustainBalanceScore / 10.0).coerceIn(0.0, 10.0)
+        val arm = (((report.modalRichnessScore * 0.55) + (acoustic.modalConsonanceIndex * 0.45)) / 10.0).coerceIn(0.0, 10.0)
+        val depth = (acoustic.soundDepthIndex / 10.0).coerceIn(0.0, 10.0)
+        val power = computeSoundPowerOutOfTen(acoustic, report.strictnessLevel)
+        return FiveAxisProfile(stab, sust, arm, depth, power)
+    }
 
     private fun evaluateTimbralPurity(
         acoustic: AcousticAnalysisResult,
@@ -254,7 +258,7 @@ object QualityScorer {
         val purityScore = rawPurity.roundToInt().coerceIn(20, 99)
 
         val cleanlinessLabel = when {
-            purityScore >= 85 -> "Emissione cristallina e vellutata"
+            purityScore >= 85 -> "Pregio: emissione cristallina, pura e vellutata"
             purityScore >= 72 -> "Timbro pulito e ben focalizzato"
             purityScore >= 56 -> "Purezza discreta con lieve alone di fondo"
             else -> "Emissione sporcata da fruscio di contatto o dispersione spettrale"
@@ -299,7 +303,7 @@ object QualityScorer {
         val effectiveSessionSec = (sessionDurationSec ?: maxOf(acoustic.durationSec, measuredT20, 20.0))
             .coerceAtLeast(1.0)
 
-        // 1. SUSTAIN / DURATA (curva realistica + tasso dB/s + Q-factor + EDT/RT60 corretto)
+        // 1. DURATA / SUSTAIN
         val decayRateDbPerSec = 20.0 / measuredT20
         val normalizedDurationSec = estimatedTotalSec / (strictness.sustainTargetMultiplier * modeFactor)
         val durationCurveScore = computeDurationCurveScore(normalizedDurationSec)
@@ -318,7 +322,6 @@ object QualityScorer {
         val reliability = computeSessionReliability(effectiveSessionSec, strictness)
         val reliabilityPenalty = if (reliability < 1.0) -((1.0 - reliability) * 18.0) else 0.0
 
-        // Confronto corretto sulla stessa scala (60 dB): EDT / RT60
         val edtRatio = (acoustic.schroederEdtSec / maxOf(estimatedTotalSec, 1.0)).coerceIn(0.15, 1.50)
         val edtAdj = when (strictness) {
             EvaluationStrictness.STANDARD -> if (edtRatio < 0.45) -2.5 else 1.5
@@ -361,7 +364,7 @@ object QualityScorer {
             selectiveAdj
         val sustainScore = blendedSustain.roundToInt().coerceIn(15, 100)
 
-        // 2. STABILITÀ INTONATIVA (curva continua in cents)
+        // 2. STABILITÀ INTONATIVA
         val stab = acoustic.fundamentalStabilityCents.coerceAtLeast(0.0)
         val stabTarget = when (strictness) {
             EvaluationStrictness.STANDARD -> 3.5
@@ -378,7 +381,7 @@ object QualityScorer {
             else -> (42.0 - (stabRatio - 6.0) * 4.0).roundToInt().coerceAtLeast(22)
         }.coerceIn(22, 99)
 
-        // 3. STRUTTURA MODALE E ARMONICI (consonanza + modi + coerenza inarmonica)
+        // 3. ARMONICI (RICCHEZZA MODALE E CALORE DEL SUONO)
         val partialCountScore = when (acoustic.partials.size) {
             0, 1 -> 25.0
             2 -> 60.0
@@ -398,11 +401,11 @@ object QualityScorer {
             inharmPenalty
         val modalRichnessScore = rawModal.roundToInt().coerceIn(15, 99)
 
-        // 4. BATTIMENTO NATURALE (WHA-WHA) - curva continua
+        // 4. BATTIMENTO NATURALE (WHA-WHA)
         val beatHz = acoustic.beatFrequencyHz
         val beatDepth = acoustic.beatModulationDepthPercent
         val beatScore = when {
-            beatDepth < 6.0 -> 68 // suono continuo puro senza battimento
+            beatDepth < 6.0 -> 68
             beatHz in 0.5..4.5 && beatDepth in 12.0..60.0 -> {
                 val depthOpt = 1.0 - (abs(beatDepth - 32.0) / 40.0).coerceIn(0.0, 0.5)
                 (84.0 + depthOpt * 14.0).roundToInt()
@@ -412,9 +415,10 @@ object QualityScorer {
             else -> 64
         }.coerceIn(45, 98)
 
-        // 5. PUREZZA TIMBRICA E POTENZA
+        // 5. PUREZZA TIMBRICA, PROFONDITÀ E POTENZA
         val (purityScore, purityComment) = evaluateTimbralPurity(acoustic, strictness)
         val powerScore = computeSoundPowerScore(acoustic, strictness)
+        val depthScore = acoustic.soundDepthIndex.roundToInt().coerceIn(20, 99)
 
         // 6. PUNTEGGIO ACUSTICO GLOBALE (90% acustica reale, 10% manifattura)
         val sustainWeight = when (strictness) {
@@ -458,55 +462,98 @@ object QualityScorer {
         }
 
         val ratioF1 = if (acoustic.secondaryHz > 0.0) {
-            " (rapporto F1/F0 = ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)."
+            " (rapporto F1/F0 = ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x)"
         } else {
-            "."
+            ""
         }
 
-        val beatComment = if (beatDepth >= 8.0) {
-            "Modulazione a ${fmt2(beatHz)} Hz con profondità ${fmt0(beatDepth)}%."
-        } else {
-            "Emissione continua lineare con battimento minimo."
+        // Esaltazione dei pregi rilevati (in particolare punti 3 Armonici + 4 Profondità = calore e bellezza timbrica)
+        val highlights = mutableListOf<String>()
+        if (modalRichnessScore >= 78 && depthScore >= 68) {
+            highlights.add("straordinario calore armonico e ricchezza timbrica tipica delle migliori campane antiche")
+        } else if (modalRichnessScore >= 78) {
+            highlights.add("ricca architettura armonica con parziali luminosi e consonanti")
+        } else if (depthScore >= 75) {
+            highlights.add("profondità somatica avvolgente con forte radicamento nelle basse frequenze")
         }
+        if (sustainScore >= 80) highlights.add("tenuta sonora prolungata e decadimento vellutato")
+        if (pitchStabilityScore >= 85) highlights.add("intonazione estremamente ferma e centrata")
+        if (powerScore >= 78) highlights.add("proiezione acustica autorevole e ben definita")
+        if (beatScore >= 84) highlights.add("battimento naturale Wha-Wha ipnotico in fascia Alpha/Theta")
 
         val sustainVerdictDetail = when {
-            estimatedTotalSec >= 90.0 -> "Durata straordinaria oltre 90 secondi (${fmt0(estimatedTotalSec)} s) con tenuta da concerto."
-            normalizedDurationSec >= 55.0 -> "Tenuta molto lunga e decadimento lento (${fmt2(decayRateDbPerSec)} dB/s)."
+            estimatedTotalSec >= 90.0 -> "Pregio: durata straordinaria oltre 90 s (${fmt0(estimatedTotalSec)} s) con tenuta da concerto."
+            normalizedDurationSec >= 55.0 -> "Pregio: tenuta molto lunga e decadimento lento (${fmt2(decayRateDbPerSec)} dB/s)."
             normalizedDurationSec >= 35.0 -> "Buona tenuta e decadimento regolare per la taratura ${strictness.shortLabel}."
             normalizedDurationSec >= 22.0 -> "Tenuta media, adatta a sessioni dinamiche."
             else -> "Decadimento rapido rispetto alla taratura ${strictness.shortLabel}."
         }
 
-        val depthCharacter = when {
-            acoustic.soundDepthIndex >= 75.0 -> "risonanza profonda e somatica"
-            acoustic.soundDepthIndex >= 50.0 -> "corpo medio-grave equilibrato"
-            else -> "registro brillante e focalizzato (coerente con taglia medio-piccola)"
+        val harmonicWarmthComment = when {
+            modalRichnessScore >= 82 && depthScore >= 68 ->
+                "Pregio distintivo: ricchezza armonica e calore avvolgente da campana antica di pregio; ${acoustic.partials.size} modi ben fusi (consonanza ${acoustic.modalConsonanceIndex.toInt()}/100)$ratioF1."
+            modalRichnessScore >= 72 ->
+                "Bella trama armonica con ${acoustic.partials.size} modi risonanti e consonanza ${acoustic.modalConsonanceIndex.toInt()}/100$ratioF1."
+            else ->
+                "Rilevati ${acoustic.partials.size} modi risonanti con consonanza ${acoustic.modalConsonanceIndex.toInt()}/100$ratioF1."
+        }
+
+        val depthComment = when {
+            depthScore >= 78 ->
+                "Pregio: risonanza profonda e somatica (${depthScore}/100, sub <180 Hz: ${fmt0(acoustic.bandBalance.subWarmthPercent)}%), percepibile fisicamente sul corpo e ideale per il radicamento."
+            depthScore >= 55 ->
+                "Corpo medio-grave equilibrato (${depthScore}/100, sub <180 Hz: ${fmt0(acoustic.bandBalance.subWarmthPercent)}%), ottimo compromesso tra calore e definizione."
+            else ->
+                "Registro brillante e focalizzato (${depthScore}/100), coerente con campane di taglia medio-piccola ad alta chiarezza."
+        }
+
+        val stabilityComment = if (pitchStabilityScore >= 85) {
+            "Pregio: intonazione fermissima entro ±${fmt1(stab)} cents durante l'intera vibrazione."
+        } else {
+            "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
+        }
+
+        val powerComment = if (powerScore >= 78) {
+            "Pregio: proiezione piena e autorevole (${fmt1(powerScore / 10.0)}/10) • HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB • Sostegno T20 = ${fmt1(measuredT20)} s."
+        } else {
+            "Proiezione acustica ${fmt1(powerScore / 10.0)}/10 • HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB • Sostegno T20 = ${fmt1(measuredT20)} s."
+        }
+
+        val beatComment = if (beatDepth >= 8.0) {
+            if (beatScore >= 84) "Pregio: modulazione naturale Wha-Wha morbida a ${fmt2(beatHz)} Hz (profondità ${fmt0(beatDepth)}%), ideale per rilassamento profondo."
+            else "Modulazione a ${fmt2(beatHz)} Hz con profondità ${fmt0(beatDepth)}%."
+        } else {
+            "Emissione continua lineare con battimento minimo."
         }
 
         val aspects = listOf(
             AspectEvaluation(
-                aspectName = "Durata & Tenuta (${strictness.shortLabel})",
+                aspectName = "1. Stabilità Intonativa",
+                score = pitchStabilityScore,
+                technicalComment = stabilityComment
+            ),
+            AspectEvaluation(
+                aspectName = "2. Durata / Sustain (${strictness.shortLabel})",
                 score = sustainScore,
                 technicalComment = "Sessione: ${fmt0(effectiveSessionSec)} s (affidabilità ${fmt0(reliability * 100)}%) • " +
                     "Decadimento: ${fmt2(decayRateDbPerSec)} dB/s • T20 = ${fmt1(measuredT20)} s • " +
-                    "Durata stimata RT60 = ${fmt0(estimatedTotalSec)} s • Q = ${fmt0(qFactor)} • " +
-                    "EDT/RT60 = ${fmt2(edtRatio)} • Selettivo = ${fmt2(selRatio)}x. $sustainVerdictDetail"
+                    "RT60 = ${fmt0(estimatedTotalSec)} s • Q = ${fmt0(qFactor)} • EDT/RT60 = ${fmt2(edtRatio)} • " +
+                    "Selettivo = ${fmt2(selRatio)}x. $sustainVerdictDetail"
             ),
             AspectEvaluation(
-                aspectName = "Potenza e Proiezione Sonora",
-                score = powerScore,
-                technicalComment = "Proiezione acustica ${fmt1(powerScore / 10.0)}/10 • HNR = ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB • " +
-                    "Sostegno T20 = ${fmt1(measuredT20)} s • Profondità = ${acoustic.soundDepthIndex.toInt()}/100."
-            ),
-            AspectEvaluation(
-                aspectName = "Struttura Modale e Armonici",
+                aspectName = "3. Armonici & Calore del Suono",
                 score = modalRichnessScore,
-                technicalComment = "Rilevati ${acoustic.partials.size} modi risonanti con consonanza ${acoustic.modalConsonanceIndex.toInt()}/100$ratioF1"
+                technicalComment = harmonicWarmthComment
             ),
             AspectEvaluation(
-                aspectName = "Stabilità Intonativa",
-                score = pitchStabilityScore,
-                technicalComment = "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
+                aspectName = "4. Profondità & Radicamento",
+                score = depthScore,
+                technicalComment = depthComment
+            ),
+            AspectEvaluation(
+                aspectName = "5. Potenza e Proiezione Sonora",
+                score = powerScore,
+                technicalComment = powerComment
             ),
             AspectEvaluation(
                 aspectName = "Battimento Naturale (Wha-Wha)",
@@ -522,17 +569,18 @@ object QualityScorer {
 
         val diagnosis = buildString {
             append("Valutazione eseguita con taratura ${strictness.label}: punteggio complessivo $totalScore/100 ($tier). ")
+            if (highlights.isNotEmpty()) {
+                append("Pregi rilevati: ${highlights.joinToString("; ")}. ")
+            }
             append("La fondamentale (Hum) si attesta a ${fmt2(acoustic.fundamentalHz)} Hz ")
             if (acoustic.secondaryHz > 0.0) {
                 append("con sovratono principale (Prime) a ${fmt2(acoustic.secondaryHz)} Hz ")
                 append("(rapporto ${fmt2(acoustic.secondaryHz / maxOf(acoustic.fundamentalHz, 1.0))}x). ")
             }
-            append("Profilo timbrico: $depthCharacter (Profondità ${acoustic.soundDepthIndex.toInt()}/100, ")
-            append("energia sub <180 Hz: ${fmt0(acoustic.bandBalance.subWarmthPercent)}%). ")
-            append("Su una sessione effettiva di ${fmt0(effectiveSessionSec)} s (decadimento ${fmt2(decayRateDbPerSec)} dB/s, ")
+            append("Su una sessione di ${fmt0(effectiveSessionSec)} s (decadimento ${fmt2(decayRateDbPerSec)} dB/s, ")
             append("T20 = ${fmt1(measuredT20)} s, RT60 = ${fmt0(estimatedTotalSec)} s), ")
-            append("il Fattore Q misura ${fmt0(qFactor)}, la Potenza ${fmt1(powerScore / 10.0)}/10 ")
-            append("e la proiezione armonica registra un HNR di ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
+            append("il Fattore Q misura ${fmt0(qFactor)}, la Profondità ${depthScore}/100, ")
+            append("la Potenza ${fmt1(powerScore / 10.0)}/10 e l'HNR ${fmt1(acoustic.harmonicToNoiseRatioDb)} dB.")
         }
 
         return QualityReport(
