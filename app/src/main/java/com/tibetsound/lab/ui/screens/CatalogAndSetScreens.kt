@@ -810,7 +810,12 @@ fun CompatibilityAndSetScreen(
     onEvaluateCustomSet: (List<SingingBowlEntity>, TuningReference?) -> Unit = { _, _ -> },
     onExportSetPdf: (HarmonicSetDesignResult) -> Unit,
     onExportMatrixCsv: (CompatibilityMatrixReport) -> Unit,
-    onExportSetJson: (HarmonicSetDesignResult) -> Unit
+    onExportSetJson: (HarmonicSetDesignResult) -> Unit,
+    activePlayingWavPath: String? = null,
+    isPlayingSetSequence: Boolean = false,
+    playingSetBowlId: Long? = null,
+    onTogglePlayWav: (String?) -> Unit = {},
+    onTogglePlaySet: (List<SingingBowlEntity>) -> Unit = {}
 ) {
     var radarSelectedIds by remember(bowls) {
         mutableStateOf(bowls.take(2).map { it.id })
@@ -1150,16 +1155,72 @@ fun CompatibilityAndSetScreen(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = { onTogglePlaySet(setRes.selectedBowls) },
+                        border = BorderStroke(1.2.dp, if (isPlayingSetSequence) AmberLight else GoldAccent),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isPlayingSetSequence) GoldAccent.copy(alpha = 0.22f) else Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = if (isPlayingSetSequence) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isPlayingSetSequence) {
+                                "Ferma Riproduzione Set"
+                            } else {
+                                "Ascolta Sequenza Armonica del Set (${setRes.selectedBowls.size} campane)"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     setRes.selectedBowls.forEachIndexed { idx, b ->
                         val ac = b.percussionAnalysis ?: b.rimmingAnalysis
                         val f0Str = ac?.let {
                             val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                             "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($note)"
                         } ?: "--"
-                        Text(
-                            text = "${idx + 1}. ${b.catalogCode} • ${b.name} — $f0Str",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        val bowlWav = listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
+                            .firstOrNull { p -> File(p).exists() }
+                        val isThisBowlPlaying = (isPlayingSetSequence && playingSetBowlId == b.id) ||
+                            (!isPlayingSetSequence && bowlWav != null && activePlayingWavPath == bowlWav)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    color = if (isThisBowlPlaying) GoldAccent.copy(alpha = 0.18f) else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${b.catalogCode} • ${b.name} — $f0Str",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isThisBowlPlaying) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (bowlWav != null) {
+                                IconButton(
+                                    onClick = { onTogglePlayWav(bowlWav) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isThisBowlPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                        contentDescription = "Ascolta ${b.name}",
+                                        tint = if (isThisBowlPlaying) AmberLight else GoldAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
