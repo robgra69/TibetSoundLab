@@ -187,16 +187,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setEvaluationStrictness(strictness: EvaluationStrictness) {
         _evaluationStrictness.value = strictness
-        if (!_isRecording.value) {
-            _testDurationSec.value = strictness.recommendedDurationSec
-            if (strictness == EvaluationStrictness.MASTER) {
-                _manualDurationEnabled.value = true
-                _autoStopOnMinThreshold.value = true
-            } else {
-                _manualDurationEnabled.value = false
-                _autoStopOnMinThreshold.value = false
-            }
-        }
         recalculateCurrentReportsWithStrictness(strictness)
     }
 
@@ -802,6 +792,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } ?: bowl.qualityReport
     }
 
+
+    fun renameBowlInCatalog(bowl: SingingBowlEntity, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) {
+            _statusMessage.value = "Inserisci un nome valido per la campana."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val updated = bowl.copy(name = trimmed)
+                dao.insertOrUpdate(updated)
+                if (_selectedBowlForReport.value?.id == bowl.id) {
+                    _selectedBowlForReport.value = updated
+                }
+                _statusMessage.value = "Nome campana aggiornato: " + trimmed + " (" + bowl.catalogCode + ")"
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore aggiornamento nome campana: " + e.message
+            }
+        }
+    }
 
     fun deleteBowlFromCatalog(bowl: SingingBowlEntity) {
         viewModelScope.launch(Dispatchers.IO) {
