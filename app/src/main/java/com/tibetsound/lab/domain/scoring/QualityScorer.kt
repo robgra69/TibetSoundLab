@@ -348,18 +348,34 @@ object QualityScorer {
         val verdictShort = buildString {
             append("Esemplare di caratura $tier ($totalScore/100). ")
             append(
-                if (warmthScore >= 72) "Strumento dal timbro caldo e consonante, privo di risonanze metalliche parassite."
-                else "Strumento dalla risposta modale ben definita e intonazione controllata."
+                when {
+                    acoustic.hasMetallicBuzzOrCrack ->
+                        "Rilevata una componente metallica o parassita nella misura: verificare appoggio e battente prima di un giudizio definitivo."
+                    warmthScore >= 72 ->
+                        "Strumento dal timbro caldo e consonante, senza risonanze parassite rilevate nella misura."
+                    else ->
+                        "Strumento dalla risposta modale ben definita e intonazione controllata."
+                }
             )
         }
 
-        val diagSummary = "Decadimento regolare con Schroeder EDT di ${fmt1(acoustic.schroederEdtSec)} s e persistenza RT60 di " +
-            "${fmt1(acoustic.sustainRt60Sec)} s. La fondamentale Hum (${fmt1(acoustic.fundamentalHz)} Hz) " +
-            if (acoustic.beatModulationDepthPercent >= 8.0) {
-                "produce un battimento naturale Wha-Wha a ${fmt2(acoustic.beatFrequencyHz)} Hz, stabile per tutta la durata del sustain."
-            } else {
+        val edtToRt60 = acoustic.schroederEdtSec / maxOf(acoustic.sustainRt60Sec, 1.0)
+        val decayWord = when {
+            edtToRt60 >= 0.45 -> "Decadimento regolare"
+            else -> "Decadimento con fase iniziale rapida"
+        }
+        val tailEmission = when {
+            acoustic.beatModulationDepthPercent >= 8.0 && acoustic.beatPhaseCoherence >= 0.5 ->
+                "produce un battimento naturale Wha-Wha a ${fmt2(acoustic.beatFrequencyHz)} Hz, coerente lungo il sustain misurato."
+            acoustic.beatModulationDepthPercent >= 8.0 ->
+                "produce un battimento Wha-Wha a ${fmt2(acoustic.beatFrequencyHz)} Hz con coerenza di fase variabile."
+            acoustic.fundamentalStabilityCents <= 3.0 ->
                 "mantiene un'emissione lineare e centrata entro ±${fmt1(acoustic.fundamentalStabilityCents)} cents."
-            }
+            else ->
+                "mostra un'oscillazione di intonazione di ±${fmt1(acoustic.fundamentalStabilityCents)} cents."
+        }
+        val diagSummary = "$decayWord con Schroeder EDT di ${fmt1(acoustic.schroederEdtSec)} s e persistenza RT60 di " +
+            "${fmt1(acoustic.sustainRt60Sec)} s. La fondamentale Hum (${fmt1(acoustic.fundamentalHz)} Hz) $tailEmission"
 
         val mainChar = "Timbro ${warmthCat.lowercase(Locale.ITALY)} ($warmthScore/100) abbinato a una Vibrazione Somatica " +
             "${vibTier.lowercase(Locale.ITALY)} ($somaticScore/100) e Penetrazione Sonora ${penTier.lowercase(Locale.ITALY)} ($penetrationScore/100)."
@@ -724,9 +740,10 @@ object QualityScorer {
         }
 
         val stabilityComment = if (pitchStabilityScore >= 85) {
-            "Pregio: intonazione fermissima entro ±${fmt1(stab)} cents durante l'intera vibrazione."
+            "Pregio: intonazione molto ferma entro ±${fmt1(stab)} cents durante la vibrazione misurata."
         } else {
-            "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
+            if (stab <= 3.0) "Oscillazione media contenuta entro ±${fmt1(stab)} cents durante il decadimento."
+            else "Oscillazione intonativa sensibile: ±${fmt1(stab)} cents durante il decadimento."
         }
 
         val powerComment = if (powerScore >= 78) {
