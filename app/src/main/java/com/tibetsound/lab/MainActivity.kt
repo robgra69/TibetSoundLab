@@ -545,7 +545,8 @@ private fun TibetSoundRootApp(
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
                             importJsonLauncher.launch(arrayOf("application/json", "text/*"))
-                        }
+                        },
+                        onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) }
                     )
                 }
 
@@ -557,6 +558,7 @@ private fun TibetSoundRootApp(
                         designedSet = designedSet,
                         onComparePair = { a, b -> vm.compareTwoBowls(a, b) },
                         onDesignSet = { count, tuning -> vm.generateHarmonicSet(count, tuning) },
+                        onEvaluateCustomSet = { list, tuning -> vm.evaluateCustomHarmonicSet(list, tuning) },
                         onExportSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
                         onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },
                         onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) }
