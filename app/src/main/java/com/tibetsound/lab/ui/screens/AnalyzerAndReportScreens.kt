@@ -1464,7 +1464,9 @@ fun AcousticReportScreen(
     onExportPdfClick: () -> Unit,
     onArchiveBowlClick: () -> Unit = {},
     selectedBowl: SingingBowlEntity? = null,
-    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> }
+    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> },
+    activePlayingWavPath: String? = null,
+    onTogglePlayWav: (String?) -> Unit = {}
 ) {
     var showRenameDialog by remember { mutableStateOf(false) }
     var editedBowlName by remember(selectedBowl?.id, selectedBowl?.name) {
@@ -1579,7 +1581,7 @@ fun AcousticReportScreen(
                         onClick = { onCertificateTemplateChange(tpl) },
                         label = {
                             Text(
-                                text = tpl.label,
+                                text = tpl.shortLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = if (selectedCertificateTemplate == tpl) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1,
@@ -1616,6 +1618,95 @@ fun AcousticReportScreen(
                     Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Certificato PDF", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        val percWav = percussionResult?.first?.wavFilePath
+            ?: selectedBowl?.percussionWavPath
+            ?: analysis.takeIf { it.detectedExcitationMode == ExcitationMode.PERCUSSION }?.wavFilePath
+        val rimWav = rimmingResult?.first?.wavFilePath
+            ?: selectedBowl?.rimmingWavPath
+            ?: analysis.takeIf { it.detectedExcitationMode == ExcitationMode.RIMMING }?.wavFilePath
+        val hasPercWav = !percWav.isNullOrBlank() && java.io.File(percWav).exists()
+        val hasRimWav = !rimWav.isNullOrBlank() && java.io.File(rimWav).exists()
+
+        if (hasPercWav || hasRimWav) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "RIASCOLTO AUDIO A / B (WAV LOSSLESS)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BronzeGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasPercWav) {
+                            val isPlayingA = activePlayingWavPath == percWav
+                            OutlinedButton(
+                                onClick = { onTogglePlayWav(percWav) },
+                                border = BorderStroke(1.dp, if (isPlayingA) WarmAmber else BronzeGold.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isPlayingA) BronzeGold.copy(alpha = 0.22f) else Color.Transparent,
+                                    contentColor = WarmAmber
+                                ),
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlayingA) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isPlayingA) "Stop (A)" else "Ascolta A",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (hasRimWav) {
+                            val isPlayingB = activePlayingWavPath == rimWav
+                            OutlinedButton(
+                                onClick = { onTogglePlayWav(rimWav) },
+                                border = BorderStroke(1.dp, if (isPlayingB) TealCyan else TealCyan.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isPlayingB) TealCyan.copy(alpha = 0.20f) else Color.Transparent,
+                                    contentColor = TealCyan
+                                ),
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(9.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlayingB) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isPlayingB) "Stop (B)" else "Ascolta B",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1732,6 +1823,13 @@ fun AcousticReportScreen(
                 }
             }
         }
+
+        BioacousticEvaluationCard(
+            analysis = analysis,
+            qualityReport = qualityReport,
+            combinedEvaluation = combinedEvaluation,
+            selectedBowl = selectedBowl
+        )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TuningComparisonCard(
@@ -1851,6 +1949,600 @@ fun AcousticReportScreen(
                     Text("Annulla")
                 }
             }
+        )
+    }
+}
+
+@Composable
+fun BioacousticEvaluationCard(
+    analysis: AcousticAnalysisResult,
+    qualityReport: QualityReport,
+    combinedEvaluation: CombinedModeEvaluation?,
+    selectedBowl: SingingBowlEntity?
+) {
+    val bio = remember(analysis, qualityReport, selectedBowl) {
+        val existing = qualityReport.bioacousticProfile
+        val isPlaceholder = existing.timbreWarmthScore < 0 ||
+            existing.somaticVibrationScore < 0 ||
+            existing.soundPenetrationScore < 0
+        if (!isPlaceholder) {
+            existing
+        } else {
+            QualityScorer.computeBioacousticProfile(
+                acoustic = analysis,
+                diameterMm = selectedBowl?.diameterMm ?: 210.0,
+                weightGrams = selectedBowl?.weightGrams ?: 1100.0,
+                totalScore = combinedEvaluation?.combinedScore ?: qualityReport.totalScore,
+                tier = combinedEvaluation?.overallTier ?: qualityReport.qualityTier
+            )
+        }
+    }
+
+    val globalScore = combinedEvaluation?.combinedScore ?: qualityReport.totalScore
+    val tierShort = when {
+        globalScore >= 88 -> "LIVELLO MASTER"
+        globalScore >= 76 -> "PROFESSIONALE"
+        globalScore >= 64 -> "TERAPEUTICO"
+        globalScore >= 50 -> "STANDARD"
+        else -> "BASE"
+    }
+    val activeNote = AudioAnalyzerEngine.formatFrequencyAsNote(
+        freqHz = analysis.fundamentalHz,
+        tuning = analysis.preferredReference,
+        includeCents = false
+    )
+    val warmBandPct = (analysis.bandBalance.subWarmthPercent + analysis.bandBalance.bodyMidPercent)
+        .coerceIn(0.0, 100.0)
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF0F151C),
+        border = BorderStroke(1.5.dp, BronzeGold.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "VALUTAZIONE BIOACUSTICA & TIMBRICA",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            // Riquadro intestazione esemplare + punteggio globale
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = if (selectedBowl != null) {
+                                "${selectedBowl.name} (${selectedBowl.ageCategory.label}) • Ø ${String.format(Locale.US, "%.1f", selectedBowl.diameterMm / 10.0)} cm • ${String.format(Locale.US, "%.0f", selectedBowl.weightGrams)}g"
+                            } else {
+                                "Campana in Analisi (${analysis.detectedExcitationMode.label})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "F0: ${String.format(Locale.US, "%.1f", analysis.fundamentalHz)} Hz ($activeNote)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LabelMuted
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = BronzeGold.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, BronzeGold)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "$globalScore / 100",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = tierShort,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Qualità Certificata",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LabelBright
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1. TEMPERATURA TIMBRICA: CALDO VS. FREDDO
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.dp, Color(0xFF283542)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "1. TEMPERATURA TIMBRICA: CALDO VS. FREDDO",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = WarmAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = BronzeGold.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, BronzeGold)
+                        ) {
+                            Text(
+                                text = "${bio.timbreWarmthScore}/100 • ${bio.warmthCategory.uppercase(Locale.ITALY)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Barra gradiente termica con cursore
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                    ) {
+                        val barH = 11.dp.toPx()
+                        val barTop = (size.height - barH) / 2f
+                        drawRoundRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF3A86BC),
+                                    Color(0xFF66B2A8),
+                                    Color(0xFFD8D4B6),
+                                    Color(0xFFE5A93B),
+                                    Color(0xFFD98618)
+                                )
+                            ),
+                            topLeft = Offset(0f, barTop),
+                            size = Size(size.width, barH),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(barH / 2f, barH / 2f)
+                        )
+                        val norm = (bio.timbreWarmthScore.coerceIn(0, 100) / 100f)
+                        val cx = (norm * size.width).coerceIn(9.dp.toPx(), size.width - 9.dp.toPx())
+                        val cy = size.height / 2f
+                        drawCircle(
+                            color = WarmAmber.copy(alpha = 0.35f),
+                            radius = 10.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 6.5.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
+                        drawCircle(
+                            color = Color(0xFFD98618),
+                            radius = 3.5.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("FREDDO • METALLICO (0)", style = MaterialTheme.typography.labelSmall, color = TealCyan)
+                        Text("EQUILIBRATO (50)", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                        Text("CALDO • VELLUTATO (100)", style = MaterialTheme.typography.labelSmall, color = WarmAmber)
+                    }
+
+                    // 4 indicatori chiave (2x2 griglia compatta)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThermalMiniStatChip(
+                            label = "Corpo Grave (35-800 Hz)",
+                            value = "${String.format(Locale.US, "%.1f", warmBandPct)}%",
+                            tint = WarmAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ThermalMiniStatChip(
+                            label = "Consonanza Modale",
+                            value = "${analysis.modalConsonanceIndex.toInt()}/100",
+                            tint = WarmAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ThermalMiniStatChip(
+                            label = "Sustain Selettivo",
+                            value = "${String.format(Locale.US, "%.2f", analysis.selectiveSustainRatio)}x",
+                            tint = WarmAmber,
+                            modifier = Modifier.weight(1f)
+                        )
+                        ThermalMiniStatChip(
+                            label = "Centroide Spettrale",
+                            value = "${String.format(Locale.US, "%.0f", analysis.spectralCentroidHz)} Hz",
+                            tint = TealCyan,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ObsidianInnerBg,
+                        border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = bio.warmthDescription,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LabelBright,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            }
+
+            // 2. VIBRAZIONE SOMATICA & 3. PENETRAZIONE DEL SUONO
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Card 2: Vibrazione Somatica
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ObsidianCardBg,
+                    border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "2. VIBRAZIONE SOMATICA",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WarmAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Trasmissione Fisica al Corpo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LabelMuted
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier.size(86.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    val activeRings = when {
+                                        bio.somaticVibrationScore >= 82 -> 3
+                                        bio.somaticVibrationScore >= 60 -> 2
+                                        else -> 1
+                                    }
+                                    for (ring in 1..3) {
+                                        val r = size.minDimension * (0.33f + ring * 0.055f)
+                                        drawArc(
+                                            color = if (ring <= activeRings) WarmAmber.copy(alpha = 0.7f - ring * 0.14f) else Color.White.copy(alpha = 0.10f),
+                                            startAngle = -52f,
+                                            sweepAngle = 104f,
+                                            useCenter = false,
+                                            topLeft = Offset(cx - r, cy - r),
+                                            size = Size(r * 2f, r * 2f),
+                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                        )
+                                        drawArc(
+                                            color = if (ring <= activeRings) WarmAmber.copy(alpha = 0.7f - ring * 0.14f) else Color.White.copy(alpha = 0.10f),
+                                            startAngle = 128f,
+                                            sweepAngle = 104f,
+                                            useCenter = false,
+                                            topLeft = Offset(cx - r, cy - r),
+                                            size = Size(r * 2f, r * 2f),
+                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                        )
+                                    }
+                                    val innerR = size.minDimension * 0.30f
+                                    drawCircle(
+                                        color = Color(0xFF282212),
+                                        radius = innerR,
+                                        center = Offset(cx, cy)
+                                    )
+                                    drawCircle(
+                                        color = BronzeGold,
+                                        radius = innerR,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(width = 1.6.dp.toPx())
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "${bio.somaticVibrationScore}",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = bio.vibrationTier.uppercase(Locale.ITALY),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        BioCheckBullet("Hum: ${String.format(Locale.US, "%.1f", analysis.fundamentalHz)} Hz", SageGreen)
+                        BioCheckBullet(
+                            "Wha-Wha: ${String.format(Locale.US, "%.1f", analysis.beatFrequencyHz)} Hz (${String.format(Locale.US, "%.0f", analysis.beatModulationDepthPercent)}%)",
+                            SageGreen
+                        )
+                        BioCheckBullet(
+                            "Massa: ${selectedBowl?.let { String.format(Locale.US, "%.2f kg", it.weightGrams / 1000.0) } ?: "Standard"}",
+                            SageGreen
+                        )
+                        BioCheckBullet("Tissutale: ${bio.tissueResonanceScore}/100", SageGreen)
+
+                        Text(
+                            text = bio.vibrationDescription,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LabelBright
+                        )
+                    }
+                }
+
+                // Card 3: Penetrazione del Suono
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ObsidianCardBg,
+                    border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "3. PENETRAZIONE SUONO",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WarmAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Proiezione & Conduzione",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = LabelMuted
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Box(
+                                modifier = Modifier.size(86.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val cx = size.width * 0.42f
+                                    val cy = size.height / 2f
+                                    val activeWaves = when {
+                                        bio.soundPenetrationScore >= 82 -> 3
+                                        bio.soundPenetrationScore >= 60 -> 2
+                                        else -> 1
+                                    }
+                                    val innerR = size.minDimension * 0.30f
+                                    drawCircle(
+                                        color = Color(0xFF102830),
+                                        radius = innerR,
+                                        center = Offset(cx, cy)
+                                    )
+                                    drawCircle(
+                                        color = TealCyan,
+                                        radius = innerR,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(width = 1.6.dp.toPx())
+                                    )
+                                    for (w in 1..3) {
+                                        val r = innerR + w * 6.dp.toPx()
+                                        drawArc(
+                                            color = if (w <= activeWaves) TealCyan.copy(alpha = 0.85f - w * 0.18f) else Color.White.copy(alpha = 0.10f),
+                                            startAngle = -44f,
+                                            sweepAngle = 88f,
+                                            useCenter = false,
+                                            topLeft = Offset(cx - r, cy - r),
+                                            size = Size(r * 2f, r * 2f),
+                                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.padding(end = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = "${bio.soundPenetrationScore}",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = TealCyan,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = bio.penetrationTier.uppercase(Locale.ITALY),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        BioCheckBullet("Focalizz.: ${bio.modalFocusScore}/100", TealCyan)
+                        BioCheckBullet("HNR: ${String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb)} dB", TealCyan)
+                        BioCheckBullet("Sustain T20: ${String.format(Locale.US, "%.1f", analysis.sustainT20Sec)} s", TealCyan)
+                        BioCheckBullet("Conduzione: ${bio.boneConductionScore}/100", TealCyan)
+
+                        Text(
+                            text = bio.penetrationDescription,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LabelBright
+                        )
+                    }
+                }
+            }
+
+            // SINTESI TERAPEUTICA & BIOACUSTICA
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "SINTESI TERAPEUTICA & BIOACUSTICA",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = WarmAmber,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (bio.therapeuticTags.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            bio.therapeuticTags.take(2).forEach { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = BronzeGold.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = tag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = WarmAmber,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (bio.therapeuticTags.size > 2) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                bio.therapeuticTags.drop(2).take(2).forEach { tag ->
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = BronzeGold.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, BronzeGold.copy(alpha = 0.45f)),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WarmAmber,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = bio.recommendedUse,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LabelBright
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThermalMiniStatChip(
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = ObsidianInnerBg,
+        border = BorderStroke(1.dp, Color(0xFF283542)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = LabelMuted,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge,
+                color = tint,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun BioCheckBullet(text: String, checkTint: Color) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "✓",
+            style = MaterialTheme.typography.labelSmall,
+            color = checkTint,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = LabelBright,
+            maxLines = 1
         )
     }
 }
@@ -2206,7 +2898,7 @@ fun ParametricGuideScreen() {
             title = "5. Tecniche di Attivazione: Percussione vs. Sfregamento",
             items = listOf(
                 "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
-                "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha)."
+                "B) Sfregamento (Rim / Canto continuo + Rilascio)" to "Eccita in modo sostenuto i modi vibrazionali del bordo per valutare stabilità intonativa e battimento Wha-Wha; se sollevi il batacchio prima dello stop, il motore rileva automaticamente l'istante di rilascio per misurare il decadimento libero T20."
             )
         )
 
@@ -2229,7 +2921,17 @@ fun ParametricGuideScreen() {
         )
 
         GuideSectionCard(
-            title = "8. Tipologie Tradizionali ed Epoca",
+            title = "8. Profilo Bioacustico & Timbrico (Calore, Vibrazione, Penetrazione)",
+            items = listOf(
+                "Temperatura Timbrica: Caldo vs. Freddo (0 – 100)" to "Misura il carattere timbrico dello strumento integrando l'energia medio-grave (35–800 Hz, 38%), la consonanza modale (26%), il Sustain Selettivo (20%) e il centroide spettrale (16%). Valori oltre 75/100 identificano il timbro caldo e vellutato tipico delle campane antiche di pregio.",
+                "Vibrazione Somatica (0 – 100)" to "Stima l'attitudine fisica della campana a trasmettere vibrazioni meccaniche palpabili ai tessuti corporei (recettori di Pacini e Meissner, 40–250 Hz), combinando la posizione grave di F0, l'energia sub-grave, la profondità del battimento Wha-Wha e l'inerzia di massa.",
+                "Penetrazione del Suono (0 – 100)" to "Valuta la capacità di proiezione nello spazio e di conduzione ossea a bassa impedenza, integrando HNR, focalizzazione spettrale, persistenza T20 e profondità sonora.",
+                "Certificato Bioacustico & Radar (PDF)" to "Oltre ai modelli Tecnico Classico e Pergamena Archivio, è disponibile il terzo modello stampabile Bioacustico & Radar con i tre riquadri dedicati a F0, F1 e Battimento Wha-Wha, profilo bioacustico completo, grafico radar a 5 assi, grafici FFT/Onda/Sustain e opzione foto."
+            )
+        )
+
+        GuideSectionCard(
+            title = "9. Tipologie Tradizionali ed Epoca",
             items = listOf(
                 "Jambati & Ultabati" to "Campane di grandi dimensioni, profonde e ricche di basse frequenze, ideali per il lavoro sul corpo e sui centri inferiori.",
                 "Thadobati & Rimuna" to "Campane equilibrate e versatili, ottime sia a percussione sia a sfregamento.",
