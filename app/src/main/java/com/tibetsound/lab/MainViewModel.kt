@@ -577,4 +577,532 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     conditionNotes = notes,
                     usageCategory = category,
                     photoPaths = resolvedPhotos,
-                    percussionWavPath = resolvedPercAc?.wavFilePath ?: existingBowl
+                    percussionWavPath = resolvedPercAc?.wavFilePath ?: existingBowl?.percussionWavPath,
+                    rimmingWavPath = resolvedRimAc?.wavFilePath ?: existingBowl?.rimmingWavPath,
+                    percussionAnalysis = resolvedPercAc,
+                    rimmingAnalysis = resolvedRimAc,
+                    qualityReport = report,
+                    totalQualityScore = finalScore
+                )
+                val id = dao.insertOrUpdate(entity)
+                val savedEntity = entity.copy(id = if (id > 0L) id else (existingBowl?.id ?: 0L))
+                _selectedBowlForReport.value = savedEntity
+                _editingBowlId.value = savedEntity.id
+                _savedBowlEvent.tryEmit(savedEntity)
+                _statusMessage.value = if (existingBowl != null) {
+                    "Campana " + savedEntity.name + " aggiornata (" + code + ")"
+                } else {
+                    "Campana " + typology.label + " (" + ageCategory.label + ") salvata (" + code + ")"
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore archiviazione campana: " + e.message
+            }
+        }
+    }
+
+    fun reanalyzeExistingBowl(bowl: SingingBowlEntity) {
+        _editingBowlId.value = bowl.id
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tuning = _preferredTuning.value
+                val strictness = _evaluationStrictness.value
+                val newPercussion = bowl.percussionWavPath
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() }
+                    ?.let { file ->
+                        val signal = readWavAsFloatArray(file)
+                        if (signal.isNotEmpty()) {
+                            analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.PERCUSSION, tuning)
+                        } else {
+                            null
+                        }
+                    } ?: bowl.percussionAnalysis
+
+                val newRimming = bowl.rimmingWavPath
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() }
+                    ?.let { file ->
+                        val signal = readWavAsFloatArray(file)
+                        if (signal.isNotEmpty()) {
+                            analyzer.analyzeSignal(signal, file.absolutePath, ExcitationMode.RIMMING, tuning)
+                        } else {
+                            null
+                        }
+                    } ?: bowl.rimmingAnalysis
+
+                val primaryAnalysis = newPercussion ?: newRimming ?: return@launch
+
+                val wavDurationSec = (bowl.percussionWavPath ?: bowl.rimmingWavPath)
+                    ?.let { File(it) }
+                    ?.takeIf { it.exists() && it.length() > 44 }
+                    ?.let { ((it.length() - 44).toDouble() / (44100.0 * 2.0)).coerceAtLeast(1.0) }
+                    ?: lastSessionDurationSec
+
+                val updatedReport = QualityScorer.evaluate(
+                    acoustic = primaryAnalysis,
+                    diameterMm = bowl.diameterMm,
+                    weightGrams = bowl.weightGrams,
+                    craftsmanship = bowl.craftsmanshipType,
+                    alloy = bowl.alloyType,
+                    heightMm = bowl.heightMm,
+                    rimThicknessMm = bowl.rimThicknessMm,
+                    strictness = strictness,
+                    sessionDurationSec = wavDurationSec
+                )
+
+                val pRep = newPercussion?.let {
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = bowl.diameterMm,
+                        weightGrams = bowl.weightGrams,
+                        craftsmanship = bowl.craftsmanshipType,
+                        alloy = bowl.alloyType,
+                        heightMm = bowl.heightMm,
+                        rimThicknessMm = bowl.rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = wavDurationSec
+                    )
+                }
+                val rRep = newRimming?.let {
+                    QualityScorer.evaluate(
+                        acoustic = it,
+                        diameterMm = bowl.diameterMm,
+                        weightGrams = bowl.weightGrams,
+                        craftsmanship = bowl.craftsmanshipType,
+                        alloy = bowl.alloyType,
+                        heightMm = bowl.heightMm,
+                        rimThicknessMm = bowl.rimThicknessMm,
+                        strictness = strictness,
+                        sessionDurationSec = wavDurationSec
+                    )
+                }
+                if (newPercussion != null && pRep != null) _percussionSessionResult.value = newPercussion to pRep
+                if (newRimming != null && rRep != null) _rimmingSessionResult.value = newRimming to rRep
+                updateCombinedEvaluationIfReady()
+
+                val updatedBowl = bowl.copy(
+                    percussionAnalysis = newPercussion,
+                    rimmingAnalysis = newRimming,
+                    qualityReport = updatedReport,
+                    totalQualityScore = _combinedEvaluation.value?.combinedScore ?: updatedReport.totalScore
+                )
+                dao.insertOrUpdate(updatedBowl)
+                _selectedBowlForReport.value = updatedBowl
+                _latestAnalysis.value = primaryAnalysis
+                _latestQualityReport.value = updatedReport
+                _statusMessage.value = "Rianalisi DSP (" + strictness.shortLabel + ") completata per " + bowl.name
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore rianalisi: " + e.message
+            }
+        }
+    }
+
+    fun importCatalogFromJsonUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val content = getApplication<Application>().contentResolver
+                    .openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)
+                    ?.use { it.readText() }
+
+                if (content.isNullOrBlank()) {
+                    _statusMessage.value = "File JSON vuoto o non leggibile."
+                    return@launch
+                }
+
+                val importedBowls = CsvJsonExporter.parseCatalogBackupJson(content)
+                if (importedBowls.isEmpty()) {
+                    _statusMessage.value = "Nessuna campana trovata nel backup selezionato."
+                    return@launch
+                }
+
+                val existingMap = dao.getAllBowlsSnapshot().associateBy { it.catalogCode }
+                var restoredCount = 0
+
+                for (item in importedBowls) {
+                    val existing = existingMap[item.catalogCode]
+                    val sanitized = item.copy(
+                        id = existing?.id ?: 0L,
+                        photoPaths = item.photoPaths.filter { File(it).exists() },
+                        percussionWavPath = item.percussionWavPath?.takeIf { File(it).exists() },
+                        rimmingWavPath = item.rimmingWavPath?.takeIf { File(it).exists() }
+                    )
+                    dao.insertOrUpdate(sanitized)
+                    restoredCount++
+                }
+                _statusMessage.value = "Importate " + restoredCount + " campane dal backup JSON."
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore importazione JSON: " + e.message
+            }
+        }
+    }
+
+    private fun readWavAsFloatArray(wavFile: File): FloatArray {
+        val bytes = wavFile.readBytes()
+        if (bytes.size <= 44) return FloatArray(0)
+        val pcmBytes = bytes.copyOfRange(44, bytes.size)
+        val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val shorts = ShortArray(shortBuf.remaining())
+        shortBuf.get(shorts)
+        return FloatArray(shorts.size) { shorts[it] / 32768f }
+    }
+
+    fun selectBowl(bowl: SingingBowlEntity) {
+        _selectedBowlForReport.value = bowl
+        _editingBowlId.value = bowl.id
+        val strictness = _evaluationStrictness.value
+        val sessionSec = lastSessionDurationSec
+        val pAc = bowl.percussionAnalysis
+        val rAc = bowl.rimmingAnalysis
+        _percussionSessionResult.value = pAc?.let {
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
+        }
+        _rimmingSessionResult.value = rAc?.let {
+            it to QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
+        }
+        if (_percussionSessionResult.value != null && _rimmingSessionResult.value != null) {
+            updateCombinedEvaluationIfReady()
+        } else {
+            _combinedEvaluation.value = null
+        }
+        val primary = pAc ?: rAc
+        _latestAnalysis.value = primary
+        _latestQualityReport.value = primary?.let {
+            QualityScorer.evaluate(
+                acoustic = it,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                craftsmanship = bowl.craftsmanshipType,
+                alloy = bowl.alloyType,
+                heightMm = bowl.heightMm,
+                rimThicknessMm = bowl.rimThicknessMm,
+                strictness = strictness,
+                sessionDurationSec = sessionSec
+            )
+        } ?: bowl.qualityReport
+    }
+
+    fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
+        _pairComparison.value = HarmonicComparator.comparePair(a, b)
+    }
+
+    fun generateHarmonicSet(count: Int, preferredTuning: TuningReference?) {
+        val bowls = catalogBowls.value
+        if (bowls.size < 3) {
+            _statusMessage.value = "Servono almeno 3 campane in catalogo per progettare un set."
+            return
+        }
+        _designedSet.value = HarmonicComparator.designHarmonicSet(bowls, count, preferredTuning)
+    }
+
+    fun previewCertificatePdf(bowl: SingingBowlEntity) {
+        val template = _selectedCertificateTemplate.value
+        val hasPhoto = bowl.photoPaths.any { File(it).exists() }
+        val attachPhoto = hasPhoto && _includeCertificatePhoto.value
+        previewBowlForPhotoOption = bowl
+        _previewPhotoAvailable.value = hasPhoto
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val suffix = if (hasPhoto && !attachPhoto) "_senzafoto" else ""
+                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + suffix + ".pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = bowl,
+                    outputPdfFile = pdfFile,
+                    template = template,
+                    includePhoto = attachPhoto
+                )
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato " + template.label + " " + bowl.catalogCode)
+                } else {
+                    _statusMessage.value = "Il file PDF generato è vuoto."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione PDF: " + e.message
+            }
+        }
+    }
+
+    /** Attiva/disattiva l'allegato foto e rigenera l'anteprima del certificato aperto. */
+    fun setIncludeCertificatePhoto(include: Boolean) {
+        _includeCertificatePhoto.value = include
+        previewBowlForPhotoOption?.let { previewCertificatePdf(it) }
+    }
+
+    fun previewCurrentSessionCertificatePdf() {
+        val existingBowl = _selectedBowlForReport.value
+        if (existingBowl != null) {
+            previewCertificatePdf(existingBowl)
+            return
+        }
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
+        val perc = _percussionSessionResult.value?.first
+        val rim = _rimmingSessionResult.value?.first
+        val primary = perc ?: rim ?: _latestAnalysis.value
+        if (primary == null) {
+            _statusMessage.value = "Nessun dato di analisi disponibile per generare il certificato."
+            return
+        }
+        val template = _selectedCertificateTemplate.value
+        val report = _latestQualityReport.value ?: QualityScorer.evaluate(
+            acoustic = primary,
+            diameterMm = 210.0,
+            weightGrams = 1100.0,
+            craftsmanship = CraftsmanshipType.HAND_HAMMERED,
+            alloy = AlloyType.SEVEN_METALS_BRONZE,
+            strictness = _evaluationStrictness.value,
+            sessionDurationSec = lastSessionDurationSec
+        )
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val tempBowl = SingingBowlEntity(
+                    catalogCode = "ANTEPRIMA-LIVE",
+                    name = "Campana in Analisi",
+                    createdAtTimestamp = System.currentTimeMillis(),
+                    diameterMm = 210.0,
+                    heightMm = 95.0,
+                    weightGrams = 1100.0,
+                    rimThicknessMm = 3.5,
+                    bowlTypology = BowlTypology.THADOBATI,
+                    ageCategory = BowlAgeCategory.ANTICA,
+                    alloyType = AlloyType.SEVEN_METALS_BRONZE,
+                    craftsmanshipType = CraftsmanshipType.HAND_HAMMERED,
+                    originRegion = "Nepal / Himalaya",
+                    estimatedEra = "Rilevazione Strumentale",
+                    purchasePriceEur = 0.0,
+                    estimatedValueEur = 0.0,
+                    conditionNotes = "",
+                    usageCategory = BowlUsageCategory.entries.first(),
+                    photoPaths = emptyList(),
+                    percussionWavPath = perc?.wavFilePath,
+                    rimmingWavPath = rim?.wavFilePath,
+                    percussionAnalysis = perc,
+                    rimmingAnalysis = rim,
+                    qualityReport = report,
+                    totalQualityScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
+                )
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_Anteprima_" + template.name.lowercase() + ".pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = tempBowl,
+                    outputPdfFile = pdfFile,
+                    template = template
+                )
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato " + template.label + " (Anteprima)")
+                } else {
+                    _statusMessage.value = "Il file PDF di anteprima è vuoto."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione certificato: " + e.message
+            }
+        }
+    }
+
+    fun previewCatalogPdf() {
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                if (bowls.isEmpty()) {
+                    _statusMessage.value = "Il catalogo è vuoto: salva almeno una campana prima di generare il PDF."
+                    return@launch
+                }
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "TibetSound_Archivio_Collezione_A4.pdf")
+                PdfCertificateGenerator.generateCatalogPdf(bowls = bowls, outputPdfFile = pdfFile)
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to "Archivio Completo Collezione (A4 Orizzontale)"
+                } else {
+                    _statusMessage.value = "Il file PDF del catalogo è vuoto."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione catalogo PDF: " + e.message
+            }
+        }
+    }
+
+    fun previewHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_" + setDesign.targetCount + "Campane.pdf")
+                PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to ("Certificato Set Armonico (" + setDesign.targetCount + " campane)")
+                } else {
+                    _statusMessage.value = "Il file PDF del set armonico è vuoto."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione PDF set: " + e.message
+            }
+        }
+    }
+
+    fun closePdfPreview() {
+        _previewPdfState.value = null
+        _previewPhotoAvailable.value = false
+        previewBowlForPhotoOption = null
+    }
+
+    fun reportErrorMessage(message: String) {
+        _statusMessage.value = message
+    }
+
+    fun shareExistingPdfFile(file: File, subject: String) {
+        viewModelScope.launch(Dispatchers.Main) {
+            launchShareIntent(file, "application/pdf", subject)
+        }
+    }
+
+    fun sharePdfCertificate(bowl: SingingBowlEntity) {
+        val template = _selectedCertificateTemplate.value
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
+                PdfCertificateGenerator.generateCertificate(
+                    bowl = bowl,
+                    outputPdfFile = pdfFile,
+                    template = template,
+                    includePhoto = _includeCertificatePhoto.value
+                )
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato " + template.label + " " + bowl.catalogCode)
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore condivisione certificato: " + e.message
+            }
+        }
+    }
+
+    fun shareHarmonicSetPdf(setDesign: HarmonicSetDesignResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Certificato_SetArmonico_" + setDesign.targetCount + "Campane.pdf")
+                PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (" + setDesign.targetCount + " campane)")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore condivisione PDF set: " + e.message
+            }
+        }
+    }
+
+    fun shareCsvCatalog() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val csvFile = File(exportDir, "TibetSound_Catalogo_Esteso.csv")
+                CsvJsonExporter.exportToCsv(bowls, csvFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione CSV: " + e.message
+            }
+        }
+    }
+
+    fun shareMatrixCsv(matrix: CompatibilityMatrixReport) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val csvFile = File(exportDir, "TibetSound_Matrice_Compatibilita.csv")
+                CsvJsonExporter.exportCompatibilityMatrixCsv(matrix, csvFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione matrice CSV: " + e.message
+            }
+        }
+    }
+
+    fun shareDesignedSetJson(setDesign: HarmonicSetDesignResult) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val jsonFile = File(exportDir, "TibetSound_SetArmonico_" + setDesign.targetCount + "Campane.json")
+                CsvJsonExporter.exportHarmonicSetJson(setDesign, jsonFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (" + setDesign.targetCount + " campane)")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore esportazione JSON set: " + e.message
+            }
+        }
+    }
+
+    fun shareZipBackup() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val bowls = dao.getAllBowlsSnapshot()
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val zipFile = File(exportDir, "TibetSound_BackupCompleto.zip")
+                CsvJsonExporter.exportFullBackupZip(bowls, zipFile)
+                withContext(Dispatchers.Main) {
+                    launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore creazione backup ZIP: " + e.message
+            }
+        }
+    }
+
+    private fun launchShareIntent(file: File, mimeType: String, subject: String) {
+        try {
+            if (!file.exists()) {
+                _statusMessage.value = "File non trovato per la condivisione: " + file.name
+                return
+            }
+            val ctx = getApplication<Application>()
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                clipData = ClipData.newRawUri(subject, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, subject).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(chooser)
+        } catch (e: Exception) {
+            _statusMessage.value = "Impossibile aprire la condivisione: " + e.message
+        }
+    }
+
+    fun clearMessage() {
+        _statusMessage.value = null
+    }
+}
