@@ -325,10 +325,68 @@ object HarmonicComparator {
                 } else break
             }
 
+            fun evaluateSubsetObjective(subset: List<SingingBowlEntity>): Double {
+                if (subset.size < 2) return bowlIntrinsicFitness(subset.first())
+                var pairSum = 0.0
+                var pairCnt = 0
+                var spacingScore = 0.0
+                for (i in subset.indices) {
+                    val fA = (subset[i].percussionAnalysis ?: subset[i].rimmingAnalysis)?.fundamentalHz ?: 220.0
+                    for (j in (i + 1) until subset.size) {
+                        val fB = (subset[j].percussionAnalysis ?: subset[j].rimmingAnalysis)?.fundamentalHz ?: 220.0
+                        pairSum += pairMap[subset[i].id to subset[j].id]?.consonanceScore?.toDouble() ?: 70.0
+                        pairCnt++
+                        val diff = abs(fA - fB)
+                        spacingScore += when {
+                            diff < 0.8 -> -18.0
+                            diff in 1.0..4.5 -> 5.5
+                            diff > 18.0 -> 3.0
+                            else -> -3.0
+                        }
+                    }
+                }
+                val avgCons = if (pairCnt > 0) pairSum / pairCnt else 70.0
+                val avgSpacing = if (pairCnt > 0) spacingScore / pairCnt else 0.0
+                val intrinsicAvg = subset.map { bowlIntrinsicFitness(it) }.average()
+                return avgCons * 0.72 + intrinsicAvg * 0.28 + avgSpacing
+            }
+
+            // Raffinamento 2-opt: scambia localmente coppie (campana nel set <-> campana esclusa) finché migliora l'armonia globale
+            if (remaining.isNotEmpty() && current.size >= 3) {
+                var improved = true
+                var passes = 0
+                while (improved && passes < 6) {
+                    improved = false
+                    passes++
+                    var baseObj = evaluateSubsetObjective(current)
+                    var bestSwapIdx = -1
+                    var bestRemIdx = -1
+                    for (selIdx in current.indices) {
+                        val originalBowl = current[selIdx]
+                        for (remIdx in remaining.indices) {
+                            val candBowl = remaining[remIdx]
+                            current[selIdx] = candBowl
+                            val candObj = evaluateSubsetObjective(current)
+                            if (candObj > baseObj + 0.05) {
+                                baseObj = candObj
+                                bestSwapIdx = selIdx
+                                bestRemIdx = remIdx
+                            }
+                        }
+                        current[selIdx] = originalBowl
+                    }
+                    if (bestSwapIdx >= 0 && bestRemIdx >= 0) {
+                        val swappedOut = current[bestSwapIdx]
+                        val swappedIn = remaining[bestRemIdx]
+                        current[bestSwapIdx] = swappedIn
+                        remaining[bestRemIdx] = swappedOut
+                        improved = true
+                    }
+                }
+            }
+
             // Calcola punteggio globale dell'intero set candidato
-            val matrix = buildCompatibilityMatrix(current)
-            val intrinsicAvg = current.map { bowlIntrinsicFitness(it) }.average()
-            val objective = matrix.averageConsonanceScore * 0.72 + intrinsicAvg * 0.28
+            val objective = evaluateSubsetObjective(current)
 
             if (objective > bestObjective) {
                 bestObjective = objective
