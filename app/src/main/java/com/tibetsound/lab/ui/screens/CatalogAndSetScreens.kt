@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -589,13 +590,14 @@ private fun FiveAxisRadarChart(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp),
+                .height(236.dp),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(200.dp)) {
+            Canvas(modifier = Modifier.size(224.dp)) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val maxR = (minOf(size.width, size.height) / 2f) * 0.86f
+                val maxR = (minOf(size.width, size.height) / 2f) * 0.74f
+                val labelR = maxR + 16.dp.toPx()
                 val axes = 5
 
                 // Griglia concentrica (2, 4, 6, 8, 10)
@@ -616,7 +618,16 @@ private fun FiveAxisRadarChart(
                     )
                 }
 
-                // Raggi degli assi
+                // Raggi degli assi + numeri di riferimento (1..5)
+                val numberPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#FFD54F")
+                    textSize = 12.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val textYOffset = (numberPaint.descent() + numberPaint.ascent()) / 2f
+
                 for (i in 0 until axes) {
                     val angle = (-PI / 2.0) + (2.0 * PI * i / axes)
                     val px = cx + (maxR * cos(angle)).toFloat()
@@ -626,6 +637,26 @@ private fun FiveAxisRadarChart(
                         start = Offset(cx, cy),
                         end = Offset(px, py),
                         strokeWidth = 1.dp.toPx()
+                    )
+
+                    val lx = cx + (labelR * cos(angle)).toFloat()
+                    val ly = cy + (labelR * sin(angle)).toFloat()
+                    drawCircle(
+                        color = Color(0xFF1B252F),
+                        radius = 10.dp.toPx(),
+                        center = Offset(lx, ly)
+                    )
+                    drawCircle(
+                        color = GoldAccent.copy(alpha = 0.65f),
+                        radius = 10.dp.toPx(),
+                        center = Offset(lx, ly),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "${i + 1}",
+                        lx,
+                        ly - textYOffset,
+                        numberPaint
                     )
                 }
 
@@ -723,6 +754,7 @@ fun CompatibilityAndSetScreen(
     var setTuningFilter by remember { mutableStateOf<TuningReference?>(null) }
     var manualSetMode by remember { mutableStateOf(false) }
     var manualSetSelectedIds by remember(bowls) { mutableStateOf<List<Long>>(emptyList()) }
+    var showArchivePickerForSet by remember { mutableStateOf(false) }
 
     val radarBowls = remember(bowls, radarSelectedIds) {
         radarSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }.take(3)
@@ -919,43 +951,99 @@ fun CompatibilityAndSetScreen(
                         Text("Genera Set Armonico Ottimale ($targetSetCount campane)")
                     }
                 } else {
-                    Text(
-                        text = "Seleziona da 2 a 9 campane dall'archivio (${manualSetSelectedIds.size}/9):",
-                        style = MaterialTheme.typography.labelMedium
-                    )
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        bowls.forEach { b ->
-                            val isSelected = b.id in manualSetSelectedIds
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    manualSetSelectedIds = when {
-                                        isSelected -> manualSetSelectedIds - b.id
-                                        manualSetSelectedIds.size < 9 -> manualSetSelectedIds + b.id
-                                        else -> manualSetSelectedIds
+                        Text(
+                            text = "Campane scelte dall'archivio (${manualSetSelectedIds.size}/9):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (manualSetSelectedIds.isNotEmpty()) {
+                            TextButton(
+                                onClick = { manualSetSelectedIds = emptyList() },
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Text("Svuota", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showArchivePickerForSet = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Scegli dall'Archivio Completo (${manualSetSelectedIds.size}/9)",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    val chosenManualBowls = remember(bowls, manualSetSelectedIds) {
+                        manualSetSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }
+                    }
+
+                    if (chosenManualBowls.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            chosenManualBowls.forEachIndexed { idx, b ->
+                                val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                                val f0Txt = ac?.let {
+                                    val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+                                    "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($note)"
+                                } ?: "--"
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${idx + 1}. ${b.catalogCode} • ${b.name}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "${b.bowlTypology.label} • $f0Txt • Score ${b.totalQualityScore}/100",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { manualSetSelectedIds = manualSetSelectedIds - b.id },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Rimuovi dal set",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
                                     }
-                                },
-                                label = { Text("${b.catalogCode} • ${b.name.take(12)}", style = MaterialTheme.typography.labelSmall) }
-                            )
+                                }
+                            }
                         }
                     }
 
                     Button(
                         onClick = {
-                            val chosen = manualSetSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }
-                            onEvaluateCustomSet(chosen, setTuningFilter)
+                            onEvaluateCustomSet(chosenManualBowls, setTuningFilter)
                         },
-                        enabled = manualSetSelectedIds.size >= 2,
+                        enabled = chosenManualBowls.size >= 2,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Verified, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Valuta Abbinamento (${manualSetSelectedIds.size} campane)")
+                        Text("Valuta Abbinamento (${chosenManualBowls.size} campane)")
                     }
                 }
 
@@ -1043,6 +1131,177 @@ fun CompatibilityAndSetScreen(
             }
         }
     }
+
+    if (showArchivePickerForSet) {
+        ArchiveBowlMultiPickerDialog(
+            bowls = bowls,
+            initialSelectedIds = manualSetSelectedIds,
+            maxSelection = 9,
+            onDismiss = { showArchivePickerForSet = false },
+            onConfirm = { newIds ->
+                manualSetSelectedIds = newIds
+                showArchivePickerForSet = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ArchiveBowlMultiPickerDialog(
+    bowls: List<SingingBowlEntity>,
+    initialSelectedIds: List<Long>,
+    maxSelection: Int = 9,
+    onDismiss: () -> Unit,
+    onConfirm: (List<Long>) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedIds by remember(initialSelectedIds) { mutableStateOf(initialSelectedIds) }
+
+    val filtered = remember(bowls, searchQuery) {
+        if (searchQuery.isBlank()) bowls
+        else bowls.filter { b ->
+            val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+            val note432 = ac?.noteName432 ?: ""
+            val note440 = ac?.noteName440 ?: ""
+            b.name.contains(searchQuery, ignoreCase = true) ||
+                b.catalogCode.contains(searchQuery, ignoreCase = true) ||
+                b.bowlTypology.label.contains(searchQuery, ignoreCase = true) ||
+                note432.contains(searchQuery, ignoreCase = true) ||
+                note440.contains(searchQuery, ignoreCase = true)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Archivio Completo (${selectedIds.size}/$maxSelection)",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                if (selectedIds.isNotEmpty()) {
+                    TextButton(
+                        onClick = { selectedIds = emptyList() },
+                        contentPadding = PaddingValues(horizontal = 6.dp)
+                    ) {
+                        Text("Svuota", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Cerca codice, nome, tipologia o nota...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Pulisci")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(filtered, key = { it.id }) { bowl ->
+                        val isChecked = bowl.id in selectedIds
+                        val canSelectMore = selectedIds.size < maxSelection
+                        val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
+                        val f0Info = ac?.let {
+                            val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+                            "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($note)"
+                        } ?: "Nessuna misura"
+
+                        Surface(
+                            onClick = {
+                                selectedIds = when {
+                                    isChecked -> selectedIds - bowl.id
+                                    canSelectMore -> selectedIds + bowl.id
+                                    else -> selectedIds
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isChecked) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isChecked) GoldAccent else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    enabled = isChecked || canSelectMore,
+                                    onCheckedChange = { checked ->
+                                        selectedIds = when {
+                                            !checked -> selectedIds - bowl.id
+                                            canSelectMore -> selectedIds + bowl.id
+                                            else -> selectedIds
+                                        }
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${bowl.catalogCode} • ${bowl.name}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${bowl.bowlTypology.label} (${bowl.ageCategory.label}) • Ø ${String.format(Locale.US, "%.0f", bowl.diameterMm)} mm",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "F0: $f0Info  •  Score ${bowl.totalQualityScore}/100",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedIds) }
+            ) {
+                Text("Conferma (${selectedIds.size})")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Annulla")
+            }
+        }
+    )
 }
 
 @Composable
