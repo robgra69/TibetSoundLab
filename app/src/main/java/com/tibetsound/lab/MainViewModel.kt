@@ -841,6 +841,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _designedSet.value = HarmonicComparator.designHarmonicSet(bowls, count, preferredTuning)
     }
 
+    private fun resolveBowlWithLiveScores(bowl: SingingBowlEntity): SingingBowlEntity {
+        val selected = _selectedBowlForReport.value
+        if (selected != null && selected.id == bowl.id) {
+            val liveReport = _latestQualityReport.value ?: bowl.qualityReport
+            val liveScore = _combinedEvaluation.value?.combinedScore
+                ?: liveReport?.totalScore
+                ?: bowl.totalQualityScore
+            return bowl.copy(
+                percussionAnalysis = _percussionSessionResult.value?.first ?: bowl.percussionAnalysis,
+                rimmingAnalysis = _rimmingSessionResult.value?.first ?: bowl.rimmingAnalysis,
+                qualityReport = liveReport,
+                totalQualityScore = liveScore
+            )
+        }
+        return bowl
+    }
+
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
         val hasPhoto = bowl.photoPaths.any { File(it).exists() }
@@ -852,8 +869,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val suffix = if (hasPhoto && !attachPhoto) "_senzafoto" else ""
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + suffix + ".pdf")
+                val effectiveBowl = resolveBowlWithLiveScores(bowl)
                 PdfCertificateGenerator.generateCertificate(
-                    bowl = bowl,
+                    bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
                     template = template,
                     includePhoto = attachPhoto
@@ -1012,8 +1030,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
+                val effectiveBowl = resolveBowlWithLiveScores(bowl)
                 PdfCertificateGenerator.generateCertificate(
-                    bowl = bowl,
+                    bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
                     template = template,
                     includePhoto = _includeCertificatePhoto.value
