@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.scoring.AspectEvaluation
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
@@ -360,7 +361,7 @@ fun AnalyzerScreen(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Severità Valutazione Sustain", style = MaterialTheme.typography.labelMedium)
+                    Text("Livello di Accuratezza Valutazione", style = MaterialTheme.typography.labelMedium)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EvaluationStrictness.entries.forEach { level ->
                             FilterChip(
@@ -1461,8 +1462,15 @@ fun AcousticReportScreen(
     selectedCertificateTemplate: CertificateTemplate = CertificateTemplate.TECHNICAL_CLASSIC,
     onCertificateTemplateChange: (CertificateTemplate) -> Unit = {},
     onExportPdfClick: () -> Unit,
-    onArchiveBowlClick: () -> Unit = {}
+    onArchiveBowlClick: () -> Unit = {},
+    selectedBowl: SingingBowlEntity? = null,
+    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> }
 ) {
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var editedBowlName by remember(selectedBowl?.id, selectedBowl?.name) {
+        mutableStateOf(selectedBowl?.name ?: "")
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1471,10 +1479,57 @@ fun AcousticReportScreen(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        selectedBowl?.let { bowl ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = ObsidianCardBg,
+                border = BorderStroke(1.2.dp, BronzeGold.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "CAMPANA IN ARCHIVIO  •  " + bowl.catalogCode,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BronzeGold,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = bowl.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = bowl.bowlTypology.label + " (" + bowl.ageCategory.label + ")  •  Ø " +
+                                String.format(Locale.US, "%.0f", bowl.diameterMm) + " mm",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LabelMuted
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            editedBowlName = bowl.name
+                            showRenameDialog = true
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Modifica nome campana",
+                            tint = WarmAmber
+                        )
+                    }
+                }
+            }
+        }
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Livello Taratura Sustain & Valutazione",
+                    text = "Livello di Accuratezza Valutazione",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold
                 )
@@ -1763,6 +1818,40 @@ fun AcousticReportScreen(
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showRenameDialog && selectedBowl != null) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Modifica Nome Campana", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = editedBowlName,
+                    onValueChange = { editedBowlName = it },
+                    label = { Text("Denominazione / Nome Campana") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editedBowlName.isNotBlank()) {
+                            onRenameBowl(selectedBowl, editedBowlName.trim())
+                            showRenameDialog = false
+                        }
+                    },
+                    enabled = editedBowlName.isNotBlank()
+                ) {
+                    Text("Salva Nome")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Annulla")
+                }
+            }
+        )
     }
 }
 
@@ -2055,7 +2144,7 @@ fun ParametricGuideScreen() {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Parametri e Guida all'Utilizzo",
+                    text = "Parametri, Metodo di Valutazione e Guida",
                     style = MaterialTheme.typography.headlineSmall,
                     color = Color.White,
                     fontWeight = FontWeight.Bold
@@ -2067,7 +2156,7 @@ fun ParametricGuideScreen() {
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "Protocollo strumentale per l'analisi spettrale, modale e organologica delle campane tibetane.",
+                    text = "Protocollo strumentale per l'analisi spettrale, modale e organologica delle campane tibetane e la formazione del giudizio complessivo certificato.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFCFD8DC)
                 )
@@ -2075,16 +2164,54 @@ fun ParametricGuideScreen() {
         }
 
         GuideSectionCard(
-            title = "1. Tecniche di Attivazione: Percussione vs. Sfregamento",
+            title = "1. Metodo di Analisi Strumentale e Tecniche DSP",
             items = listOf(
-                "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
-                "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha).",
-                "Valutazione Combinata (0–100)" to "Sintetizza entrambe le tecniche verificando anche la coerenza di frequenza tra il suono percosso e quello sfregato."
+                "Acquisizione Audio Non Compressa (44.1 kHz PCM)" to "Il segnale microfonico viene acquisito in formato lineare a 16-bit / 44.100 Hz (preferendo il percorso hardware UNPROCESSED per evitare filtri vocali automatici) e salvato in WAV lossless per consentire rianalisi ripetibili nel tempo.",
+                "Analisi Spettrale FFT ad Alta Risoluzione" to "Durante il test viene eseguita una FFT da 16.384 campioni (15 aggiornamenti al secondo) con finestra di Hann; a fine rilevazione il motore elabora una FFT offline da 65.536 campioni (risoluzione ~0,67 Hz) con interpolazione parabolica logaritmica per determinare le frequenze con precisione sub-Hertz.",
+                "Integrazione Energetica ISO 3382 (Curva di Schroeder)" to "Il decadimento viene calcolato integrando all'indietro l'energia acustica depurata dal rumore ambientale calibrato. La regressione lineare tra -5 dB e -25 dB determina il tempo T20 e l'estrapolazione RT60, mentre tra -0,5 dB e -10,5 dB si ricava l'Early Decay Time (EDT).",
+                "Isolamento Armonico su Banda ±2 Bin (HNR)" to "Per misurare con precisione il rapporto Segnale/Rumore (HNR) senza penalizzare il naturale battimento binaurale (Wha-Wha), l'energia utile viene integrata su una finestra di ±2 bin attorno a ciascun picco modale rilevato."
             )
         )
 
         GuideSectionCard(
-            title = "2. Intonazione e Diapason (432 Hz vs. 440 Hz)",
+            title = "2. I Tre Livelli di Accuratezza della Valutazione",
+            items = listOf(
+                "1. Normale (Rilevazioni brevi: 15–30 s)" to "Livello operativo rapido con margini di tolleranza calibrati per compensare sessioni brevi o ambienti non acusticamente trattati (target stabilità ±3,5 cents, decadimento di riferimento 1,15 dB/s).",
+                "2. Pro (Standard certificato: 30–45 s)" to "Taratura di riferimento allineata alla media delle campane professionali da suono e terapia (target stabilità ±2,0 cents, decadimento 0,85 dB/s, T20 di riferimento 20 s).",
+                "3. Rigorosa (60 s o Manuale fino al silenzio)" to "Livello analitico estremo senza margini di tolleranza, pensato per ascoltare l'intera durata della vibrazione fino all'estinzione naturale (target stabilità ±1,0 cent, decadimento 0,62 dB/s, T20 di riferimento 28 s)."
+            )
+        )
+
+        GuideSectionCard(
+            title = "3. Le Cinque Sezioni Principali della Valutazione (Scala 0 – 10)",
+            items = listOf(
+                "1. Stabilità (Stabilità Intonativa)" to "Misura quanto la frequenza fondamentale (F0 / Hum) rimane ferma e centrata nel tempo, senza slittamenti di pitch durante il decadimento (in percussione) o durante il canto continuo (in sfregamento). Viene calcolata tramite una curva continua sullo scarto medio in cents: valori vicini a 10/10 indicano una lega estremamente omogenea e tensioni strutturali perfettamente bilanciate.",
+                "2. Durata / Sustain" to "Valuta la capacità della campana di mantenere viva e udibile l'energia sonora nel tempo. Combina la durata complessiva estrapolata RT60 (52%), il tasso di decadimento reale in dB/s misurato su T20 (30%, così da non penalizzare mai le registrazioni lunghe da 60 s o manuali) e il Fattore di Merito Q = 27,3 · F0 · (T20/20) (18%), integrando la linearità iniziale (EDT/RT60) e il Sustain Selettivo.",
+                "3. Armonici (Ricchezza Modale e Calore del Suono)" to "Valuta la complessità, la fusione e la gradevolezza musicale della struttura spettrale, combinando la ricchezza dei modi risonanti rilevati (55%) e l'Indice di Consonanza Modale (45%). Confronta i rapporti tra i parziali (F1/F0, F2/F0, ecc.) con gli intervalli armonici naturali della campana penalizzando le asprezze inarmoniche: insieme alla Profondità esprime il calore timbrico tipico delle campane antiche di pregio.",
+                "4. Profondità (Radicamento e Peso Sonoro)" to "Misura la presenza di basse frequenze e la capacità di risonanza somatica dello strumento, cioè quanto il suono scende in basso e viene percepito fisicamente dal corpo. Integra la posizione grave della fondamentale F0 sotto i 420 Hz (55%) con la percentuale reale di energia concentrata nella fascia sub-grave 35–180 Hz (45%).",
+                "5. Potenza del Suono (Proiezione e Sostegno Acustico)" to "Misura la capacità della campana di proiettare un suono pieno, pulito e autorevole nello spazio, calibrata sulle caratteristiche dei microfoni da smartphone in ambienti reali. Combina il rapporto armonico HNR su banda ±2 bin (48%), la focalizzazione dell'energia nei picchi rispetto al rumore diffuso (Spectral Flatness, 24%) e il sostegno energetico del corpo sonoro nel tempo (T20, 28%)."
+            )
+        )
+
+        GuideSectionCard(
+            title = "4. Formazione del Giudizio Complessivo (0 – 100)",
+            items = listOf(
+                "Sintesi Ponderata (90% Acustica + 10% Organologia)" to "Il Quality Index globale (0–100) deriva per il 90% dalle misure acustiche strumentali (Durata/Sustain 30–38%, Armonici 18–22%, Stabilità Intonativa 14%, Purezza Timbrica 14%, Potenza del Suono 12%, Battimento naturale Wha-Wha 4–8%) e per il 10% dalle caratteristiche organologiche e manifatturiere (lega, martellatura, spessore del bordo).",
+                "Valutazione Combinata (Percussione + Sfregamento)" to "Quando vengono eseguite entrambe le tecniche di attivazione, il motore calcola un giudizio combinato pesando per il 55% la Percussione e per il 45% lo Sfregamento, applicando un correttivo di coerenza intonativa in base allo scarto in cents tra la fondamentale percossa e quella sfregata.",
+                "Classi di Qualità Certificata" to "88–100: Strumento Master / Da Concerto • 76–87: Qualità Professionale Superiore • 64–75: Buona Qualità Terapeutica • 50–63: Qualità Media / Standard • < 50: Livello Base / Didattico."
+            )
+        )
+
+        GuideSectionCard(
+            title = "5. Tecniche di Attivazione: Percussione vs. Sfregamento",
+            items = listOf(
+                "A) Percussione (Colpo con battente)" to "Rivela la risposta impulsiva dello strumento: l'attacco, l'ampiezza dei sovratoni iniziali, la durata della coda (RT60) e la sopravvivenza dell'onda fondamentale grave (Hum). Ideale per il radicamento e la scansione energetica.",
+                "B) Sfregamento (Rim / Canto continuo)" to "Eccita in modo sostenuto i modi vibrazionali del bordo, mettendo in luce la stabilità intonativa, la cantabilità della lega e l'ampiezza del battimento naturale (Wha-Wha)."
+            )
+        )
+
+        GuideSectionCard(
+            title = "6. Intonazione e Diapason (432 Hz vs. 440 Hz)",
             items = listOf(
                 "Diapason 432 Hz (Predefinito)" to "Riferimento naturale privilegiato nelle pratiche meditative e di Sound Healing per la sua morbidezza timbrica e risonanza somatica.",
                 "Standard 440 Hz" to "Riferimento internazionale impiegato per l'abbinamento con strumenti acustici occidentali o orchestrali.",
@@ -2093,35 +2220,16 @@ fun ParametricGuideScreen() {
         )
 
         GuideSectionCard(
-            title = "3. Struttura Modale e Armonici della Campana",
+            title = "7. Struttura Modale, Purezza Timbrica e Battimento (Wha-Wha)",
             items = listOf(
-                "Frequenza Base (Hum - F0)" to "È la nota più grave e profonda della campana, percepita fisicamente dal corpo e responsabile della sensazione di radicamento.",
-                "Frequenza Secondaria (Prime - F1)" to "Il primo grande sovratono (tipicamente intorno a 2.6x – 2.9x la fondamentale nelle campane antiche martellate a mano).",
-                "Terza Frequenza (Tierce - F2) e Modi Superiori" to "Arricchiscono la brillantezza e l'aura armonica dello strumento (rapporti intorno a 5.4x e 8.9x).",
-                "Consonanza Modale (0–100)" to "Misura quanto i rapporti tra i parziali della campana si avvicinano a intervalli musicalmente armoniosi e privi di asprezze."
+                "Fondamentale (Hum F0), Prime (F1) e Tierce (F2)" to "F0 è la nota più grave responsabile del radicamento; F1 (tipicamente 2,6x–2,9x nelle campane antiche martellate a mano) e F2 (5,4x–8,9x) definiscono l'aura armonica e la luminosità dello strumento.",
+                "Sustain Selettivo & Purezza Timbrica" to "Un Sustain Selettivo superiore a 1,0x indica che gli armonici acuti sfumano lasciando vibrare a lungo il cuore grave della campana. La Purezza Timbrica verifica l'assenza di fruscii, crepe o risonanze parassite.",
+                "Wha-Wha Naturale (Battimento)" to "Nasce dalla leggera asimmetria fisica delle campane martellate a mano, che sdoppia una frequenza in due componenti vicine. Un battimento tra 0,5 Hz e 4,5 Hz favorisce il rilassamento (onde Alpha/Theta)."
             )
         )
 
         GuideSectionCard(
-            title = "4. Durata del Suono, Schroeder EDT e Sustain Selettivo",
-            items = listOf(
-                "Curva di Schroeder & ISO T20" to "Metodo acustico normato (ISO 3382) che integra l'energia sonora all'indietro per misurare con precisione il tempo necessario affinché il suono decada di 20 dB (T20) o 60 dB (RT60).",
-                "Sustain Selettivo" to "Indica il rapporto tra la durata della fondamentale grave (Hum) e quella dei sovratoni acuti. Un valore superiore a 1.0x significa che gli armonici brillanti sfumano lasciando vibrare a lungo il cuore profondo della campana."
-            )
-        )
-
-        GuideSectionCard(
-            title = "5. Purezza Timbrica, Stabilità e Battimento (Wha-Wha)",
-            items = listOf(
-                "Purezza Timbrica & Focalizzazione Modale" to "Valuta la pulizia dell'emissione (HNR differenziato tra percussione e sfregamento), la concentrazione dell'energia nei picchi risonanti rispetto al rumore di fondo e la coerenza armonica della lega.",
-                "Wha-Wha Naturale (Battimento)" to "Nasce dalla leggera asimmetria fisica delle campane martellate a mano, che sdoppia una frequenza in due componenti vicine. Un battimento tra 0.5 Hz e 4.0 Hz favorisce il rilassamento (onde Alpha/Theta).",
-                "Stabilità Intonativa" to "Indica quanto la nota resta ferma nel tempo senza slittamenti durante il decadimento o lo sfregamento.",
-                "Profondità & Potenza del Suono" to "Valutano rispettivamente il peso energetico nella fascia sub-grave (35–180 Hz) e la proiezione acustica pulita."
-            )
-        )
-
-        GuideSectionCard(
-            title = "6. Tipologie Tradizionali ed Epoca",
+            title = "8. Tipologie Tradizionali ed Epoca",
             items = listOf(
                 "Jambati & Ultabati" to "Campane di grandi dimensioni, profonde e ricche di basse frequenze, ideali per il lavoro sul corpo e sui centri inferiori.",
                 "Thadobati & Rimuna" to "Campane equilibrate e versatili, ottime sia a percussione sia a sfregamento.",
