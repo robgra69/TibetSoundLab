@@ -1505,6 +1505,20 @@ class AudioAnalyzerEngine {
         var logSum = 0.0
         var binCount = 0
 
+        val isHarmonicBin = BooleanArray(mag.size)
+        val halfBandBins = 2
+        for (p in partials) {
+            if (p.frequencyHz !in 35.0..6500.0 || binHz <= 0.0) continue
+            val centerBin = (p.frequencyHz / binHz).roundToInt()
+            val startBin = (centerBin - halfBandBins).coerceAtLeast(1)
+            val endBin = (centerBin + halfBandBins).coerceAtMost(mag.size - 1)
+            for (b in startBin..endBin) {
+                isHarmonicBin[b] = true
+            }
+        }
+
+        var harmonicE = 0.0
+
         for (i in 1 until mag.size) {
             val f = i * binHz
             if (f !in 35.0..6500.0) continue
@@ -1513,6 +1527,9 @@ class AudioAnalyzerEngine {
                 f < 180.0 -> subE += e
                 f < 800.0 -> midE += e
                 else -> highE += e
+            }
+            if (isHarmonicBin[i]) {
+                harmonicE += e
             }
             weightedFreq += f * mag[i]
             totalMag += mag[i]
@@ -1535,9 +1552,9 @@ class AudioAnalyzerEngine {
         val subWeight = (subPct * 0.9).coerceIn(0.0, 45.0)
         val depthIndex = (freqWeight + subWeight).coerceIn(20.0, 99.0)
 
-        val peakSum = partials.sumOf { it.magnitudeLinear * it.magnitudeLinear }
-        val noiseE = maxOf(totE - peakSum, 1e-12)
-        val hnrDb = (10.0 * log10(maxOf(peakSum / noiseE, 1.0)) + 14.0).coerceIn(6.0, 44.0)
+        val noiseE = maxOf(totE - harmonicE, 1e-12)
+        val rawHnrDb = 10.0 * log10(maxOf(harmonicE / noiseE, 1e-6))
+        val hnrDb = (rawHnrDb + 10.0).coerceIn(6.0, 44.0)
 
         return Quintuple(
             SpectralBandBalance(subPct, midPct, highPct),
