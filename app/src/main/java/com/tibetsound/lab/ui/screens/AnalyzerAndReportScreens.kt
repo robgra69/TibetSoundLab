@@ -1465,6 +1465,7 @@ fun AcousticReportScreen(
     onArchiveBowlClick: () -> Unit = {},
     selectedBowl: SingingBowlEntity? = null,
     onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> },
+    onEditBowl: (SingingBowlEntity) -> Unit = {},
     activePlayingWavPath: String? = null,
     onTogglePlayWav: (String?) -> Unit = {}
 ) {
@@ -1514,10 +1515,7 @@ fun AcousticReportScreen(
                         )
                     }
                     IconButton(
-                        onClick = {
-                            editedBowlName = bowl.name
-                            showRenameDialog = true
-                        }
+                        onClick = { onEditBowl(bowl) }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Edit,
