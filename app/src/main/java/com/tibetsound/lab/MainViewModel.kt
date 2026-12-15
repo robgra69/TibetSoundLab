@@ -42,6 +42,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -468,6 +470,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun generateNextUniqueCatalogCode(allBowls: List<SingingBowlEntity>): String {
+        val existingCodes = allBowls.map { it.catalogCode.trim().uppercase(Locale.US) }.toSet()
+        val maxNum = allBowls.mapNotNull { b ->
+            Regex("""(\d+)$""").find(b.catalogCode.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }.maxOrNull() ?: 0
+        var nextNum = maxNum + 1
+        var candidate = String.format(Locale.US, "TSL-2026-%03d", nextNum)
+        while (candidate.uppercase(Locale.US) in existingCodes) {
+            nextNum++
+            candidate = String.format(Locale.US, "TSL-2026-%03d", nextNum)
+        }
+        return candidate
+    }
+
     fun saveBowlToCatalog(
         name: String,
         diameterMm: Double,
@@ -484,7 +500,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         estimatedValue: Double,
         category: BowlUsageCategory,
         notes: String,
-        photoPaths: List<String>? = null
+        photoPaths: List<String>? = null,
+        catalogCode: String? = null
     ) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
@@ -546,7 +563,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 updateCombinedEvaluationIfReady()
 
                 val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
-                val code = existingBowl?.catalogCode ?: String.format(Locale.US, "TSL-2026-%03d", allBowls.size + 1)
+                val requestedCode = catalogCode?.trim()?.takeIf { it.isNotBlank() }
+                val code = if (requestedCode != null) {
+                    val isDuplicate = allBowls.any {
+                        it.id != (existingBowl?.id ?: -1L) &&
+                            it.catalogCode.trim().equals(requestedCode, ignoreCase = true)
+                    }
+                    if (isDuplicate) {
+                        _statusMessage.value = "Codice \"$requestedCode\" già presente in archivio: scegli un codice univoco."
+                        return@launch
+                    }
+                    requestedCode
+                } else {
+                    existingBowl?.catalogCode ?: generateNextUniqueCatalogCode(allBowls)
+                }
                 val resolvedEra = if (era.isBlank()) {
                     if (ageCategory == BowlAgeCategory.ANTICA) "Antica / Tradizionale" else "Nuova / Contemporanea"
                 } else {
@@ -560,6 +590,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedPhotos = (photoPaths ?: existingBowl?.photoPaths ?: emptyList())
                     .filter { path -> File(path).exists() }
                     .distinct()
+                    .take(2)
 
                 val entity = SingingBowlEntity(
                     id = existingBowl?.id ?: 0L,
@@ -704,17 +735,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importCatalogFromJsonUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val content = getApplication<Application>().contentResolver
-                    .openInputStream(uri)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-
-                if (content.isNullOrBlank()) {
-                    _statusMessage.value = "File JSON vuoto o non leggibile."
+                val ctx = getApplication<Application>()
+                val rawBytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (rawBytes == null || rawBytes.isEmpty()) {
+                    _statusMessage.value = "File di backup vuoto o non leggibile."
                     return@launch
                 }
 
-                val importedBowls = CsvJsonExporter.parseCatalogBackupJson(content)
+                val isZip = rawBytes.size >= 2 && rawBytes[0] == 0x50.toByte() && rawBytes[1] == 0x4B.toByte()
+                val audioDir = File(ctx.filesDir, "audio").apply { mkdirs() }
+                val photosDir = File(ctx.filesDir, "photos").apply { mkdirs() }
+                val restoredAudioByName = mutableMapOf<String, String>()
+                val restoredPhotosByName = mutableMapOf<String, String>()
+                var jsonContent: String? = null
+
+                if (isZip) {
+                    ZipInputStream(rawBytes.inputStream()).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                val entryName = entry.name
+                                val baseName = File(entryName).name
+                                when {
+                                    entryName.endsWith(".json", ignoreCase = true) -> {
+                                        jsonContent = zis.readBytes().toString(Charsets.UTF_8)
+                                    }
+                                    entryName.startsWith("audio/", ignoreCase = true) && baseName.isNotBlank() -> {
+                                        val dest = File(audioDir, baseName)
+                                        FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                        restoredAudioByName[baseName] = dest.absolutePath
+                                    }
+                                    entryName.startsWith("photos/", ignoreCase = true) && baseName.isNotBlank() -> {
+                                        val dest = File(photosDir, baseName)
+                                        FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                        restoredPhotosByName[baseName] = dest.absolutePath
+                                    }
+                                }
+                            }
+                            zis.closeEntry()
+                            entry = zis.nextEntry
+                        }
+                    }
+                } else {
+                    jsonContent = rawBytes.toString(Charsets.UTF_8)
+                }
+
+                if (jsonContent.isNullOrBlank()) {
+                    _statusMessage.value = "Nessun catalogo JSON trovato nel file selezionato."
+                    return@launch
+                }
+
+                val importedBowls = CsvJsonExporter.parseCatalogBackupJson(jsonContent!!)
                 if (importedBowls.isEmpty()) {
                     _statusMessage.value = "Nessuna campana trovata nel backup selezionato."
                     return@launch
@@ -725,18 +796,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 for (item in importedBowls) {
                     val existing = existingMap[item.catalogCode]
+                    val mappedPhotos = item.photoPaths.mapNotNull { orig ->
+                        val fn = File(orig).name
+                        restoredPhotosByName[fn] ?: orig.takeIf { File(it).exists() }
+                    }.distinct()
+                    val mappedPerc = item.percussionWavPath?.let { orig ->
+                        val fn = File(orig).name
+                        restoredAudioByName[fn] ?: orig.takeIf { File(it).exists() }
+                    }
+                    val mappedRim = item.rimmingWavPath?.let { orig ->
+                        val fn = File(orig).name
+                        restoredAudioByName[fn] ?: orig.takeIf { File(it).exists() }
+                    }
+
                     val sanitized = item.copy(
                         id = existing?.id ?: 0L,
-                        photoPaths = item.photoPaths.filter { File(it).exists() },
-                        percussionWavPath = item.percussionWavPath?.takeIf { File(it).exists() },
-                        rimmingWavPath = item.rimmingWavPath?.takeIf { File(it).exists() }
+                        photoPaths = mappedPhotos,
+                        percussionWavPath = mappedPerc,
+                        rimmingWavPath = mappedRim
                     )
                     dao.insertOrUpdate(sanitized)
                     restoredCount++
                 }
-                _statusMessage.value = "Importate " + restoredCount + " campane dal backup JSON."
+                _statusMessage.value = if (isZip) {
+                    "Ripristinate $restoredCount campane dal backup ZIP (${restoredAudioByName.size} audio, ${restoredPhotosByName.size} foto)."
+                } else {
+                    "Importate $restoredCount campane dal backup JSON."
+                }
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione JSON: " + e.message
+                _statusMessage.value = "Errore importazione backup: " + e.message
             }
         }
     }
@@ -826,7 +914,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         estimatedValue: Double,
         category: BowlUsageCategory,
         notes: String,
-        photoPaths: List<String>
+        photoPaths: List<String>,
+        catalogCode: String = existingBowl.catalogCode
     ) {
         val strictness = _evaluationStrictness.value
         viewModelScope.launch(Dispatchers.IO) {
@@ -893,8 +982,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val resolvedPhotos = photoPaths
                     .filter { path -> File(path).exists() }
                     .distinct()
+                    .take(2)
+
+                val allBowls = dao.getAllBowlsSnapshot()
+                val desiredCode = catalogCode.trim().ifBlank { existingBowl.catalogCode }
+                val codeConflict = allBowls.any {
+                    it.id != existingBowl.id &&
+                        it.catalogCode.trim().equals(desiredCode, ignoreCase = true)
+                }
+                if (codeConflict) {
+                    _statusMessage.value = "Codice \"$desiredCode\" già assegnato a un'altra campana: inserisci un codice univoco."
+                    return@launch
+                }
 
                 val updatedEntity = existingBowl.copy(
+                    catalogCode = desiredCode,
                     name = name.ifBlank { existingBowl.name },
                     diameterMm = diameterMm,
                     heightMm = heightMm,
@@ -1335,17 +1437,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun togglePlayHarmonicSet(bowls: List<SingingBowlEntity>) {
+    fun togglePlayHarmonicSet(
+        bowls: List<SingingBowlEntity>,
+        preferredMode: ExcitationMode = ExcitationMode.PERCUSSION
+    ) {
         if (_isPlayingSetSequence.value) {
             stopAudioPlayback()
             return
         }
         val ordered = bowls.sortedBy { b ->
-            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+            val ac = if (preferredMode == ExcitationMode.RIMMING) {
+                b.rimmingAnalysis ?: b.percussionAnalysis
+            } else {
+                b.percussionAnalysis ?: b.rimmingAnalysis
+            }
+            ac?.fundamentalHz ?: Double.MAX_VALUE
         }
         val playable = ordered.mapNotNull { b ->
-            val path = listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
-                .firstOrNull { p -> File(p).exists() && File(p).length() > 44L }
+            val candidates = if (preferredMode == ExcitationMode.RIMMING) {
+                listOfNotNull(b.rimmingWavPath, b.percussionWavPath)
+            } else {
+                listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
+            }
+            val path = candidates.firstOrNull { p -> File(p).exists() && File(p).length() > 44L }
             if (path != null) b to path else null
         }
         if (playable.isEmpty()) {

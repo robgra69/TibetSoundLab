@@ -171,22 +171,30 @@ fun BowlPhotoSelectorSection(
     onError: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val maxPhotos = 2
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val limitedPhotos = photoPaths.distinct().take(maxPhotos)
+    val canAddMore = limitedPhotos.size < maxPhotos
 
     val galleryMultipleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 2)
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
+            val remainingSlots = (maxPhotos - limitedPhotos.size).coerceAtLeast(0)
+            if (remainingSlots == 0) {
+                onError("Massimo $maxPhotos foto per campana. Rimuovine una per sostituirla.")
+                return@launch
+            }
             val saved = mutableListOf<String>()
-            for (uri in uris) {
+            for (uri in uris.take(remainingSlots)) {
                 val path = saveUriToLocalPhotos(context, uri)
                 if (path != null) saved.add(path)
             }
             if (saved.isNotEmpty()) {
-                onPhotosChanged((photoPaths + saved).distinct())
+                onPhotosChanged((limitedPhotos + saved).distinct().take(maxPhotos))
             } else {
                 onError("Impossibile importare le foto selezionate dalla galleria.")
             }
@@ -201,7 +209,7 @@ fun BowlPhotoSelectorSection(
         if (success) {
             val validPath = ensureValidCapturedPhoto(targetFile)
             if (validPath != null) {
-                onPhotosChanged((photoPaths + validPath).distinct())
+                onPhotosChanged((limitedPhotos + validPath).distinct().take(maxPhotos))
             } else {
                 targetFile?.delete()
                 onError("Foto scattata non valida o vuota.")
@@ -212,6 +220,10 @@ fun BowlPhotoSelectorSection(
     }
 
     fun launchCameraNow() {
+        if (!canAddMore) {
+            onError("Massimo $maxPhotos foto per campana. Rimuovine una per sostituirla.")
+            return
+        }
         try {
             val photoFile = createTempPhotoFile(context)
             val uri = FileProvider.getUriForFile(
@@ -238,6 +250,10 @@ fun BowlPhotoSelectorSection(
     }
 
     fun requestCameraWithPermission() {
+        if (!canAddMore) {
+            onError("Massimo $maxPhotos foto per campana. Rimuovine una per sostituirla.")
+            return
+        }
         val hasCameraPerm = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.CAMERA
@@ -264,12 +280,12 @@ fun BowlPhotoSelectorSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "FOTO CAMPANA (${photoPaths.size})",
+                text = "FOTO CAMPANA (${limitedPhotos.size}/$maxPhotos)",
                 style = MaterialTheme.typography.labelLarge,
                 color = Color(0xFFD4AF37),
                 fontWeight = FontWeight.Bold
             )
-            if (photoPaths.isNotEmpty()) {
+            if (limitedPhotos.isNotEmpty()) {
                 Text(
                     text = "Svuota",
                     style = MaterialTheme.typography.labelMedium,
@@ -290,6 +306,7 @@ fun BowlPhotoSelectorSection(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
+                enabled = canAddMore,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(10.dp)
             ) {
@@ -304,6 +321,7 @@ fun BowlPhotoSelectorSection(
 
             Button(
                 onClick = { requestCameraWithPermission() },
+                enabled = canAddMore,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color(0xFFD4AF37),
                     contentColor = Color(0xFF1A1405)
@@ -321,18 +339,26 @@ fun BowlPhotoSelectorSection(
             }
         }
 
-        if (photoPaths.isEmpty()) {
+        if (limitedPhotos.isEmpty()) {
             Text(
-                text = "Nessuna foto allegata. Puoi aggiungere scatti da fotocamera o immagini dalla galleria.",
+                text = "Nessuna foto allegata. Puoi aggiungere fino a 2 foto da fotocamera o galleria.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFFB0BEC5)
             )
         } else {
+            if (limitedPhotos.size == 2) {
+                Text(
+                    text = "Tocca una foto per impostarla come predefinita (Classico e Pergamena). Nel Bioacustico appaiono entrambe affiancate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFB0BEC5)
+                )
+            }
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
-                itemsIndexed(photoPaths, key = { idx, path -> "${idx}_${path}" }) { index, path ->
+                itemsIndexed(limitedPhotos, key = { idx, path -> "${idx}_${path}" }) { index, path ->
+                    val isDefault = index == 0
                     val thumbBitmap: Bitmap? = remember(path) {
                         val file = File(path)
                         if (!file.exists()) return@remember null
@@ -343,10 +369,21 @@ fun BowlPhotoSelectorSection(
                     }
                     Box(
                         modifier = Modifier
-                            .size(84.dp)
+                            .size(96.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(0xFF0D1217))
-                            .border(1.dp, Color(0xFF37474F), RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (isDefault) 2.dp else 1.dp,
+                                color = if (isDefault) Color(0xFFD4AF37) else Color(0xFF37474F),
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clickable {
+                                if (!isDefault) {
+                                    val reordered = mutableListOf(path)
+                                    reordered.addAll(limitedPhotos.filterIndexed { i, _ -> i != index })
+                                    onPhotosChanged(reordered)
+                                }
+                            }
                     ) {
                         if (thumbBitmap != null && !thumbBitmap.isRecycled) {
                             Image(
@@ -369,7 +406,7 @@ fun BowlPhotoSelectorSection(
                                 .clip(CircleShape)
                                 .background(Color(0xCC000000))
                                 .clickable {
-                                    val updated = photoPaths.toMutableList().also { it.removeAt(index) }
+                                    val updated = limitedPhotos.toMutableList().also { it.removeAt(index) }
                                     onPhotosChanged(updated)
                                 },
                             contentAlignment = Alignment.Center
@@ -379,6 +416,22 @@ fun BowlPhotoSelectorSection(
                                 contentDescription = "Rimuovi foto",
                                 tint = Color.White,
                                 modifier = Modifier.size(14.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(if (isDefault) Color(0xDDD4AF37) else Color(0xBB0D1217))
+                                .padding(vertical = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isDefault) "★ Predefinita" else "Imposta",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isDefault) Color(0xFF1A1405) else Color.White,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

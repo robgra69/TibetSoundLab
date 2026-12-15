@@ -240,13 +240,26 @@ object PdfCertificateGenerator {
     }
 
 
-    /** Prima foto leggibile della campana, oppure null. */
+    /** Prima foto leggibile della campana (predefinita), oppure null. */
     private fun loadFirstPhotoBitmap(bowl: SingingBowlEntity): Bitmap? {
         for (path in bowl.photoPaths.distinct()) {
             val bmp = decodePhotoForPdf(path, 1400)
             if (bmp != null) return bmp
         }
         return null
+    }
+
+    /** Fino a 2 foto leggibili della campana (per il report Bioacustico affiancato). */
+    private fun loadUpToTwoPhotoBitmaps(bowl: SingingBowlEntity): List<Bitmap> {
+        val result = mutableListOf<Bitmap>()
+        for (path in bowl.photoPaths.distinct()) {
+            val bmp = decodePhotoForPdf(path, 1400)
+            if (bmp != null) {
+                result.add(bmp)
+                if (result.size >= 2) break
+            }
+        }
+        return result
     }
 
     /** Disegna la foto ritagliata al centro dentro [target] (miniatura). */
@@ -498,7 +511,7 @@ object PdfCertificateGenerator {
             textSize = 6.2f
             textAlign = Paint.Align.CENTER
         }
-        if (photoBmp != null) {
+        if (photoBmps.isNotEmpty()) {
             drawBitmapCenterCrop(canvas, photoBmp, imgRect)
         } else {
             canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
@@ -1655,7 +1668,7 @@ object PdfCertificateGenerator {
         outputPdfFile: File,
         includePhoto: Boolean = true
     ): File {
-        val photoBmp: Bitmap? = if (includePhoto) loadFirstPhotoBitmap(bowl) else null
+        val photoBmps: List<Bitmap> = if (includePhoto) loadUpToTwoPhotoBitmaps(bowl) else emptyList()
         val pageWidth = 595
         val pageHeight = 842
         val margin = 18f
@@ -1897,10 +1910,27 @@ object PdfCertificateGenerator {
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText("FOTO DELL'ESEMPLARE (${bowl.catalogCode})", rightX + rightW / 2f, curY + 11.5f, pPhotoHead)
-            val imgRect = RectF(rightX + 26f, curY + 15f, rightX + rightW - 26f, curY + sec1H - 14f)
-            drawBitmapCenterCrop(canvas, photoBmp, imgRect)
-            canvas.drawRect(imgRect, paintBorder)
+            val photoHeaderLabel = if (photoBmps.size >= 2) {
+                "FOTO DELL'ESEMPLARE (${bowl.catalogCode}) • 2 VISTE"
+            } else {
+                "FOTO DELL'ESEMPLARE (${bowl.catalogCode})"
+            }
+            canvas.drawText(photoHeaderLabel, rightX + rightW / 2f, curY + 11.5f, pPhotoHead)
+            if (photoBmps.size >= 2) {
+                val padX = 8f
+                val gapX = 6f
+                val singleW = (rightW - padX * 2f - gapX) / 2f
+                val imgRect1 = RectF(rightX + padX, curY + 15f, rightX + padX + singleW, curY + sec1H - 14f)
+                val imgRect2 = RectF(rightX + padX + singleW + gapX, curY + 15f, rightX + rightW - padX, curY + sec1H - 14f)
+                drawBitmapCenterCrop(canvas, photoBmps[0], imgRect1)
+                canvas.drawRect(imgRect1, paintBorder)
+                drawBitmapCenterCrop(canvas, photoBmps[1], imgRect2)
+                canvas.drawRect(imgRect2, paintBorder)
+            } else {
+                val imgRect = RectF(rightX + 26f, curY + 15f, rightX + rightW - 26f, curY + sec1H - 14f)
+                drawBitmapCenterCrop(canvas, photoBmps[0], imgRect)
+                canvas.drawRect(imgRect, paintBorder)
+            }
             canvas.drawText(
                 truncate("Fig. 1 — ${bowl.name} (${bowl.catalogCode})", rightW - 12f, pPhotoCap),
                 rightX + rightW / 2f,
@@ -2814,9 +2844,12 @@ object PdfCertificateGenerator {
         canvas.drawRect(margin, margin, pageWidth - margin, margin + 68f, paintHeaderBg)
         canvas.drawLine(margin, margin + 68f, pageWidth - margin, margin + 68f, paintGoldLine)
         canvas.drawText("TIBETSOUND LAB • PROGETTAZIONE SET ARMONICO", margin + 14f, margin + 20f, paintSubtitle)
-        canvas.drawText("Configurazione Set da ${setDesign.targetCount} Campane", margin + 14f, margin + 41f, paintTitle)
+        val setTitleLine = setDesign.setCharacterName.takeIf { it.isNotBlank() }
+            ?: "Configurazione Set da ${setDesign.targetCount} Campane"
+        canvas.drawText(truncate(setTitleLine, contentWidth - 28f, paintTitle), margin + 14f, margin + 41f, paintTitle)
+        val compatHdr = setDesign.compatibilityVerdictLabel.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
         canvas.drawText(
-            "Qualità Media Set: ${fmt1(avgSetQuality)}/100   •   Data: $dateStr",
+            truncate("Compatibilità Set: ${setDesign.overallSetHarmonyScore}/100$compatHdr • Data: $dateStr", contentWidth - 28f, paintHeaderMeta),
             margin + 14f,
             margin + 58f,
             paintHeaderMeta
@@ -2949,19 +2982,25 @@ object PdfCertificateGenerator {
             textSize = 7.8f
         }
 
+        val sortedBowls = bowls.sortedBy { b ->
+            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+        }
+
         data class ColSpec(val title: String, val width: Float)
         val columns = listOf(
-            ColSpec("CODICE", 72f),
-            ColSpec("DENOMINAZIONE", 136f),
-            ColSpec("TIPOLOGIA", 84f),
-            ColSpec("EPOCA", 48f),
-            ColSpec("DIAMETRO", 60f),
-            ColSpec("F0 (HUM) & NOTA", 108f),
-            ColSpec("F1 (PRIME)", 62f),
-            ColSpec("T20 / RT60", 68f),
-            ColSpec("WHA-WHA", 46f),
+            ColSpec("CODICE", 60f),
+            ColSpec("DENOMINAZIONE", 104f),
+            ColSpec("TIPOLOGIA", 68f),
+            ColSpec("EPOCA", 38f),
+            ColSpec("DIAMETRO", 46f),
+            ColSpec("F0 (HUM)", 84f),
+            ColSpec("F1 (PRIME)", 84f),
+            ColSpec("T20 / RT60", 58f),
+            ColSpec("WHA-WHA", 44f),
+            ColSpec("VIBR.", 40f),
+            ColSpec("PENETR.", 42f),
             ColSpec("SCORE", 38f),
-            ColSpec("VALORE", 50f)
+            ColSpec("VALORE", 48f)
         )
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
@@ -3020,7 +3059,7 @@ object PdfCertificateGenerator {
         var canvas = page.canvas
         var curY = drawPageHeaderAndTableHead(canvas, currentPageNum, totalPages)
 
-        bowls.forEachIndexed { index, bowl ->
+        sortedBowls.forEachIndexed { index, bowl ->
             if (index > 0 && index % rowsPerPage == 0) {
                 drawPageFooter(canvas, currentPageNum, totalPages)
                 pdfDocument.finishPage(page)
@@ -3037,17 +3076,22 @@ object PdfCertificateGenerator {
             }
 
             val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
+            val bio = resolveBioacoustic(bowl, ac)
             val f0WithNoteStr = ac?.let {
                 val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                 String.format(Locale.US, "%.1f Hz (%s)", it.fundamentalHz, note)
             } ?: "--"
-            val f1Str = ac?.takeIf { it.secondaryHz > 0.0 }
-                ?.let { String.format(Locale.US, "%.1f Hz", it.secondaryHz) } ?: "--"
+            val f1WithNoteStr = ac?.takeIf { it.secondaryHz > 0.0 }?.let {
+                val note1 = AudioAnalyzerEngine.formatFrequencyAsNote(it.secondaryHz, it.preferredReference, includeCents = false)
+                String.format(Locale.US, "%.1f Hz (%s)", it.secondaryHz, note1)
+            } ?: "--"
             val t20Str = ac?.let {
                 String.format(Locale.US, "%.1fs / %.0fs", it.sustainT20Sec, it.sustainRt60Sec)
             } ?: "--"
             val beatStr = ac?.takeIf { it.beatModulationDepthPercent >= 6.0 }
                 ?.let { String.format(Locale.US, "%.2f Hz", it.beatFrequencyHz) } ?: "Lineare"
+            val vibrStr = "${bio.somaticVibrationScore}/100"
+            val penetrStr = "${bio.soundPenetrationScore}/100"
             val valStr = if (bowl.estimatedValueEur > 0.0) {
                 String.format(Locale.ITALY, "€ %.0f", bowl.estimatedValueEur)
             } else {
@@ -3057,42 +3101,48 @@ object PdfCertificateGenerator {
             var cx = margin + 4f
             val textY = curY + 12.5f
 
-            canvas.drawText(truncate(bowl.catalogCode, columns[0].width - 6f, paintCellBold), cx, textY, paintCellBold)
+            canvas.drawText(truncate(bowl.catalogCode, columns[0].width - 4f, paintCellBold), cx, textY, paintCellBold)
             cx += columns[0].width
 
-            canvas.drawText(truncate(bowl.name, columns[1].width - 6f, paintCellBold), cx, textY, paintCellBold)
+            canvas.drawText(truncate(bowl.name, columns[1].width - 4f, paintCellBold), cx, textY, paintCellBold)
             cx += columns[1].width
 
-            canvas.drawText(truncate(bowl.bowlTypology.label, columns[2].width - 6f, paintCellRegular), cx, textY, paintCellRegular)
+            canvas.drawText(truncate(bowl.bowlTypology.label, columns[2].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[2].width
 
-            canvas.drawText(truncate(bowl.ageCategory.label, columns[3].width - 6f, paintCellRegular), cx, textY, paintCellRegular)
+            canvas.drawText(truncate(bowl.ageCategory.label, columns[3].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[3].width
 
             canvas.drawText(
-                String.format(Locale.US, "Ø %.0f mm", bowl.diameterMm),
+                String.format(Locale.US, "Ø %.0f", bowl.diameterMm),
                 cx,
                 textY,
                 paintCellRegular
             )
             cx += columns[4].width
 
-            canvas.drawText(truncate(f0WithNoteStr, columns[5].width - 6f, paintCellBold), cx, textY, paintCellBold)
+            canvas.drawText(truncate(f0WithNoteStr, columns[5].width - 4f, paintCellBold), cx, textY, paintCellBold)
             cx += columns[5].width
 
-            canvas.drawText(f1Str, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(f1WithNoteStr, columns[6].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[6].width
 
-            canvas.drawText(t20Str, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(t20Str, columns[7].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[7].width
 
-            canvas.drawText(beatStr, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(beatStr, columns[8].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[8].width
 
-            canvas.drawText("${bowl.totalQualityScore}/100", cx, textY, paintCellBold)
+            canvas.drawText(vibrStr, cx, textY, paintCellRegular)
             cx += columns[9].width
 
-            canvas.drawText(truncate(valStr, columns[10].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
+            canvas.drawText(penetrStr, cx, textY, paintCellRegular)
+            cx += columns[10].width
+
+            canvas.drawText("${bowl.totalQualityScore}/100", cx, textY, paintCellBold)
+            cx += columns[11].width
+
+            canvas.drawText(truncate(valStr, columns[12].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
 
             canvas.drawLine(margin, curY + rowHeight, pageWidth - margin, curY + rowHeight, paintGridLine)
             canvas.drawLine(margin, curY, margin, curY + rowHeight, paintGridLine)

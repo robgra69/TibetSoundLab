@@ -54,7 +54,9 @@ data class HarmonicSetDesignResult(
     val frequencySpanHz: Pair<Double, Double>,
     val recommendedSequence: List<String>,
     val setSummaryItalian: String,
-    val matrix: CompatibilityMatrixReport
+    val matrix: CompatibilityMatrixReport,
+    val setCharacterName: String = "",
+    val compatibilityVerdictLabel: String = ""
 )
 
 object HarmonicComparator {
@@ -72,6 +74,53 @@ object HarmonicComparator {
         5.0 / 2.0 to "Decima maggiore pura (5:2)",
         3.0 / 1.0 to "Dodicesima / Quinta composta (3:1)"
     )
+
+    private fun deriveCompatibilityVerdict(overallScore: Int): String = when {
+        overallScore >= 85 -> "Compatibilità Eccellente • Livello Master"
+        overallScore >= 74 -> "Ottima Compatibilità • Equilibrio Terapeutico"
+        overallScore >= 62 -> "Buona Compatibilità • Profilo Versatile"
+        else -> "Compatibilità Moderata • Uso Sequenziale"
+    }
+
+    private fun deriveSetCharacterName(
+        sortedBowls: List<SingingBowlEntity>,
+        overallScore: Int,
+        minF: Double,
+        maxF: Double,
+        matrix: CompatibilityMatrixReport
+    ): String {
+        val count = sortedBowls.size
+        val hasBinauralBeat = matrix.pairDetails.any { (it.directBeatHz ?: 99.0) in 0.8..7.5 }
+        val avgF = if (matrix.frequenciesHz.isNotEmpty()) matrix.frequenciesHz.average() else 220.0
+        val spanRatio = if (minF > 1.0) maxF / minF else 1.0
+
+        return when {
+            count == 2 && hasBinauralBeat && overallScore >= 72 ->
+                "Duo Binaurale Onirico (Onde Alpha / Theta)"
+            count == 2 && overallScore >= 80 ->
+                "Duo Armonico Consonante"
+            count == 3 && hasBinauralBeat && overallScore >= 74 ->
+                "Triade Binaurale di Rilassamento Profondo"
+            count >= 7 && overallScore >= 80 ->
+                "Set Completo dei 7 Centri • Bagno Sonoro Master"
+            count >= 7 ->
+                "Orchestra Armonica Immersiva ($count Campane)"
+            avgF < 175.0 && overallScore >= 75 ->
+                "Set Somatico Profondo • Radicamento e Terra"
+            avgF > 360.0 && overallScore >= 75 ->
+                "Set Armonico Cristallino • Chiarezza e Luce"
+            spanRatio >= 2.8 && overallScore >= 82 ->
+                "Set Master da Concerto • Ampio Spettro"
+            overallScore >= 85 ->
+                "Set Armonico Master • Risonanza Pura"
+            overallScore >= 74 ->
+                "Set Terapeutico Equilibrato • Sound Healing"
+            overallScore >= 62 ->
+                "Set Meditativo Progressivo • Contrasti Timbrici"
+            else ->
+                "Set Timbrico Sequenziale • Esplorazione Sonora"
+        }
+    }
 
     fun comparePair(bowlA: SingingBowlEntity, bowlB: SingingBowlEntity): PairCompatibilityResult {
         val aA = bowlA.percussionAnalysis ?: bowlA.rimmingAnalysis
@@ -421,6 +470,9 @@ object HarmonicComparator {
             append("Ideale per bagni sonori progressivi e tessiture polifoniche prolungate.")
         }
 
+        val verdictLbl = deriveCompatibilityVerdict(overallScore)
+        val charName = deriveSetCharacterName(bestSet, overallScore, minF, maxF, finalMatrix)
+
         return HarmonicSetDesignResult(
             targetCount = bestSet.size,
             tuningPreference = tuningLabel,
@@ -430,7 +482,9 @@ object HarmonicComparator {
             frequencySpanHz = minF to maxF,
             recommendedSequence = sequence,
             setSummaryItalian = summary,
-            matrix = finalMatrix
+            matrix = finalMatrix,
+            setCharacterName = charName,
+            compatibilityVerdictLabel = verdictLbl
         )
     }
 
@@ -482,6 +536,9 @@ object HarmonicComparator {
             "(consonanza media coppie: ${String.format("%.1f", matrix.averageConsonanceScore)}/100, " +
             "estensione ${String.format("%.1f", minF)}–${String.format("%.1f", maxF)} Hz). $optimalUsage"
 
+        val verdictLbl = deriveCompatibilityVerdict(overallScore)
+        val charName = deriveSetCharacterName(sorted, overallScore, minF, maxF, matrix)
+
         return HarmonicSetDesignResult(
             targetCount = sorted.size,
             tuningPreference = preferredTuning?.label ?: "Misto / Libero",
@@ -491,7 +548,9 @@ object HarmonicComparator {
             frequencySpanHz = minF to maxF,
             recommendedSequence = sequence,
             setSummaryItalian = summary,
-            matrix = matrix
+            matrix = matrix,
+            setCharacterName = charName,
+            compatibilityVerdictLabel = verdictLbl
         )
     }
 }

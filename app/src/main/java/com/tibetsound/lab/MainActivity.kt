@@ -554,7 +554,7 @@ private fun TibetSoundRootApp(
                         onExportCsv = { vm.shareCsvCatalog() },
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
-                            importJsonLauncher.launch(arrayOf("application/json", "text/*"))
+                            importJsonLauncher.launch(arrayOf("application/zip", "application/json", "text/*", "application/octet-stream"))
                         },
                         onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) },
                         onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) },
@@ -578,7 +578,7 @@ private fun TibetSoundRootApp(
                         isPlayingSetSequence = isPlayingSetSequence,
                         playingSetBowlId = playingSetBowlId,
                         onTogglePlayWav = { path -> vm.togglePlayWav(path) },
-                        onTogglePlaySet = { list -> vm.togglePlayHarmonicSet(list) }
+                        onTogglePlaySet = { list, mode -> vm.togglePlayHarmonicSet(list, mode) }
                     )
                 }
 
@@ -590,12 +590,17 @@ private fun TibetSoundRootApp(
     }
 
     if (showSaveDialog) {
+        val otherCodesForSave = bowls
+            .filter { it.id != (selectedBowl?.id ?: -1L) }
+            .map { it.catalogCode }
+            .toSet()
         SaveBowlDialog(
             existingBowl = selectedBowl,
+            existingCodes = otherCodesForSave,
             initialPhotoPaths = selectedBowl?.photoPaths ?: emptyList(),
             onPhotoError = { vm.reportErrorMessage(it) },
             onDismiss = { showSaveDialog = false },
-            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
+            onConfirmSave = { catalogCode, name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
                 vm.saveBowlToCatalog(
                     name = name,
                     diameterMm = diam,
@@ -612,7 +617,8 @@ private fun TibetSoundRootApp(
                     estimatedValue = estVal,
                     category = category,
                     notes = notes,
-                    photoPaths = photoPaths
+                    photoPaths = photoPaths,
+                    catalogCode = catalogCode
                 )
                 showSaveDialog = false
             }
@@ -621,12 +627,17 @@ private fun TibetSoundRootApp(
 
 
     bowlPendingFullEdit?.let { targetBowl ->
+        val otherCodesForEdit = bowls
+            .filter { it.id != targetBowl.id }
+            .map { it.catalogCode }
+            .toSet()
         SaveBowlDialog(
             existingBowl = targetBowl,
+            existingCodes = otherCodesForEdit,
             initialPhotoPaths = targetBowl.photoPaths,
             onPhotoError = { vm.reportErrorMessage(it) },
             onDismiss = { bowlPendingFullEdit = null },
-            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
+            onConfirmSave = { catalogCode, name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
                 vm.updateArchivedBowlDetails(
                     existingBowl = targetBowl,
                     name = name,
@@ -644,7 +655,8 @@ private fun TibetSoundRootApp(
                     estimatedValue = estVal,
                     category = category,
                     notes = notes,
-                    photoPaths = photoPaths
+                    photoPaths = photoPaths,
+                    catalogCode = catalogCode
                 )
                 bowlPendingFullEdit = null
             }

@@ -40,6 +40,8 @@ import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.FiveAxisProfile
 import com.tibetsound.lab.domain.scoring.QualityScorer
+import com.tibetsound.lab.dsp.AudioAnalyzerEngine
+import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.dsp.TuningReference
 import com.tibetsound.lab.ui.components.BowlPhotoSelectorSection
 import java.io.File
@@ -136,6 +138,8 @@ fun CatalogScreen(
                 else -> b.bowlTypology in selectedTypologies
             }
             matchesQuery && matchesAge && matchesTypology
+        }.sortedBy { b ->
+            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
         }
     }
 
@@ -160,26 +164,27 @@ fun CatalogScreen(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "ARCHIVIO STRUMENTALE",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = GoldAccent,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Collezione Campane (${bowls.size})",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "ARCHIVIO STRUMENTALE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GoldAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Collezione Campane (${bowls.size})",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = "Media: ${String.format(Locale.US, "%.1f", avgScore)}/100",
                                 style = MaterialTheme.typography.labelMedium,
@@ -189,8 +194,9 @@ fun CatalogScreen(
                             if (totalValue > 0.0) {
                                 Text(
                                     text = "Valore: € ${String.format(Locale.ITALY, "%.0f", totalValue)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFCFD8DC)
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFCFD8DC),
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -263,7 +269,7 @@ fun CatalogScreen(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Importa JSON", color = AmberLight, style = MaterialTheme.typography.labelSmall)
+                            Text("Importa ZIP/JSON", color = AmberLight, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -496,6 +502,24 @@ private fun CatalogBowlCard(
         val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
         "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($note)"
     } ?: "Nessuna misura DSP"
+    val f1NoteText = ac?.takeIf { it.secondaryHz > 0.0 }?.let {
+        val note1 = AudioAnalyzerEngine.formatFrequencyAsNote(it.secondaryHz, it.preferredReference, includeCents = false)
+        "${String.format(Locale.US, "%.1f", it.secondaryHz)} Hz ($note1)"
+    } ?: "--"
+    val bioProfile = remember(bowl) {
+        val existing = bowl.qualityReport.bioacousticProfile
+        if (ac != null && (existing.somaticVibrationScore < 0 || existing.soundPenetrationScore < 0)) {
+            QualityScorer.computeBioacousticProfile(
+                acoustic = ac,
+                diameterMm = bowl.diameterMm,
+                weightGrams = bowl.weightGrams,
+                totalScore = bowl.totalQualityScore,
+                tier = bowl.qualityReport.qualityTier
+            )
+        } else {
+            existing
+        }
+    }
 
     ElevatedCard(
         onClick = onOpenReport,
@@ -570,14 +594,31 @@ private fun CatalogBowlCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
+                    text = "F0: $f0NoteText",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "F1: $f1NoteText",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
                     text = "Ø ${String.format(Locale.US, "%.0f", bowl.diameterMm)} mm",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "F0: $f0NoteText",
+                    text = "Vibr: ${bioProfile.somaticVibrationScore}/100  •  Penetr: ${bioProfile.soundPenetrationScore}/100",
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (bowl.estimatedValueEur > 0.0) {
                     Text(
@@ -816,11 +857,18 @@ fun CompatibilityAndSetScreen(
     isPlayingSetSequence: Boolean = false,
     playingSetBowlId: Long? = null,
     onTogglePlayWav: (String?) -> Unit = {},
-    onTogglePlaySet: (List<SingingBowlEntity>) -> Unit = {}
+    onTogglePlaySet: (List<SingingBowlEntity>, ExcitationMode) -> Unit = { _, _ -> }
 ) {
-    var radarSelectedIds by remember(bowls) {
-        mutableStateOf(bowls.take(2).map { it.id })
+    val bowlsSortedByFreq = remember(bowls) {
+        bowls.sortedBy { b ->
+            (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+        }
     }
+    var radarSelectedIds by remember(bowlsSortedByFreq) {
+        mutableStateOf(bowlsSortedByFreq.take(2).map { it.id })
+    }
+    var radarDropdownExpanded by remember { mutableStateOf(false) }
+    var manualSetDropdownExpanded by remember { mutableStateOf(false) }
     var targetSetCount by remember { mutableIntStateOf(5) }
     var setTuningFilter by remember { mutableStateOf<TuningReference?>(null) }
     var manualSetMode by remember { mutableStateOf(false) }
@@ -886,25 +934,75 @@ fun CompatibilityAndSetScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    bowls.forEach { b ->
-                        val isSelected = b.id in radarSelectedIds
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                radarSelectedIds = when {
-                                    isSelected -> radarSelectedIds - b.id
-                                    radarSelectedIds.size < 3 -> radarSelectedIds + b.id
-                                    else -> radarSelectedIds.drop(1) + b.id
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { radarDropdownExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Seleziona campane per Radar (${radarSelectedIds.size}/3) — ord. per F0",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Apri tendina campane")
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = radarDropdownExpanded,
+                        onDismissRequest = { radarDropdownExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.88f)
+                    ) {
+                        bowlsSortedByFreq.forEach { b ->
+                            val isSelected = b.id in radarSelectedIds
+                            val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                            val f0Lbl = ac?.let {
+                                val n = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+                                "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($n)"
+                            } ?: "N/D"
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${if (isSelected) "✓ " else ""}$f0Lbl • ${b.catalogCode} — ${b.name}",
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                onClick = {
+                                    radarSelectedIds = when {
+                                        isSelected -> radarSelectedIds - b.id
+                                        radarSelectedIds.size < 3 -> radarSelectedIds + b.id
+                                        else -> radarSelectedIds.drop(1) + b.id
+                                    }
+                                    radarDropdownExpanded = false
                                 }
-                            },
-                            label = { Text("${b.catalogCode} • ${b.name.take(12)}", style = MaterialTheme.typography.labelSmall) }
-                        )
+                            )
+                        }
+                    }
+                }
+
+                if (radarBowls.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        radarBowls.forEach { b ->
+                            val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                            val hz = ac?.let { "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz" } ?: "--"
+                            FilterChip(
+                                selected = true,
+                                onClick = { radarSelectedIds = radarSelectedIds - b.id },
+                                label = { Text("${b.catalogCode} ($hz) ✕", style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
                     }
                 }
 
@@ -1042,21 +1140,63 @@ fun CompatibilityAndSetScreen(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = { showArchivePickerForSet = true },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Scegli dall'Archivio Completo (${manualSetSelectedIds.size}/9)",
-                            fontWeight = FontWeight.SemiBold
-                        )
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { manualSetDropdownExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Scegli campana dalla tendina (${manualSetSelectedIds.size}/9) — ord. per F0",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Apri tendina set manuale")
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = manualSetDropdownExpanded,
+                            onDismissRequest = { manualSetDropdownExpanded = false },
+                            modifier = Modifier.fillMaxWidth(0.88f)
+                        ) {
+                            bowlsSortedByFreq.forEach { b ->
+                                val isSelected = b.id in manualSetSelectedIds
+                                val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                                val f0Lbl = ac?.let {
+                                    val n = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+                                    "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($n)"
+                                } ?: "N/D"
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "${if (isSelected) "✓ " else ""}$f0Lbl • ${b.catalogCode} — ${b.name}",
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        manualSetSelectedIds = when {
+                                            isSelected -> manualSetSelectedIds - b.id
+                                            manualSetSelectedIds.size < 9 -> manualSetSelectedIds + b.id
+                                            else -> manualSetSelectedIds
+                                        }
+                                        manualSetDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
                     }
 
-                    val chosenManualBowls = remember(bowls, manualSetSelectedIds) {
-                        manualSetSelectedIds.mapNotNull { id -> bowls.firstOrNull { it.id == id } }
+                    val chosenManualBowls = remember(bowlsSortedByFreq, manualSetSelectedIds) {
+                        manualSetSelectedIds
+                            .mapNotNull { id -> bowlsSortedByFreq.firstOrNull { it.id == id } }
+                            .sortedBy { b -> (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE }
                     }
 
                     if (chosenManualBowls.isNotEmpty()) {
@@ -1148,6 +1288,22 @@ fun CompatibilityAndSetScreen(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
+                            if (setRes.setCharacterName.isNotBlank()) {
+                                Text(
+                                    text = setRes.setCharacterName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (setRes.compatibilityVerdictLabel.isNotBlank()) {
+                                Text(
+                                    text = setRes.compatibilityVerdictLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AmberLight,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                             Text(
                                 text = setRes.setSummaryItalian,
                                 style = MaterialTheme.typography.bodySmall,
@@ -1156,8 +1312,34 @@ fun CompatibilityAndSetScreen(
                         }
                     }
 
+                    var setPlaybackMode by remember { mutableStateOf(ExcitationMode.PERCUSSION) }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Audio Set:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted
+                        )
+                        FilterChip(
+                            selected = setPlaybackMode == ExcitationMode.PERCUSSION,
+                            onClick = { setPlaybackMode = ExcitationMode.PERCUSSION },
+                            label = { Text("A • Percussione", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = setPlaybackMode == ExcitationMode.RIMMING,
+                            onClick = { setPlaybackMode = ExcitationMode.RIMMING },
+                            label = { Text("B • Sfregamento", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
                     OutlinedButton(
-                        onClick = { onTogglePlaySet(setRes.selectedBowls) },
+                        onClick = { onTogglePlaySet(setRes.selectedBowls, setPlaybackMode) },
                         border = BorderStroke(1.2.dp, if (isPlayingSetSequence) AmberLight else GoldAccent),
                         colors = ButtonDefaults.outlinedButtonColors(
                             containerColor = if (isPlayingSetSequence) GoldAccent.copy(alpha = 0.22f) else Color.Transparent
@@ -1170,24 +1352,32 @@ fun CompatibilityAndSetScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
+                        val modeTag = if (setPlaybackMode == ExcitationMode.RIMMING) "B" else "A"
                         Text(
                             text = if (isPlayingSetSequence) {
                                 "Ferma Riproduzione Set"
                             } else {
-                                "Ascolta Sequenza Armonica del Set (${setRes.selectedBowls.size} campane)"
+                                "Ascolta Sequenza Set ($modeTag • ${setRes.selectedBowls.size} campane)"
                             },
                             fontWeight = FontWeight.Bold
                         )
                     }
 
                     setRes.selectedBowls.forEachIndexed { idx, b ->
-                        val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                        val ac = if (setPlaybackMode == ExcitationMode.RIMMING) {
+                            b.rimmingAnalysis ?: b.percussionAnalysis
+                        } else {
+                            b.percussionAnalysis ?: b.rimmingAnalysis
+                        }
                         val f0Str = ac?.let {
                             val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                             "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($note)"
                         } ?: "--"
-                        val bowlWav = listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
-                            .firstOrNull { p -> File(p).exists() }
+                        val bowlWav = (if (setPlaybackMode == ExcitationMode.RIMMING) {
+                            listOfNotNull(b.rimmingWavPath, b.percussionWavPath)
+                        } else {
+                            listOfNotNull(b.percussionWavPath, b.rimmingWavPath)
+                        }).firstOrNull { p -> File(p).exists() }
                         val isThisBowlPlaying = (isPlayingSetSequence && playingSetBowlId == b.id) ||
                             (!isPlayingSetSequence && bowlWav != null && activePlayingWavPath == bowlWav)
 
@@ -1437,10 +1627,12 @@ private fun formatCleanNumber(v: Double): String =
 @Composable
 fun SaveBowlDialog(
     existingBowl: SingingBowlEntity? = null,
+    existingCodes: Set<String> = emptySet(),
     initialPhotoPaths: List<String> = existingBowl?.photoPaths ?: emptyList(),
     onPhotoError: (String) -> Unit = {},
     onDismiss: () -> Unit,
     onConfirmSave: (
+        catalogCode: String,
         name: String,
         diameterMm: Double,
         heightMm: Double,
@@ -1459,7 +1651,13 @@ fun SaveBowlDialog(
         photoPaths: List<String>
     ) -> Unit
 ) {
+    var catalogCodeText by remember(existingBowl) { mutableStateOf(existingBowl?.catalogCode ?: "") }
     var name by remember(existingBowl) { mutableStateOf(existingBowl?.name ?: "") }
+    val normalizedExistingCodes = remember(existingCodes) {
+        existingCodes.map { it.trim().uppercase(Locale.US) }.toSet()
+    }
+    val trimmedCode = catalogCodeText.trim()
+    val isCodeDuplicate = trimmedCode.isNotBlank() && trimmedCode.uppercase(Locale.US) in normalizedExistingCodes
     var diameterText by remember(existingBowl) {
         mutableStateOf(existingBowl?.diameterMm?.let { formatCleanNumber(it) } ?: "210")
     }
@@ -1530,6 +1728,21 @@ fun SaveBowlDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                OutlinedTextField(
+                    value = catalogCodeText,
+                    onValueChange = { catalogCodeText = it },
+                    label = { Text("Codice Archivio (lascia vuoto per automatico)") },
+                    placeholder = { Text("es. TSL-2026-001") },
+                    isError = isCodeDuplicate,
+                    supportingText = {
+                        if (isCodeDuplicate) {
+                            Text("Codice già in uso da un'altra campana")
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -1792,6 +2005,7 @@ fun SaveBowlDialog(
         },
         confirmButton = {
             Button(
+                enabled = !isCodeDuplicate,
                 onClick = {
                     val diam = diameterText.replace(',', '.').toDoubleOrNull() ?: 210.0
                     val height = heightText.replace(',', '.').toDoubleOrNull() ?: (diam * 0.45)
@@ -1801,6 +2015,7 @@ fun SaveBowlDialog(
                     val estVal = estimatedValueText.replace(',', '.').toDoubleOrNull() ?: 0.0
 
                     onConfirmSave(
+                        catalogCodeText.trim(),
                         name.trim(),
                         diam,
                         height,
