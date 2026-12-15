@@ -503,13 +503,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         category: BowlUsageCategory,
         notes: String,
         photoPaths: List<String>? = null,
-        catalogCode: String? = null
+        catalogCode: String? = null,
+        onSuccess: () -> Unit = {}
     ) {
         val perc = _percussionSessionResult.value?.first
         val rim = _rimmingSessionResult.value?.first
         val primary = perc ?: rim ?: _latestAnalysis.value
+        val existingSelected = _selectedBowlForReport.value
         if (primary == null) {
-            _statusMessage.value = "Nessuna analisi acustica disponibile da archiviare."
+            if (existingSelected != null) {
+                updateArchivedBowlDetails(
+                    existingBowl = existingSelected,
+                    name = name,
+                    diameterMm = diameterMm,
+                    heightMm = heightMm,
+                    weightGrams = weightGrams,
+                    rimThicknessMm = rimThicknessMm,
+                    typology = typology,
+                    ageCategory = ageCategory,
+                    alloy = alloy,
+                    craftsmanship = craftsmanship,
+                    origin = origin,
+                    era = era,
+                    purchasePrice = purchasePrice,
+                    estimatedValue = estimatedValue,
+                    category = category,
+                    notes = notes,
+                    photoPaths = photoPaths ?: existingSelected.photoPaths,
+                    catalogCode = catalogCode?.takeIf { it.isNotBlank() } ?: existingSelected.catalogCode,
+                    onSuccess = onSuccess
+                )
+            } else {
+                _statusMessage.value = "Nessuna analisi acustica disponibile da archiviare."
+            }
             return
         }
         val strictness = _evaluationStrictness.value
@@ -567,7 +593,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val finalScore = _combinedEvaluation.value?.combinedScore ?: report.totalScore
                 val requestedCode = catalogCode?.trim()?.takeIf { it.isNotBlank() }
                 val code = if (requestedCode != null) {
-                    val isDuplicate = allBowls.any {
+                    val isUnchangedExisting = existingBowl != null &&
+                        requestedCode.equals(existingBowl.catalogCode.trim(), ignoreCase = true)
+                    val isDuplicate = !isUnchangedExisting && allBowls.any {
                         it.id != (existingBowl?.id ?: -1L) &&
                             it.catalogCode.trim().equals(requestedCode, ignoreCase = true)
                     }
@@ -626,6 +654,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _selectedBowlForReport.value = savedEntity
                 _editingBowlId.value = savedEntity.id
                 _savedBowlEvent.tryEmit(savedEntity)
+                withContext(Dispatchers.Main) { onSuccess() }
                 _statusMessage.value = if (existingBowl != null) {
                     "Campana " + savedEntity.name + " aggiornata (" + code + ")"
                 } else {
@@ -917,7 +946,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         category: BowlUsageCategory,
         notes: String,
         photoPaths: List<String>,
-        catalogCode: String = existingBowl.catalogCode
+        catalogCode: String = existingBowl.catalogCode,
+        onSuccess: () -> Unit = {}
     ) {
         val strictness = _evaluationStrictness.value
         viewModelScope.launch(Dispatchers.IO) {
@@ -988,7 +1018,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val allBowls = dao.getAllBowlsSnapshot()
                 val desiredCode = catalogCode.trim().ifBlank { existingBowl.catalogCode }
-                val codeConflict = allBowls.any {
+                val isUnchangedCode = desiredCode.equals(existingBowl.catalogCode.trim(), ignoreCase = true)
+                val codeConflict = !isUnchangedCode && allBowls.any {
                     it.id != existingBowl.id &&
                         it.catalogCode.trim().equals(desiredCode, ignoreCase = true)
                 }
@@ -1030,6 +1061,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _combinedEvaluation.value = QualityScorer.evaluateCombinedModes(perc, pRep, rim, rRep)
                     }
                 }
+                withContext(Dispatchers.Main) { onSuccess() }
                 _statusMessage.value = "Scheda campana \"${updatedEntity.name}\" (${updatedEntity.catalogCode}) aggiornata."
             } catch (e: Exception) {
                 _statusMessage.value = "Errore aggiornamento scheda campana: " + e.message

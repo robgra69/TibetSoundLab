@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -637,25 +638,34 @@ private fun CatalogBowlCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
-                    onClick = onPreviewPdf,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    onClick = onRequestRename,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Certificato PDF", style = MaterialTheme.typography.labelSmall)
+                    Text("Modifica", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = onPreviewPdf,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }
                 OutlinedButton(
                     onClick = onReanalyze,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Rianalizza", style = MaterialTheme.typography.labelSmall)
+                    Text("Rianalizza", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -2036,60 +2046,79 @@ fun SaveBowlDialog(
         photoPaths: List<String>
     ) -> Unit
 ) {
-    var catalogCodeText by remember(existingBowl) { mutableStateOf(existingBowl?.catalogCode ?: "") }
-    var name by remember(existingBowl) { mutableStateOf(existingBowl?.name ?: "") }
+    val bowlKey = existingBowl?.id ?: -1L
+    var catalogCodeText by rememberSaveable(bowlKey) { mutableStateOf(existingBowl?.catalogCode ?: "") }
+    var name by rememberSaveable(bowlKey) { mutableStateOf(existingBowl?.name ?: "") }
     val normalizedExistingCodes = remember(existingCodes) {
         existingCodes.map { it.trim().uppercase(Locale.US) }.toSet()
     }
     val trimmedCode = catalogCodeText.trim()
-    val isCodeDuplicate = trimmedCode.isNotBlank() && trimmedCode.uppercase(Locale.US) in normalizedExistingCodes
-    var diameterText by remember(existingBowl) {
+    val isUnchangedOriginalCode = existingBowl != null &&
+        trimmedCode.equals(existingBowl.catalogCode.trim(), ignoreCase = true)
+    val collidesWithAnotherBowl = trimmedCode.isNotBlank() &&
+        trimmedCode.uppercase(Locale.US) in normalizedExistingCodes
+    val isCodeDuplicate = collidesWithAnotherBowl && !isUnchangedOriginalCode
+    val isLegacySharedCode = collidesWithAnotherBowl && isUnchangedOriginalCode
+    val suggestedUniqueCode = remember(normalizedExistingCodes, existingBowl) {
+        val allNums = normalizedExistingCodes.mapNotNull { c ->
+            Regex("""(\d+)$""").find(c)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
+        var nextNum = (allNums.maxOrNull() ?: 0) + 1
+        var candidate = String.format(Locale.US, "TSL-2026-%03d", nextNum)
+        while (candidate.uppercase(Locale.US) in normalizedExistingCodes) {
+            nextNum++
+            candidate = String.format(Locale.US, "TSL-2026-%03d", nextNum)
+        }
+        candidate
+    }
+
+    var diameterText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.diameterMm?.let { formatCleanNumber(it) } ?: "210")
     }
-    var heightText by remember(existingBowl) {
+    var heightText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.heightMm?.let { formatCleanNumber(it) } ?: "95")
     }
-    var weightText by remember(existingBowl) {
+    var weightText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.weightGrams?.let { formatCleanNumber(it) } ?: "1100")
     }
-    var rimText by remember(existingBowl) {
+    var rimText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.rimThicknessMm?.let { formatCleanNumber(it) } ?: "3.5")
     }
-    var selectedTypology by remember(existingBowl) {
+    var selectedTypology by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.bowlTypology ?: BowlTypology.THADOBATI)
     }
     var typologyMenuExpanded by remember { mutableStateOf(false) }
     var alloyMenuExpanded by remember { mutableStateOf(false) }
     var craftMenuExpanded by remember { mutableStateOf(false) }
     var categoryMenuExpanded by remember { mutableStateOf(false) }
-    var selectedAge by remember(existingBowl) {
+    var selectedAge by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.ageCategory ?: BowlAgeCategory.ANTICA)
     }
-    var selectedAlloy by remember(existingBowl) {
+    var selectedAlloy by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.alloyType ?: AlloyType.SEVEN_METALS_BRONZE)
     }
-    var selectedCraft by remember(existingBowl) {
+    var selectedCraft by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.craftsmanshipType ?: CraftsmanshipType.HAND_HAMMERED)
     }
-    var origin by remember(existingBowl) {
+    var origin by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.originRegion ?: "Nepal / Himalaya")
     }
-    var era by remember(existingBowl) {
+    var era by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.estimatedEra ?: "")
     }
-    var purchasePriceText by remember(existingBowl) {
+    var purchasePriceText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.purchasePriceEur?.let { formatCleanNumber(it) } ?: "0")
     }
-    var estimatedValueText by remember(existingBowl) {
+    var estimatedValueText by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.estimatedValueEur?.let { formatCleanNumber(it) } ?: "0")
     }
-    var selectedCategory by remember(existingBowl) {
+    var selectedCategory by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.usageCategory ?: BowlUsageCategory.entries.first())
     }
-    var notes by remember(existingBowl) {
+    var notes by rememberSaveable(bowlKey) {
         mutableStateOf(existingBowl?.conditionNotes ?: "")
     }
-    var photoPaths by remember(existingBowl, initialPhotoPaths) {
+    var photoPaths by rememberSaveable(bowlKey) {
         mutableStateOf(initialPhotoPaths)
     }
 
@@ -2116,12 +2145,26 @@ fun SaveBowlDialog(
                 OutlinedTextField(
                     value = catalogCodeText,
                     onValueChange = { catalogCodeText = it },
-                    label = { Text("Codice Archivio (lascia vuoto per automatico)") },
-                    placeholder = { Text("es. TSL-2026-001") },
+                    label = { Text("Codice Archivio (vuoto = automatico)") },
+                    placeholder = { Text("es. $suggestedUniqueCode") },
                     isError = isCodeDuplicate,
+                    trailingIcon = {
+                        if (isCodeDuplicate || isLegacySharedCode) {
+                            TextButton(
+                                onClick = { catalogCodeText = suggestedUniqueCode },
+                                contentPadding = PaddingValues(horizontal = 6.dp)
+                            ) {
+                                Text("Rigenera", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    },
                     supportingText = {
-                        if (isCodeDuplicate) {
-                            Text("Codice già in uso da un'altra campana")
+                        when {
+                            isCodeDuplicate -> Text("Codice già in uso da un'altra campana: tocca Rigenera o cambialo")
+                            isLegacySharedCode -> Text(
+                                "Nota: codice condiviso con un'altra scheda (puoi salvare così o toccare Rigenera → $suggestedUniqueCode)",
+                                color = AmberLight
+                            )
                         }
                     },
                     singleLine = true,

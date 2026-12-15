@@ -1596,7 +1596,13 @@ fun AcousticReportScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onArchiveBowlClick,
+                    onClick = {
+                        if (selectedBowl != null) {
+                            onEditBowl(selectedBowl)
+                        } else {
+                            onArchiveBowlClick()
+                        }
+                    },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BronzeGold,
                         contentColor = Color(0xFF1A1405)
@@ -1604,9 +1610,18 @@ fun AcousticReportScreen(
                     modifier = Modifier.weight(1f).height(46.dp),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Default.Archive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = if (selectedBowl != null) Icons.Default.Edit else Icons.Default.Archive,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("Archivia", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                    Text(
+                        text = if (selectedBowl != null) "Modifica Scheda" else "Archivia",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
                 OutlinedButton(
                     onClick = onExportPdfClick,
@@ -1890,7 +1905,13 @@ fun AcousticReportScreen(
         }
 
         Button(
-            onClick = onArchiveBowlClick,
+            onClick = {
+                if (selectedBowl != null) {
+                    onEditBowl(selectedBowl)
+                } else {
+                    onArchiveBowlClick()
+                }
+            },
             colors = ButtonDefaults.buttonColors(
                 containerColor = BronzeGold,
                 contentColor = Color(0xFF1A1405)
@@ -1898,9 +1919,15 @@ fun AcousticReportScreen(
             modifier = Modifier.fillMaxWidth().height(50.dp),
             shape = RoundedCornerShape(12.dp)
         ) {
-            Icon(Icons.Default.Archive, contentDescription = null)
+            Icon(
+                imageVector = if (selectedBowl != null) Icons.Default.Edit else Icons.Default.Archive,
+                contentDescription = null
+            )
             Spacer(Modifier.width(8.dp))
-            Text("Archivia Campana nel Catalogo", fontWeight = FontWeight.Bold)
+            Text(
+                text = if (selectedBowl != null) "Modifica Scheda Campana in Archivio" else "Archivia Campana nel Catalogo",
+                fontWeight = FontWeight.Bold
+            )
         }
 
         OutlinedButton(

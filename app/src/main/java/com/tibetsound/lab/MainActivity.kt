@@ -618,9 +618,9 @@ private fun TibetSoundRootApp(
                     category = category,
                     notes = notes,
                     photoPaths = photoPaths,
-                    catalogCode = catalogCode
+                    catalogCode = catalogCode,
+                    onSuccess = { showSaveDialog = false }
                 )
-                showSaveDialog = false
             }
         )
     }
@@ -656,9 +656,9 @@ private fun TibetSoundRootApp(
                     category = category,
                     notes = notes,
                     photoPaths = photoPaths,
-                    catalogCode = catalogCode
+                    catalogCode = catalogCode,
+                    onSuccess = { bowlPendingFullEdit = null }
                 )
-                bowlPendingFullEdit = null
             }
         )
     }
