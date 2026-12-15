@@ -282,8 +282,6 @@ private fun printCatalogDirectly(
                     onError = { vm.reportErrorMessage(it) }
                 )
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
         } catch (e: Exception) {
             withContext(Dispatchers.Main) {
                 vm.reportErrorMessage("Errore preparazione stampa catalogo: " + e.message)
@@ -337,6 +335,7 @@ private fun TibetSoundRootApp(
 
     var currentTab by remember { mutableStateOf(AppTab.ANALYZER) }
     var showSaveDialog by remember { mutableStateOf(false) }
+    var bowlPendingFullEdit by remember { mutableStateOf<SingingBowlEntity?>(null) }
     var reportDisplayMode by remember { mutableStateOf<ExcitationMode?>(null) }
 
     val activity = context as? ComponentActivity
@@ -517,6 +516,7 @@ private fun TibetSoundRootApp(
                             onArchiveBowlClick = { showSaveDialog = true },
                             selectedBowl = selectedBowl,
                             onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) },
+                            onEditBowl = { bowl -> bowlPendingFullEdit = bowl },
                             activePlayingWavPath = activePlayingWavPath,
                             onTogglePlayWav = { path -> vm.togglePlayWav(path) }
                         )
@@ -554,10 +554,11 @@ private fun TibetSoundRootApp(
                         onExportCsv = { vm.shareCsvCatalog() },
                         onExportZip = { vm.shareZipBackup() },
                         onImportJsonClick = {
-                            importJsonLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "text/*", "application/octet-stream"))
+                            importJsonLauncher.launch(arrayOf("application/json", "text/*"))
                         },
                         onDeleteBowl = { bowl -> vm.deleteBowlFromCatalog(bowl) },
-                        onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) }
+                        onRenameBowl = { bowl, newName -> vm.renameBowlInCatalog(bowl, newName) },
+                        onEditBowl = { bowl -> bowlPendingFullEdit = bowl }
                     )
                 }
 
@@ -614,6 +615,38 @@ private fun TibetSoundRootApp(
                     photoPaths = photoPaths
                 )
                 showSaveDialog = false
+            }
+        )
+    }
+
+
+    bowlPendingFullEdit?.let { targetBowl ->
+        SaveBowlDialog(
+            existingBowl = targetBowl,
+            initialPhotoPaths = targetBowl.photoPaths,
+            onPhotoError = { vm.reportErrorMessage(it) },
+            onDismiss = { bowlPendingFullEdit = null },
+            onConfirmSave = { name, diam, height, weight, rim, typology, age, alloy, craft, origin, era, purchase, estVal, category, notes, photoPaths ->
+                vm.updateArchivedBowlDetails(
+                    existingBowl = targetBowl,
+                    name = name,
+                    diameterMm = diam,
+                    heightMm = height,
+                    weightGrams = weight,
+                    rimThicknessMm = rim,
+                    typology = typology,
+                    ageCategory = age,
+                    alloy = alloy,
+                    craftsmanship = craft,
+                    origin = origin,
+                    era = era,
+                    purchasePrice = purchase,
+                    estimatedValue = estVal,
+                    category = category,
+                    notes = notes,
+                    photoPaths = photoPaths
+                )
+                bowlPendingFullEdit = null
             }
         )
     }
