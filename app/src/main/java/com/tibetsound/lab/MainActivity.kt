@@ -569,7 +569,7 @@ private fun TibetSoundRootApp(
                         pairResult = pairComparison,
                         designedSet = designedSet,
                         onComparePair = { a, b -> vm.compareTwoBowls(a, b) },
-                        onDesignSet = { count, tuning -> vm.generateHarmonicSet(count, tuning) },
+                        onDesignSet = { count, tuning, levels, archetype -> vm.generateHarmonicSet(count, tuning, levels, archetype) },
                         onEvaluateCustomSet = { list, tuning -> vm.evaluateCustomHarmonicSet(list, tuning) },
                         onExportSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
                         onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },

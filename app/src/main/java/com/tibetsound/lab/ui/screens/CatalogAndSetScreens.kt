@@ -28,12 +28,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.PopupProperties
 import com.tibetsound.lab.data.local.BowlAgeCategory
 import com.tibetsound.lab.data.local.BowlTypology
 import com.tibetsound.lab.data.local.BowlUsageCategory
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
+import com.tibetsound.lab.domain.comparator.HarmonicSetArchetype
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
+import com.tibetsound.lab.domain.comparator.SetCharacteristicLevels
 import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
@@ -848,7 +851,7 @@ fun CompatibilityAndSetScreen(
     pairResult: PairCompatibilityResult?,
     designedSet: HarmonicSetDesignResult?,
     onComparePair: (SingingBowlEntity, SingingBowlEntity) -> Unit,
-    onDesignSet: (Int, TuningReference?) -> Unit,
+    onDesignSet: (Int, TuningReference?, SetCharacteristicLevels, HarmonicSetArchetype?) -> Unit,
     onEvaluateCustomSet: (List<SingingBowlEntity>, TuningReference?) -> Unit = { _, _ -> },
     onExportSetPdf: (HarmonicSetDesignResult) -> Unit,
     onExportMatrixCsv: (CompatibilityMatrixReport) -> Unit,
@@ -869,7 +872,10 @@ fun CompatibilityAndSetScreen(
     }
     var radarDropdownExpanded by remember { mutableStateOf(false) }
     var manualSetDropdownExpanded by remember { mutableStateOf(false) }
+    var archetypeDropdownExpanded by remember { mutableStateOf(false) }
     var targetSetCount by remember { mutableIntStateOf(5) }
+    var selectedArchetype by remember { mutableStateOf(HarmonicSetArchetype.TRIPLE_PHASE_PROGRESSIVE) }
+    var characteristicLevels by remember { mutableStateOf(HarmonicSetArchetype.TRIPLE_PHASE_PROGRESSIVE.defaultLevels) }
     var setTuningFilter by remember { mutableStateOf<TuningReference?>(null) }
     var manualSetMode by remember { mutableStateOf(false) }
     var manualSetSelectedIds by remember(bowls) { mutableStateOf<List<Long>>(emptyList()) }
@@ -957,32 +963,79 @@ fun CompatibilityAndSetScreen(
                     DropdownMenu(
                         expanded = radarDropdownExpanded,
                         onDismissRequest = { radarDropdownExpanded = false },
-                        modifier = Modifier.fillMaxWidth(0.88f)
+                        properties = PopupProperties(
+                            dismissOnClickOutside = false,
+                            dismissOnBackPress = true
+                        ),
+                        modifier = Modifier.fillMaxWidth(0.90f)
                     ) {
+                        Text(
+                            text = "Seleziona da 1 a 3 campane (ord. F0 crescente):",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                        HorizontalDivider()
                         bowlsSortedByFreq.forEach { b ->
                             val isSelected = b.id in radarSelectedIds
+                            val canSelect = isSelected || radarSelectedIds.size < 3
                             val ac = b.percussionAnalysis ?: b.rimmingAnalysis
                             val f0Lbl = ac?.let {
                                 val n = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                                 "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($n)"
                             } ?: "N/D"
                             DropdownMenuItem(
+                                enabled = canSelect,
+                                leadingIcon = {
+                                    Checkbox(
+                                        checked = isSelected,
+                                        enabled = canSelect,
+                                        onCheckedChange = null
+                                    )
+                                },
                                 text = {
                                     Text(
-                                        text = "${if (isSelected) "✓ " else ""}$f0Lbl • ${b.catalogCode} — ${b.name}",
+                                        text = "$f0Lbl • ${b.catalogCode} — ${b.name}",
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        color = when {
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            canSelect -> MaterialTheme.colorScheme.onSurface
+                                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+                                        }
                                     )
                                 },
                                 onClick = {
-                                    radarSelectedIds = when {
-                                        isSelected -> radarSelectedIds - b.id
-                                        radarSelectedIds.size < 3 -> radarSelectedIds + b.id
-                                        else -> radarSelectedIds.drop(1) + b.id
+                                    radarSelectedIds = if (isSelected) {
+                                        radarSelectedIds - b.id
+                                    } else if (radarSelectedIds.size < 3) {
+                                        radarSelectedIds + b.id
+                                    } else {
+                                        radarSelectedIds
                                     }
-                                    radarDropdownExpanded = false
                                 }
                             )
+                        }
+                        HorizontalDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (radarSelectedIds.isNotEmpty()) {
+                                TextButton(onClick = { radarSelectedIds = emptyList() }) {
+                                    Text("Svuota")
+                                }
+                            } else {
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Button(onClick = { radarDropdownExpanded = false }) {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Conferma (${radarSelectedIds.size}/3)", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -1076,18 +1129,129 @@ fun CompatibilityAndSetScreen(
                 }
 
                 if (!manualSetMode) {
-                    Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium)
+                    Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(3, 4, 5, 6, 7, 8, 9).forEach { n ->
+                        listOf(2, 3, 4, 5, 6, 7, 8, 9).forEach { n ->
                             FilterChip(
                                 selected = targetSetCount == n,
                                 onClick = { targetSetCount = n },
                                 label = { Text("$n") }
+                            )
+                        }
+                    }
+
+                    Text("Tipologia di Set (Preset Terapeutico / Acustico):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { archetypeDropdownExpanded = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = selectedArchetype.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Scegli tipologia set")
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = archetypeDropdownExpanded,
+                            onDismissRequest = { archetypeDropdownExpanded = false },
+                            modifier = Modifier.fillMaxWidth(0.90f)
+                        ) {
+                            HarmonicSetArchetype.entries.forEach { arch ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = arch.label,
+                                                fontWeight = if (arch == selectedArchetype) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = if (arch == selectedArchetype) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = arch.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        selectedArchetype = arch
+                                        if (arch != HarmonicSetArchetype.CUSTOM) {
+                                            characteristicLevels = arch.defaultLevels
+                                        }
+                                        archetypeDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Combinazione 3 Livelli di Caratteristiche (0 = Off, 3 = Intenso):",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+
+                            ThreeLevelSelectorRow(
+                                title = "1. Detox Mentale & Chiarezza",
+                                subtitle = "Frequenze medio-acute pure (alto HNR) e focus",
+                                value = characteristicLevels.mentalDetoxLevel,
+                                onValueChange = { newVal ->
+                                    val updated = characteristicLevels.copy(mentalDetoxLevel = newVal)
+                                    characteristicLevels = updated
+                                    selectedArchetype = HarmonicSetArchetype.entries.firstOrNull {
+                                        it != HarmonicSetArchetype.CUSTOM && it.defaultLevels == updated
+                                    } ?: HarmonicSetArchetype.CUSTOM
+                                }
+                            )
+
+                            ThreeLevelSelectorRow(
+                                title = "2. Rilassamento Somatico",
+                                subtitle = "Calore timbrico, consonanza e lungo sustain T20",
+                                value = characteristicLevels.relaxationLevel,
+                                onValueChange = { newVal ->
+                                    val updated = characteristicLevels.copy(relaxationLevel = newVal)
+                                    characteristicLevels = updated
+                                    selectedArchetype = HarmonicSetArchetype.entries.firstOrNull {
+                                        it != HarmonicSetArchetype.CUSTOM && it.defaultLevels == updated
+                                    } ?: HarmonicSetArchetype.CUSTOM
+                                }
+                            )
+
+                            ThreeLevelSelectorRow(
+                                title = "3. Ipnotico & Viaggio Mentale",
+                                subtitle = "Sub-armonici profondi e battimenti Theta/Delta",
+                                value = characteristicLevels.hypnoticJourneyLevel,
+                                onValueChange = { newVal ->
+                                    val updated = characteristicLevels.copy(hypnoticJourneyLevel = newVal)
+                                    characteristicLevels = updated
+                                    selectedArchetype = HarmonicSetArchetype.entries.firstOrNull {
+                                        it != HarmonicSetArchetype.CUSTOM && it.defaultLevels == updated
+                                    } ?: HarmonicSetArchetype.CUSTOM
+                                }
                             )
                         }
                     }
@@ -1111,13 +1275,20 @@ fun CompatibilityAndSetScreen(
                     }
 
                     Button(
-                        onClick = { onDesignSet(targetSetCount, setTuningFilter) },
-                        enabled = bowls.size >= 3,
+                        onClick = {
+                            onDesignSet(targetSetCount, setTuningFilter, characteristicLevels, selectedArchetype)
+                        },
+                        enabled = bowls.size >= 2,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GoldAccent,
+                            contentColor = Color(0xFF1A1405)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Genera Set Armonico Ottimale ($targetSetCount campane)")
+                        Text("Genera Set ($targetSetCount campane • ${selectedArchetype.shortLabel})")
                     }
                 } else {
                     Row(
@@ -1152,7 +1323,7 @@ fun CompatibilityAndSetScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Scegli campana dalla tendina (${manualSetSelectedIds.size}/9) — ord. per F0",
+                                    text = "Scegli campane dalla tendina (${manualSetSelectedIds.size}/9) — ord. per F0",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -1163,32 +1334,79 @@ fun CompatibilityAndSetScreen(
                         DropdownMenu(
                             expanded = manualSetDropdownExpanded,
                             onDismissRequest = { manualSetDropdownExpanded = false },
-                            modifier = Modifier.fillMaxWidth(0.88f)
+                            properties = PopupProperties(
+                                dismissOnClickOutside = false,
+                                dismissOnBackPress = true
+                            ),
+                            modifier = Modifier.fillMaxWidth(0.90f)
                         ) {
+                            Text(
+                                text = "Seleziona fino a 9 campane (ord. F0 crescente):",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                            HorizontalDivider()
                             bowlsSortedByFreq.forEach { b ->
                                 val isSelected = b.id in manualSetSelectedIds
+                                val canSelect = isSelected || manualSetSelectedIds.size < 9
                                 val ac = b.percussionAnalysis ?: b.rimmingAnalysis
                                 val f0Lbl = ac?.let {
                                     val n = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                                     "${String.format(Locale.US, "%.1f", it.fundamentalHz)} Hz ($n)"
                                 } ?: "N/D"
                                 DropdownMenuItem(
+                                    enabled = canSelect,
+                                    leadingIcon = {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            enabled = canSelect,
+                                            onCheckedChange = null
+                                        )
+                                    },
                                     text = {
                                         Text(
-                                            text = "${if (isSelected) "✓ " else ""}$f0Lbl • ${b.catalogCode} — ${b.name}",
+                                            text = "$f0Lbl • ${b.catalogCode} — ${b.name}",
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            color = when {
+                                                isSelected -> MaterialTheme.colorScheme.primary
+                                                canSelect -> MaterialTheme.colorScheme.onSurface
+                                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
+                                            }
                                         )
                                     },
                                     onClick = {
-                                        manualSetSelectedIds = when {
-                                            isSelected -> manualSetSelectedIds - b.id
-                                            manualSetSelectedIds.size < 9 -> manualSetSelectedIds + b.id
-                                            else -> manualSetSelectedIds
+                                        manualSetSelectedIds = if (isSelected) {
+                                            manualSetSelectedIds - b.id
+                                        } else if (manualSetSelectedIds.size < 9) {
+                                            manualSetSelectedIds + b.id
+                                        } else {
+                                            manualSetSelectedIds
                                         }
-                                        manualSetDropdownExpanded = false
                                     }
                                 )
+                            }
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (manualSetSelectedIds.isNotEmpty()) {
+                                    TextButton(onClick = { manualSetSelectedIds = emptyList() }) {
+                                        Text("Svuota")
+                                    }
+                                } else {
+                                    Spacer(Modifier.width(8.dp))
+                                }
+                                Button(onClick = { manualSetDropdownExpanded = false }) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Conferma (${manualSetSelectedIds.size}/9)", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -1305,12 +1523,20 @@ fun CompatibilityAndSetScreen(
                                 )
                             }
                             Text(
+                                text = "Profilo 3 Livelli: ${setRes.appliedLevels.summaryBadge()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyanAccent,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
                                 text = setRes.setSummaryItalian,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFECEFF1)
                             )
                         }
                     }
+
+                    HarmonicSetConstellationView(bowls = setRes.selectedBowls)
 
                     var setPlaybackMode by remember { mutableStateOf(ExcitationMode.PERCUSSION) }
 
@@ -1460,6 +1686,165 @@ fun CompatibilityAndSetScreen(
                 showArchivePickerForSet = false
             }
         )
+    }
+}
+
+@Composable
+private fun HarmonicSetConstellationView(
+    bowls: List<SingingBowlEntity>,
+    modifier: Modifier = Modifier
+) {
+    if (bowls.isEmpty()) return
+    val sorted = remember(bowls) {
+        bowls.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE }
+    }
+    val nodeColors = listOf(
+        AmberLight,
+        CyanAccent,
+        CoralAccent,
+        Color(0xFF81C784),
+        Color(0xFFBA68C8),
+        GoldAccent,
+        Color(0xFF4FC3F7),
+        Color(0xFFFFB74D),
+        Color(0xFFA1887F)
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF0E141A))
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "COSTELLAZIONE ARMONICA DEL SET (ORD. F0)",
+            style = MaterialTheme.typography.labelSmall,
+            color = GoldAccent,
+            fontWeight = FontWeight.Bold
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(144.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val rx = (size.width * 0.36f).coerceAtMost(135.dp.toPx())
+                val ry = (size.height * 0.34f).coerceAtMost(50.dp.toPx())
+
+                // Orbita ellittica dorata
+                drawOval(
+                    color = GoldAccent.copy(alpha = 0.24f),
+                    topLeft = Offset(cx - rx, cy - ry),
+                    size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                val points = sorted.mapIndexed { idx, _ ->
+                    val angle = if (sorted.size == 1) {
+                        -PI / 2.0
+                    } else {
+                        (-PI * 0.85) + (1.70 * PI * idx / (sorted.size - 1))
+                    }
+                    Offset(
+                        x = cx + (rx * cos(angle)).toFloat(),
+                        y = cy + (ry * sin(angle)).toFloat()
+                    )
+                }
+
+                // Connessioni armoniche tra le campane del set
+                for (i in points.indices) {
+                    for (j in (i + 1) until points.size) {
+                        drawLine(
+                            color = if (j == i + 1) GoldAccent.copy(alpha = 0.55f) else CyanAccent.copy(alpha = 0.16f),
+                            start = points[i],
+                            end = points[j],
+                            strokeWidth = if (j == i + 1) 1.5.dp.toPx() else 0.8.dp.toPx()
+                        )
+                    }
+                }
+
+                val lblPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.WHITE
+                    textSize = 9.5.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val numPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#141B22")
+                    textSize = 9.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
+
+                sorted.forEachIndexed { idx, b ->
+                    val pt = points[idx]
+                    val col = nodeColors[idx % nodeColors.size]
+                    val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+                    val hzTxt = ac?.let { "${String.format(Locale.US, "%.0f", it.fundamentalHz)}Hz" } ?: b.catalogCode
+
+                    drawCircle(color = col.copy(alpha = 0.25f), radius = 14.dp.toPx(), center = pt)
+                    drawCircle(color = col, radius = 9.dp.toPx(), center = pt)
+                    drawContext.canvas.nativeCanvas.drawText("${idx + 1}", pt.x, pt.y - numYOff, numPaint)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        hzTxt,
+                        pt.x,
+                        pt.y + 18.dp.toPx(),
+                        lblPaint
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreeLevelSelectorRow(
+    title: String,
+    subtitle: String,
+    value: Int,
+    onValueChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(0, 1, 2, 3).forEach { lvl ->
+                FilterChip(
+                    selected = value == lvl,
+                    onClick = { onValueChange(lvl) },
+                    label = {
+                        Text(
+                            text = "$lvl",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (value == lvl) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                )
+            }
+        }
     }
 }
 

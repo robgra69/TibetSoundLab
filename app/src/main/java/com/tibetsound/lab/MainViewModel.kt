@@ -14,7 +14,9 @@ import com.tibetsound.lab.data.local.BowlUsageCategory
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
 import com.tibetsound.lab.domain.comparator.HarmonicComparator
+import com.tibetsound.lab.domain.comparator.HarmonicSetArchetype
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
+import com.tibetsound.lab.domain.comparator.SetCharacteristicLevels
 import com.tibetsound.lab.domain.comparator.PairCompatibilityResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
@@ -1084,13 +1086,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pairComparison.value = HarmonicComparator.comparePair(a, b)
     }
 
-    fun generateHarmonicSet(count: Int, preferredTuning: TuningReference?) {
+    fun generateHarmonicSet(
+        count: Int,
+        preferredTuning: TuningReference?,
+        levels: SetCharacteristicLevels = SetCharacteristicLevels(),
+        archetype: HarmonicSetArchetype? = null
+    ) {
         val bowls = catalogBowls.value
-        if (bowls.size < 3) {
-            _statusMessage.value = "Servono almeno 3 campane in catalogo per progettare un set."
+        if (bowls.size < 2) {
+            _statusMessage.value = "Servono almeno 2 campane in catalogo per progettare un set."
             return
         }
-        _designedSet.value = HarmonicComparator.designHarmonicSet(bowls, count, preferredTuning)
+        _designedSet.value = HarmonicComparator.designHarmonicSet(
+            availableBowls = bowls,
+            desiredCount = count,
+            preferredTuning = preferredTuning,
+            levels = levels,
+            archetype = archetype
+        )
     }
 
     private fun resolveBowlWithLiveScores(bowl: SingingBowlEntity): SingingBowlEntity {
