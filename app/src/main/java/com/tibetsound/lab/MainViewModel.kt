@@ -926,7 +926,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _combinedEvaluation.value = QualityScorer.evaluateCombinedModes(perc, pRep, rim, rRep)
                     }
                 }
-                _statusMessage.value = "Scheda campana "${updatedEntity.name}" (${updatedEntity.catalogCode}) aggiornata."
+                _statusMessage.value = "Scheda campana \"${updatedEntity.name}\" (${updatedEntity.catalogCode}) aggiornata."
             } catch (e: Exception) {
                 _statusMessage.value = "Errore aggiornamento scheda campana: " + e.message
             }
