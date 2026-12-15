@@ -112,7 +112,8 @@ fun CatalogScreen(
     onExportZip: () -> Unit,
     onImportJsonClick: () -> Unit,
     onDeleteBowl: (SingingBowlEntity) -> Unit = {},
-    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> }
+    onRenameBowl: (SingingBowlEntity, String) -> Unit = { _, _ -> },
+    onEditBowl: (SingingBowlEntity) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filterAge by remember { mutableStateOf<BowlAgeCategory?>(null) }
@@ -262,7 +263,7 @@ fun CatalogScreen(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Importa backup", color = AmberLight, style = MaterialTheme.typography.labelSmall)
+                            Text("Importa JSON", color = AmberLight, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -401,8 +402,7 @@ fun CatalogScreen(
                     onReanalyze = { onReanalyzeBowl(bowl) },
                     onPreviewPdf = { onExportPdf(bowl) },
                     onRequestRename = {
-                        bowlPendingRename = bowl
-                        renameDraftText = bowl.name
+                        onEditBowl(bowl)
                     },
                     onRequestDelete = { bowlPendingDelete = bowl }
                 )
@@ -1476,6 +1476,9 @@ fun SaveBowlDialog(
         mutableStateOf(existingBowl?.bowlTypology ?: BowlTypology.THADOBATI)
     }
     var typologyMenuExpanded by remember { mutableStateOf(false) }
+    var alloyMenuExpanded by remember { mutableStateOf(false) }
+    var craftMenuExpanded by remember { mutableStateOf(false) }
+    var categoryMenuExpanded by remember { mutableStateOf(false) }
     var selectedAge by remember(existingBowl) {
         mutableStateOf(existingBowl?.ageCategory ?: BowlAgeCategory.ANTICA)
     }
@@ -1648,6 +1651,137 @@ fun SaveBowlDialog(
                     )
                 }
 
+                Text("Lega Metallica:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { alloyMenuExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(selectedAlloy.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Seleziona lega")
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = alloyMenuExpanded,
+                        onDismissRequest = { alloyMenuExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.75f)
+                    ) {
+                        AlloyType.entries.forEach { al ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = al.label,
+                                        fontWeight = if (al == selectedAlloy) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    selectedAlloy = al
+                                    alloyMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Text("Lavorazione / Manifattura:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { craftMenuExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(selectedCraft.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Seleziona lavorazione")
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = craftMenuExpanded,
+                        onDismissRequest = { craftMenuExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.75f)
+                    ) {
+                        CraftsmanshipType.entries.forEach { cr ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = cr.label,
+                                        fontWeight = if (cr == selectedCraft) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    selectedCraft = cr
+                                    craftMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = origin,
+                        onValueChange = { origin = it },
+                        label = { Text("Origine / Regione") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = era,
+                        onValueChange = { era = it },
+                        label = { Text("Epoca stimata") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Text("Destinazione d'Uso:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { categoryMenuExpanded = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(selectedCategory.label, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Icon(Icons.Default.ArrowDropDown, contentDescription = "Seleziona destinazione")
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = categoryMenuExpanded,
+                        onDismissRequest = { categoryMenuExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.75f)
+                    ) {
+                        BowlUsageCategory.entries.forEach { cat ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = cat.label,
+                                        fontWeight = if (cat == selectedCategory) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    selectedCategory = cat
+                                    categoryMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it },
@@ -1686,7 +1820,7 @@ fun SaveBowlDialog(
                     )
                 }
             ) {
-                Text("Salva in Catalogo")
+                Text(if (existingBowl != null) "Salva Modifiche" else "Salva in Catalogo")
             }
         },
         dismissButton = {
