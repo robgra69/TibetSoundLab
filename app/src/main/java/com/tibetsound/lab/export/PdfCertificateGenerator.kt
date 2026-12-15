@@ -511,7 +511,7 @@ object PdfCertificateGenerator {
             textSize = 6.2f
             textAlign = Paint.Align.CENTER
         }
-        if (photoBmps.isNotEmpty()) {
+        if (photoBmp != null) {
             drawBitmapCenterCrop(canvas, photoBmp, imgRect)
         } else {
             canvas.drawText("FOTO", imgRect.centerX(), imgRect.centerY() - 1f, phPaint)
@@ -1807,7 +1807,7 @@ object PdfCertificateGenerator {
             else -> "FASCIA C"
         }
 
-        if (photoBmp != null) {
+        if (photoBmps.isNotEmpty()) {
             val leftW = contentWidth * 0.55f
             val rightX = margin + leftW + 8f
             val rightW = (pageWidth - margin) - rightX

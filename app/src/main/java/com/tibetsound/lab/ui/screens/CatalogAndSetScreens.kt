@@ -1322,7 +1322,7 @@ fun CompatibilityAndSetScreen(
                         Text(
                             text = "Audio Set:",
                             style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         FilterChip(
                             selected = setPlaybackMode == ExcitationMode.PERCUSSION,
