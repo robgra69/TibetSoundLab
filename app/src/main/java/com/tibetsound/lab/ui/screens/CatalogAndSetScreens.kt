@@ -2751,7 +2751,7 @@ private fun SavedSetsArchiveView(
             onDismissRequest = { setPendingDelete = null },
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = DangerRed) },
             title = { Text("Eliminare il set salvato?", fontWeight = FontWeight.Bold) },
-            text = { Text("Stai per eliminare "${target.name}" (${target.setCode}) dall'archivio dei set.") },
+            text = { Text("Stai per eliminare \"${target.name}\" (${target.setCode}) dall'archivio dei set.") },
             confirmButton = {
                 Button(
                     onClick = {
