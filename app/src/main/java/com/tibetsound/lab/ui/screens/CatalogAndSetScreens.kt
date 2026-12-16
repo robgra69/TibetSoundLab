@@ -3108,7 +3108,7 @@ private fun GroupFloorLayoutDiagram(
                 )
 
                 // Sagome stilizzate dei partecipanti disposti a cerchio interno
-                val personPaint = Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                val personPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     color = android.graphics.Color.parseColor("#80CBC4")
                     alpha = 155
                 }
