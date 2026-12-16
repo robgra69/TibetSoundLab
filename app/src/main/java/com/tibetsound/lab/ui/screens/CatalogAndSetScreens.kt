@@ -548,6 +548,71 @@ fun CatalogScreen(
     }
 }
 
+
+private data class NoteColorSpec(
+    val fillColor: Color,
+    val isSharp: Boolean
+)
+
+private fun resolveNoteColorSpec(bowl: SingingBowlEntity): NoteColorSpec? {
+    val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis ?: return null
+    if (ac.fundamentalHz <= 0.0) return null
+    val rawNote = if (ac.preferredReference == TuningReference.HZ_432) {
+        ac.noteName432
+    } else {
+        ac.noteName440
+    }
+    val upper = rawNote.uppercase(Locale.US)
+    val isSharp = upper.contains("#") || upper.contains("♯")
+    val cleanToken = upper
+        .replace(Regex("""[0-9+\-. cents]+$"""), "")
+        .replace("#", "")
+        .replace("♯", "")
+        .replace("B", "")
+        .trim()
+
+    val baseColor = when {
+        cleanToken.startsWith("DO") || cleanToken == "C" -> Color(0xFFE53935)   // Rosso (DO)
+        cleanToken.startsWith("RE") || cleanToken == "D" -> Color(0xFFFB8C00)   // Arancio (RE)
+        cleanToken.startsWith("MI") || cleanToken == "E" -> Color(0xFFFFEB3B)   // Giallo (MI)
+        cleanToken.startsWith("FA") || cleanToken == "F" -> Color(0xFF66BB6A)   // Verde (FA)
+        cleanToken.startsWith("SOL") || cleanToken == "G" -> Color(0xFFE3F2FD)  // Azzurro chiarissimo / Ghiaccio (SOL)
+        cleanToken.startsWith("LA") || cleanToken == "A" -> Color(0xFF64B5F6)   // Blu (LA)
+        cleanToken.startsWith("SI") || cleanToken == "B" -> Color(0xFFEC407A)   // Magenta / Rosa (SI)
+        else -> return null
+    }
+    return NoteColorSpec(fillColor = baseColor, isSharp = isSharp)
+}
+
+@Composable
+private fun NotePitchCircleBadge(
+    spec: NoteColorSpec?,
+    modifier: Modifier = Modifier
+) {
+    if (spec == null) return
+    Canvas(modifier = modifier.size(15.dp)) {
+        val rOuter = (size.minDimension / 2f) - 1.2.dp.toPx()
+        drawCircle(
+            color = spec.fillColor,
+            radius = rOuter,
+            center = center
+        )
+        drawCircle(
+            color = Color.Black,
+            radius = rOuter,
+            center = center,
+            style = Stroke(width = 1.4.dp.toPx())
+        )
+        if (spec.isSharp) {
+            drawCircle(
+                color = Color.Black,
+                radius = rOuter * 0.36f,
+                center = center
+            )
+        }
+    }
+}
+
 @Composable
 private fun CatalogBowlCard(
     bowl: SingingBowlEntity,
@@ -595,6 +660,7 @@ private fun CatalogBowlCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val noteSpec = remember(bowl) { resolveNoteColorSpec(bowl) }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${bowl.catalogCode}  •  ${bowl.bowlTypology.label} (${bowl.ageCategory.label})",
@@ -602,11 +668,17 @@ private fun CatalogBowlCard(
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = bowl.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = bowl.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        NotePitchCircleBadge(spec = noteSpec)
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -967,6 +1039,10 @@ fun CompatibilityAndSetScreen(
     var manualSetSelectedIds by remember(bowls) { mutableStateOf<List<Long>>(emptyList()) }
     var showArchivePickerForSet by remember { mutableStateOf(false) }
 
+    var sessionContextMode by remember {
+        mutableStateOf(com.tibetsound.lab.domain.comparator.SessionContextMode.PERSONAL_BODY_AND_SPACE)
+    }
+    var groupFloorSessionMode by remember { mutableStateOf(false) }
     var showSaveSetDialog by remember { mutableStateOf(false) }
     var showProtocolDetails by remember { mutableStateOf(true) }
 
@@ -1197,16 +1273,117 @@ fun CompatibilityAndSetScreen(
                     fontWeight = FontWeight.Bold
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Modalità Sessione (Personale vs Collettiva):",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.PERSONAL_BODY_AND_SPACE,
+                        onClick = {
+                            sessionContextMode = com.tibetsound.lab.domain.comparator.SessionContextMode.PERSONAL_BODY_AND_SPACE
+                            groupFloorSessionMode = false
+                            if (selectedArchetype == HarmonicSetArchetype.GROUP_FLOOR_SOUND_BATH) {
+                                selectedArchetype = HarmonicSetArchetype.TRIPLE_PHASE_PROGRESSIVE
+                                characteristicLevels = HarmonicSetArchetype.TRIPLE_PHASE_PROGRESSIVE.defaultLevels
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.SelfImprovement, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = "Personale (Corpo/Spazio)",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE,
+                        onClick = {
+                            sessionContextMode = com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE
+                            groupFloorSessionMode = true
+                            manualSetMode = false
+                            selectedArchetype = HarmonicSetArchetype.GROUP_FLOOR_SOUND_BATH
+                            characteristicLevels = HarmonicSetArchetype.GROUP_FLOOR_SOUND_BATH.defaultLevels
+                            if (targetSetCount < 6) targetSetCount = 7
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.Groups, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = {
+                            Text(
+                                text = "Collettiva (Pavimento)",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                        Color(0xFF13222A)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f)
+                    },
+                    border = BorderStroke(
+                        0.9.dp,
+                        if (sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                            CyanAccent.copy(alpha = 0.55f)
+                        } else {
+                            GoldAccent.copy(alpha = 0.35f)
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = sessionContextMode.label.uppercase(Locale.ITALY),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                                CyanAccent
+                            } else {
+                                AmberLight
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = sessionContextMode.hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFECEFF1)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = !manualSetMode,
                         onClick = { manualSetMode = false },
-                        label = { Text("Composizione Automatica") }
+                        label = { Text("Composizione Automatica", style = MaterialTheme.typography.labelSmall) }
                     )
                     FilterChip(
                         selected = manualSetMode,
                         onClick = { manualSetMode = true },
-                        label = { Text("Selezione Manuale (fino a 9)") }
+                        label = { Text("Selezione Manuale (fino a 9)", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
 
@@ -1672,8 +1849,11 @@ fun CompatibilityAndSetScreen(
                 }
 
                 designedSet?.let { rawSetRes ->
-                    val setRes = remember(rawSetRes) {
-                        HarmonicComparator.ensureProtocolPopulated(rawSetRes)
+                    val setRes = remember(rawSetRes, sessionContextMode) {
+                        HarmonicComparator.ensureProtocolPopulated(
+                            setDesign = rawSetRes,
+                            sessionMode = sessionContextMode
+                        )
                     }
                     HorizontalDivider()
                     Surface(
@@ -1734,9 +1914,18 @@ fun CompatibilityAndSetScreen(
                         }
                     }
 
-                    // SCHEMA GRAFICO POSIZIONAMENTO INTORNO E SUL CORPO
+                    // SCHEMA GRAFICO POSIZIONAMENTO (SESSIONE PERSONALE SU CORPO/SPAZIO O COLLETTIVA SUL PAVIMENTO)
                     if (setRes.bowlRolesAndPlacement.isNotEmpty()) {
-                        BodyAndSpacePlacementDiagram(roles = setRes.bowlRolesAndPlacement)
+                        val isCollectiveFloor =
+                            sessionContextMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE ||
+                                setRes.sessionMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE ||
+                                groupFloorSessionMode ||
+                                setRes.setArchetypeLabel.contains("Gruppo", ignoreCase = true)
+                        if (isCollectiveFloor) {
+                            GroupFloorLayoutDiagram(roles = setRes.bowlRolesAndPlacement)
+                        } else {
+                            BodyAndSpacePlacementDiagram(roles = setRes.bowlRolesAndPlacement)
+                        }
                     }
 
                     // COSTELLAZIONE ARMONICA DEL SET
@@ -2839,6 +3028,191 @@ private fun PlacementCalloutBox(
                 maxLines = 1,
                 softWrap = false
             )
+        }
+    }
+}
+
+
+@Composable
+private fun GroupFloorLayoutDiagram(
+    roles: List<BowlSetRoleInfo>,
+    modifier: Modifier = Modifier
+) {
+    if (roles.isEmpty()) return
+    var selectedIdx by remember(roles) { mutableIntStateOf(0) }
+    val nodeColors = listOf(
+        AmberLight,
+        CyanAccent,
+        CoralAccent,
+        Color(0xFF81C784),
+        Color(0xFFBA68C8),
+        GoldAccent,
+        Color(0xFF4FC3F7),
+        Color(0xFFFFB74D),
+        Color(0xFFA1887F)
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF0E141A))
+            .border(1.dp, CyanAccent.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "DISPOSIZIONE SUL PAVIMENTO PER SESSIONE DI GRUPPO (${roles.size} CAMPANE)",
+            style = MaterialTheme.typography.labelSmall,
+            color = CyanAccent,
+            fontWeight = FontWeight.Bold
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(228.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val outerRx = (size.width * 0.39f).coerceAtMost(155.dp.toPx())
+                val outerRy = (size.height * 0.38f).coerceAtMost(78.dp.toPx())
+
+                // Cerchio perimetrale delle campane sul pavimento
+                drawOval(
+                    color = GoldAccent.copy(alpha = 0.42f),
+                    topLeft = Offset(cx - outerRx, cy - outerRy),
+                    size = Size(outerRx * 2f, outerRy * 2f),
+                    style = Stroke(
+                        width = 1.2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
+                    )
+                )
+
+                // Area centrale tappeto/cuscini del gruppo
+                val groupRx = outerRx * 0.56f
+                val groupRy = outerRy * 0.52f
+                drawOval(
+                    color = CyanAccent.copy(alpha = 0.12f),
+                    topLeft = Offset(cx - groupRx, cy - groupRy),
+                    size = Size(groupRx * 2f, groupRy * 2f)
+                )
+                drawOval(
+                    color = CyanAccent.copy(alpha = 0.45f),
+                    topLeft = Offset(cx - groupRx, cy - groupRy),
+                    size = Size(groupRx * 2f, groupRy * 2f),
+                    style = Stroke(width = 1.dp.toPx())
+                )
+
+                // Sagome stilizzate dei partecipanti disposti a cerchio interno
+                val personPaint = Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.parseColor("#80CBC4")
+                    alpha = 155
+                }
+                val participants = 6
+                for (p in 0 until participants) {
+                    val ang = (-PI / 2.0) + (2.0 * PI * p / participants)
+                    val px = cx + (groupRx * 0.62f * cos(ang)).toFloat()
+                    val py = cy + (groupRy * 0.62f * sin(ang)).toFloat()
+                    drawContext.canvas.nativeCanvas.drawCircle(px, py, 5.5.dp.toPx(), personPaint)
+                }
+
+                val centerTxtPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#ECEFF1")
+                    textSize = 7.5.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                drawContext.canvas.nativeCanvas.drawText("GRUPPO", cx, cy + 2.5.dp.toPx(), centerTxtPaint)
+
+                val numPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#141B22")
+                    textSize = 8.5.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val lblPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.WHITE
+                    textSize = 7.5.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                    isFakeBoldText = true
+                }
+                val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
+
+                roles.forEachIndexed { idx, r ->
+                    val ang = (-PI / 2.0) + (2.0 * PI * idx / roles.size)
+                    val bx = cx + (outerRx * cos(ang)).toFloat()
+                    val by = cy + (outerRy * sin(ang)).toFloat()
+                    val col = nodeColors[idx % nodeColors.size]
+                    val isSel = idx == selectedIdx
+
+                    drawCircle(
+                        color = col.copy(alpha = if (isSel) 0.42f else 0.20f),
+                        radius = if (isSel) 14.dp.toPx() else 11.dp.toPx(),
+                        center = Offset(bx, by)
+                    )
+                    drawCircle(color = col, radius = 8.5.dp.toPx(), center = Offset(bx, by))
+                    drawContext.canvas.nativeCanvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
+
+                    val tag = "${r.bowlCode} ${String.format(Locale.US, "%.0f", r.frequencyHz)}Hz"
+                    val yOff = if (sin(ang) >= 0.0) 16.dp.toPx() else -12.dp.toPx()
+                    drawContext.canvas.nativeCanvas.drawText(tag, bx, by + yOff, lblPaint)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            roles.forEachIndexed { idx, r ->
+                FilterChip(
+                    selected = idx == selectedIdx,
+                    onClick = { selectedIdx = idx },
+                    label = {
+                        Text(
+                            text = "${idx + 1}. ${r.bowlCode} (${String.format(Locale.US, "%.0f", r.frequencyHz)}Hz)",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                )
+            }
+        }
+
+        roles.getOrNull(selectedIdx)?.let { activeRole ->
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = CardDarkBg,
+                border = BorderStroke(0.8.dp, CyanAccent.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${selectedIdx + 1}. ${activeRole.bowlCode} • ${activeRole.bowlName} — ${activeRole.roleTitle}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberLight,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Pavimento: appoggiata su cuscino/anello sul perimetro esterno a ~50 cm dai partecipanti",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Battente: ${activeRole.malletRecommendation}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanAccent
+                    )
+                }
+            }
         }
     }
 }

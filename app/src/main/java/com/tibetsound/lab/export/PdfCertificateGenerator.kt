@@ -80,6 +80,39 @@ object PdfCertificateGenerator {
         }
     }
 
+    private fun drawNotePitchCircle(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        rawNote: String
+    ) {
+        val upper = rawNote.uppercase(Locale.US)
+        val isSharp = upper.contains("#") || upper.contains("♯")
+        val cleanToken = upper
+            .replace(Regex("""[0-9+\-. cents]+$"""), "")
+            .replace("#", "").replace("♯", "").replace("B", "").trim()
+        val fillCol: Int = when {
+            cleanToken.startsWith("DO") || cleanToken == "C" -> Color.rgb(229, 57, 53)
+            cleanToken.startsWith("RE") || cleanToken == "D" -> Color.rgb(251, 140, 0)
+            cleanToken.startsWith("MI") || cleanToken == "E" -> Color.rgb(255, 235, 59)
+            cleanToken.startsWith("FA") || cleanToken == "F" -> Color.rgb(102, 187, 106)
+            cleanToken.startsWith("SOL") || cleanToken == "G" -> Color.rgb(227, 242, 253)
+            cleanToken.startsWith("LA") || cleanToken == "A" -> Color.rgb(100, 181, 246)
+            cleanToken.startsWith("SI") || cleanToken == "B" -> Color.rgb(236, 64, 122)
+            else -> return
+        }
+        canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fillCol })
+        canvas.drawCircle(cx, cy, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            strokeWidth = maxOf(0.85f, radius * 0.24f)
+            style = Paint.Style.STROKE
+        })
+        if (isSharp) {
+            canvas.drawCircle(cx, cy, radius * 0.36f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+        }
+    }
+
     private fun resolveBioacoustic(bowl: SingingBowlEntity, primaryAc: AcousticAnalysisResult?): BioacousticProfile {
         val rep = bowl.qualityReport
         val existing = rep.bioacousticProfile
@@ -3046,6 +3079,125 @@ object PdfCertificateGenerator {
         canvas.drawText("Nello Spazio Sonoro (Intorno)", legLeft + 16f, legTop + 19.3f, pLeg)
     }
 
+    private fun drawGroupFloorPlacementDiagram(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        roles: List<BowlSetRoleInfo>
+    ) {
+        val boxRect = RectF(left, top, left + width, top + height)
+        canvas.drawRoundRect(boxRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorObsidian })
+        canvas.drawRoundRect(boxRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTeal
+            strokeWidth = 1.1f
+            style = Paint.Style.STROKE
+        })
+
+        val pHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(77, 208, 225)
+            textSize = 7.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            "DISPOSIZIONE SUL PAVIMENTO • SESSIONE COLLETTIVA (${roles.size} CAMPANE)",
+            left + width / 2f,
+            top + 13f,
+            pHead
+        )
+
+        val cx = left + width * 0.50f
+        val cy = top + height * 0.52f
+        val outerRx = minOf(width * 0.34f, 155f)
+        val outerRy = minOf(height * 0.35f, 68f)
+
+        canvas.drawOval(
+            RectF(cx - outerRx, cy - outerRy, cx + outerRx, cy + outerRy),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(125, 212, 175, 55)
+                strokeWidth = 1.0f
+                style = Paint.Style.STROKE
+                pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
+            }
+        )
+
+        val grpRx = outerRx * 0.56f
+        val grpRy = outerRy * 0.52f
+        canvas.drawOval(
+            RectF(cx - grpRx, cy - grpRy, cx + grpRx, cy + grpRy),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(32, 77, 208, 225) }
+        )
+        canvas.drawOval(
+            RectF(cx - grpRx, cy - grpRy, cx + grpRx, cy + grpRy),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, 77, 208, 225)
+                strokeWidth = 0.85f
+                style = Paint.Style.STROKE
+            }
+        )
+
+        val pGrp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 6.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("AREA GRUPPO", cx, cy + 2f, pGrp)
+
+        val bowlColors = listOf(
+            Color.rgb(255, 213, 79),
+            Color.rgb(77, 208, 225),
+            Color.rgb(255, 138, 101),
+            Color.rgb(129, 199, 132),
+            Color.rgb(186, 104, 200),
+            Color.rgb(212, 175, 55),
+            Color.rgb(79, 195, 247),
+            Color.rgb(255, 183, 77),
+            Color.rgb(161, 136, 127)
+        )
+
+        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 6.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 5.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
+
+        roles.forEachIndexed { idx, r ->
+            val ang = (-PI / 2.0) + (2.0 * PI * idx / roles.size)
+            val bx = cx + (outerRx * cos(ang)).toFloat()
+            val by = cy + (outerRy * sin(ang)).toFloat()
+            val col = bowlColors[idx % bowlColors.size]
+
+            canvas.drawCircle(bx, by, 7.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+            canvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
+
+            val yOff = if (sin(ang) >= 0.0) 13.5f else -9.5f
+            canvas.drawText("${r.bowlCode} (${fmt0(r.frequencyHz)}Hz)", bx, by + yOff, tagPaint)
+        }
+
+        val pFoot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(195, 208, 218)
+            textSize = 5.5f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            "Campane disposte sul pavimento su cuscino/anello isolante lungo il cerchio esterno (50–80 cm dal gruppo)",
+            left + width / 2f,
+            top + height - 6f,
+            pFoot
+        )
+    }
+
     /**
      * 2A. PROTOCOLLO TERAPEUTICO & ESECUTIVO DA SET SALVATO IN ARCHIVIO
      */
@@ -3311,14 +3463,29 @@ object PdfCertificateGenerator {
         curY += 9f
 
         if (enriched.bowlRolesAndPlacement.isNotEmpty()) {
-            drawSetBodyPlacementDiagram(
-                canvas = canvas,
-                left = margin,
-                top = curY,
-                width = contentWidth,
-                height = diagH,
-                roles = enriched.bowlRolesAndPlacement
-            )
+            val isPdfCollectiveFloor =
+                enriched.sessionMode == com.tibetsound.lab.domain.comparator.SessionContextMode.COLLECTIVE_FLOOR_RESONANCE ||
+                    enriched.setArchetypeLabel.contains("Gruppo", ignoreCase = true) ||
+                    enriched.setArchetypeLabel.contains("Collettiv", ignoreCase = true)
+            if (isPdfCollectiveFloor) {
+                drawGroupFloorPlacementDiagram(
+                    canvas = canvas,
+                    left = margin,
+                    top = curY,
+                    width = contentWidth,
+                    height = diagH,
+                    roles = enriched.bowlRolesAndPlacement
+                )
+            } else {
+                drawSetBodyPlacementDiagram(
+                    canvas = canvas,
+                    left = margin,
+                    top = curY,
+                    width = contentWidth,
+                    height = diagH,
+                    roles = enriched.bowlRolesAndPlacement
+                )
+            }
             curY += diagH + 8f
         }
 
@@ -3372,7 +3539,21 @@ object PdfCertificateGenerator {
             canvas.drawRect(margin, curY, pageWidth - margin, curY + rH, paintBorder)
 
             var cx = margin + 5f
-            canvas.drawText(truncate("${idx + 1}. ${bowl.catalogCode} • ${bowl.name}", colWidths[0] - 8f, paintValueBold), cx, curY + 11f, paintValueBold)
+            val rawNote = ac?.let {
+                if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+            }.orEmpty()
+            val titleStr = truncate("${idx + 1}. ${bowl.catalogCode} • ${bowl.name}", colWidths[0] - 18f, paintValueBold)
+            canvas.drawText(titleStr, cx, curY + 11f, paintValueBold)
+            if (rawNote.isNotBlank()) {
+                val nCx = (cx + paintValueBold.measureText(titleStr) + 6.0f).coerceAtMost(margin + colWidths[0] - 6.0f)
+                drawNotePitchCircle(
+                    canvas = canvas,
+                    cx = nCx,
+                    cy = curY + 8.5f,
+                    radius = 3.6f,
+                    rawNote = rawNote
+                )
+            }
             canvas.drawText(truncate("${bowl.bowlTypology.label} • Ø ${fmt0(bowl.diameterMm)}mm", colWidths[0] - 8f, paintLabel), cx, curY + 21f, paintLabel)
             cx += colWidths[0]
 
@@ -3668,7 +3849,22 @@ object PdfCertificateGenerator {
             canvas.drawText(truncate(bowl.catalogCode, columns[0].width - 4f, paintCellBold), cx, textY, paintCellBold)
             cx += columns[0].width
 
-            canvas.drawText(truncate(bowl.name, columns[1].width - 4f, paintCellBold), cx, textY, paintCellBold)
+            val catNoteRaw = ac?.let {
+                if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+            }.orEmpty()
+            val catNameTrunc = truncate(bowl.name, columns[1].width - 17f, paintCellBold)
+            canvas.drawText(catNameTrunc, cx, textY, paintCellBold)
+            if (catNoteRaw.isNotBlank()) {
+                val badgeX = (cx + paintCellBold.measureText(catNameTrunc) + 6.5f)
+                    .coerceAtMost(cx + columns[1].width - 6.5f)
+                drawNotePitchCircle(
+                    canvas = canvas,
+                    cx = badgeX,
+                    cy = textY - 2.6f,
+                    radius = 4.2f,
+                    rawNote = catNoteRaw
+                )
+            }
             cx += columns[1].width
 
             canvas.drawText(truncate(bowl.bowlTypology.label, columns[2].width - 4f, paintCellRegular), cx, textY, paintCellRegular)

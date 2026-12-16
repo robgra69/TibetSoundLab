@@ -45,6 +45,19 @@ data class SetCharacteristicLevels(
         "Detox $mentalDetoxLevel • Relax $relaxationLevel • Ipnotico $hypnoticJourneyLevel | Somatico $somaticBodyLevel • Armonia $pureHarmonyLevel • Sustain $sustainEnvelopeLevel"
 }
 
+enum class SessionContextMode(val label: String, val shortLabel: String, val hint: String) {
+    PERSONAL_BODY_AND_SPACE(
+        label = "Sessione Personale (Sul Corpo & Spazio)",
+        shortLabel = "Personale (Corpo/Spazio)",
+        hint = "Campane selezionate per appoggio diretto sul corpo (laddove indicato) e semicerchio/spazio sonoro ravvicinato."
+    ),
+    COLLECTIVE_FLOOR_RESONANCE(
+        label = "Sessione Collettiva (Sul Pavimento)",
+        shortLabel = "Collettiva (Pavimento)",
+        hint = "Campane posizionate sul pavimento su cuscini o anelli isolanti in cerchio/perimetro per massimizzare la risonanza ambientale del gruppo."
+    )
+}
+
 enum class HarmonicSetArchetype(
     val label: String,
     val shortLabel: String,
@@ -128,6 +141,13 @@ enum class HarmonicSetArchetype(
         description = "Fonde campane luminose ad alta penetrazione con campane calde consonanti; ideale per sessioni di gruppo rigeneranti.",
         defaultLevels = SetCharacteristicLevels(3, 3, 0, 1, 3, 2),
         suggestedDurationMin = 45
+    ),
+    GROUP_FLOOR_SOUND_BATH(
+        label = "Sessione di Gruppo sul Pavimento (Cerchio & Spazio)",
+        shortLabel = "Gruppo Pavimento",
+        description = "Set armonico e suggestivo per gruppi sdraiati o seduti: campane disposte sul pavimento a cerchio/perimetro con risonanza ambientale avvolgente.",
+        defaultLevels = SetCharacteristicLevels(2, 3, 2, 1, 3, 3),
+        suggestedDurationMin = 50
     ),
     CUSTOM(
         label = "Combinazione Personalizzata (6 Livelli)",
@@ -214,6 +234,7 @@ data class HarmonicSetDesignResult(
     val compatibilityVerdictLabel: String = "",
     val appliedLevels: SetCharacteristicLevels = SetCharacteristicLevels(),
     val setArchetypeLabel: String = "",
+    val sessionMode: SessionContextMode = SessionContextMode.PERSONAL_BODY_AND_SPACE,
     val functionAndEffectsItalian: String = "",
     val therapeuticBenefitsItalian: String = "",
     val playingTechniqueGuideItalian: String = "",
@@ -639,7 +660,8 @@ object HarmonicComparator {
         matrix: CompatibilityMatrixReport,
         levels: SetCharacteristicLevels,
         archetype: HarmonicSetArchetype?,
-        sessionDurationMin: Int = archetype?.suggestedDurationMin ?: 45
+        sessionDurationMin: Int = archetype?.suggestedDurationMin ?: 45,
+        sessionMode: SessionContextMode = SessionContextMode.PERSONAL_BODY_AND_SPACE
     ): ProtocolTextsBundle {
         val freqs = matrix.frequenciesHz
         val minF = freqs.minOrNull() ?: 120.0
@@ -651,6 +673,11 @@ object HarmonicComparator {
             ?: "Set Armonico Combinato (${levels.extendedSummaryBadge()})"
 
         val functionAndEffects = buildString {
+            if (sessionMode == SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                append("[Sessione Collettiva — Risonanza da Pavimento] ")
+            } else {
+                append("[Sessione Personale — Corpo & Spazio Sonoro] ")
+            }
             append("Il set \"$archName\" opera su un'estensione frequenziale compresa tra ${String.format(Locale.US, "%.1f", minF)} Hz e ${String.format(Locale.US, "%.1f", maxF)} Hz ")
             append("con un indice di consonanza inter-campana di ${String.format(Locale.US, "%.1f", matrix.averageConsonanceScore)}/100. ")
             if (binauralPairs.isNotEmpty()) {
@@ -667,7 +694,10 @@ object HarmonicComparator {
                 append("Le componenti gravi ad alta massa meccanica trasmettono micro-vibrazioni meccaniche ai tessuti e ai liquidi corporei, stimolando il nervo vago e la risposta parasimpatica. ")
             }
             if (levels.mentalDetoxLevel >= 2) {
-                append("I sovratoni cristallini puri ad elevato rapporto armonico/rumore (HNR) interrompono i circuiti del rimuginio cognitivo, creando uno spazio mentale limpido e silenzioso.")
+                append("I sovratoni cristallini puri ad elevato rapporto armonico/rumore (HNR) interrompono i circuiti del rimuginio cognitivo, creando uno spazio mentale limpido e silenzioso. ")
+            }
+            if (archetype == HarmonicSetArchetype.GROUP_FLOOR_SOUND_BATH) {
+                append("Progettato per sessioni di gruppo sul pavimento: la disposizione perimetrale/circolare crea un campo acustico uniforme e suggestivo per tutti i partecipanti.")
             }
         }
 
@@ -695,9 +725,17 @@ object HarmonicComparator {
         }
 
         val playingGuide = buildString {
+            if (sessionMode == SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                append("0. Assetto Collettivo sul Pavimento: appoggiare ogni campana su anello o cuscino morbido a pavimento a 50–80 cm dall'area dei partecipanti, distanziando le campane tra loro di almeno 35–50 cm per evitare interferenze meccaniche sul piano d'appoggio e favorire la libera propagazione ondulatoria nella stanza.\n")
+            } else {
+                append("0. Assetto Personale (Corpo & Spazio): disporre la persona in posizione supina o seduta comoda; collocare sul corpo solo le campane con indicazione di appoggio diretto (verificando stabilità e comfort) e disporre le altre intorno nello spazio sonoro.\n")
+            }
             append("1. Scelta dei Battenti (Mallets): utilizzare un battente grande in feltro morbido per le campane gravi (< 190 Hz) in modo da estrarre la fondamentale F0 calda senza spigoli metallici; impiegare feltro medio o legno rivestito per le campane intermedie e acute per far emergere la brillantezza di F1/F2.\n")
             append("2. Modalità A (Percussione) vs Modalità B (Sfregamento): iniziare ogni fase con tocchi percussivi spaziati lasciando decadere almeno il 60% del tempo T20 prima del colpo successivo. Introdurre lo sfregamento continuo (Modalità B) con rotazione lenta e pressione costante sul bordo esterno per creare un tappeto armonico continuo e modulare il Wha-Wha.\n")
             append("3. Gestione delle Coppie Binaurali e Accordi: quando due campane distano meno di 7 Hz, percuoterle a distanza di 1,5 secondi l'una dall'altra per innescare la pulsazione binaurale; evitare invece di percuotere simultaneamente campane con intervalli dissonanti stretti, preferendo l'alternanza temporale.")
+            if (archetype == HarmonicSetArchetype.GROUP_FLOOR_SOUND_BATH) {
+                append("\n4. Disposizione sul Pavimento per Gruppo: appoggiare ogni campana su apposito cuscino/anello isolante sul pavimento (legno, tappeto o stuoia) a 40–70 cm dai partecipanti disposti a cerchio o righe parallele, lasciando libera la circolazione dell'operatore.")
+            }
         }
 
         // Assegna zone corporee e spaziali univoche e bilanciate per lo schema grafico
@@ -766,13 +804,23 @@ object HarmonicComparator {
                 else -> "Battente piccolo/medio compatto per attacco nitido e armonici"
             }
 
+            val finalRole = if (sessionMode == SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                "$role • Postazione Pavimento #${idx + 1}"
+            } else {
+                role
+            }
+            val finalPlacement = if (sessionMode == SessionContextMode.COLLECTIVE_FLOOR_RESONANCE) {
+                "Sul pavimento (cuscino/anello isolante, perimetro gruppo #${idx + 1} • rif.: $placement)"
+            } else {
+                placement
+            }
             BowlSetRoleInfo(
                 bowlCode = b.catalogCode,
                 bowlName = b.name,
                 frequencyHz = f0,
                 noteName = note,
-                roleTitle = role,
-                bodyOrSpacePlacement = placement,
+                roleTitle = finalRole,
+                bodyOrSpacePlacement = finalPlacement,
                 malletRecommendation = mallet,
                 placementZone = zone
             )
@@ -851,30 +899,37 @@ object HarmonicComparator {
 
     fun ensureProtocolPopulated(
         setDesign: HarmonicSetDesignResult,
-        sessionDurationMin: Int = 45
+        sessionDurationMin: Int = 45,
+        sessionMode: SessionContextMode = setDesign.sessionMode
     ): HarmonicSetDesignResult {
         val sorted = setDesign.selectedBowls.sortedBy {
             (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
         }
         if (sorted.isEmpty()) return setDesign
+        val effectiveMode = if (
+            sessionMode == SessionContextMode.PERSONAL_BODY_AND_SPACE &&
+            setDesign.setArchetypeLabel.contains("Gruppo", ignoreCase = true)
+        ) {
+            SessionContextMode.COLLECTIVE_FLOOR_RESONANCE
+        } else {
+            sessionMode
+        }
         val bundle = buildTherapeuticProtocolDetails(
             sortedBowls = sorted,
             matrix = setDesign.matrix,
             levels = setDesign.appliedLevels,
             archetype = HarmonicSetArchetype.entries.firstOrNull { it.label == setDesign.setArchetypeLabel },
-            sessionDurationMin = sessionDurationMin
+            sessionDurationMin = sessionDurationMin,
+            sessionMode = effectiveMode
         )
         return setDesign.copy(
             selectedBowls = sorted,
-            functionAndEffectsItalian = setDesign.functionAndEffectsItalian.ifBlank { bundle.functionAndEffects },
-            therapeuticBenefitsItalian = setDesign.therapeuticBenefitsItalian.ifBlank { bundle.therapeuticBenefits },
-            playingTechniqueGuideItalian = setDesign.playingTechniqueGuideItalian.ifBlank { bundle.playingGuide },
+            sessionMode = effectiveMode,
+            functionAndEffectsItalian = bundle.functionAndEffects,
+            therapeuticBenefitsItalian = bundle.therapeuticBenefits,
+            playingTechniqueGuideItalian = bundle.playingGuide,
             executionTimelineSteps = bundle.executionSteps,
-            bowlRolesAndPlacement = if (setDesign.bowlRolesAndPlacement.size == sorted.size) {
-                setDesign.bowlRolesAndPlacement
-            } else {
-                bundle.bowlRoles
-            }
+            bowlRolesAndPlacement = bundle.bowlRoles
         )
     }
 
