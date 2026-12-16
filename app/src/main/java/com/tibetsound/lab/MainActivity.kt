@@ -57,7 +57,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tibetsound.lab.data.local.SavedHarmonicSetEntity
 import com.tibetsound.lab.data.local.SingingBowlEntity
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.dsp.ExcitationMode
 import com.tibetsound.lab.export.PdfCertificateGenerator
 import com.tibetsound.lab.ui.components.PdfPreviewDialog
@@ -290,6 +292,62 @@ private fun printCatalogDirectly(
     }
 }
 
+private fun printHarmonicSetDirectly(
+    scope: CoroutineScope,
+    context: Context,
+    vm: MainViewModel,
+    setDesign: HarmonicSetDesignResult
+) {
+    scope.launch(Dispatchers.IO) {
+        try {
+            val app = context.applicationContext as Application
+            val exportDir = File(app.filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Protocollo_Set_${setDesign.targetCount}Campane.pdf")
+            PdfCertificateGenerator.generateHarmonicSetCertificate(setDesign = setDesign, outputPdfFile = pdfFile)
+            withContext(Dispatchers.Main) {
+                launchPdfPrintJob(
+                    context = context,
+                    pdfFile = pdfFile,
+                    documentName = "Protocollo Set Armonico (${setDesign.targetCount} campane)",
+                    onError = { vm.reportErrorMessage(it) }
+                )
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                vm.reportErrorMessage("Errore stampa protocollo set: " + e.message)
+            }
+        }
+    }
+}
+
+private fun printSavedSetDirectly(
+    scope: CoroutineScope,
+    context: Context,
+    vm: MainViewModel,
+    savedSet: SavedHarmonicSetEntity
+) {
+    scope.launch(Dispatchers.IO) {
+        try {
+            val app = context.applicationContext as Application
+            val exportDir = File(app.filesDir, "exports").apply { mkdirs() }
+            val pdfFile = File(exportDir, "Protocollo_Set_${savedSet.setCode}.pdf")
+            PdfCertificateGenerator.generateSavedSetProtocolPdf(savedSet = savedSet, outputPdfFile = pdfFile)
+            withContext(Dispatchers.Main) {
+                launchPdfPrintJob(
+                    context = context,
+                    pdfFile = pdfFile,
+                    documentName = "Protocollo Set ${savedSet.setCode} — ${savedSet.name}",
+                    onError = { vm.reportErrorMessage(it) }
+                )
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                vm.reportErrorMessage("Errore stampa set salvato: " + e.message)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TibetSoundRootApp(
     vm: MainViewModel = viewModel()
@@ -299,6 +357,7 @@ private fun TibetSoundRootApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val bowls by vm.catalogBowls.collectAsState()
+    val savedSets by vm.savedSets.collectAsState()
     val matrix by vm.fullCompatibilityMatrix.collectAsState()
     val selectedMode by vm.selectedExcitationMode.collectAsState()
     val preferredTuning by vm.preferredTuning.collectAsState()
@@ -322,6 +381,8 @@ private fun TibetSoundRootApp(
     val selectedBowl by vm.selectedBowlForReport.collectAsState()
     val pairComparison by vm.pairComparison.collectAsState()
     val designedSet by vm.designedSet.collectAsState()
+    val loadedSavedSet by vm.loadedSavedSet.collectAsState()
+    val isDesigningSet by vm.isDesigningSet.collectAsState()
     val previewPdfState by vm.previewPdfState.collectAsState()
     val previewPhotoAvailable by vm.previewPhotoAvailable.collectAsState()
     val includeCertificatePhoto by vm.includeCertificatePhoto.collectAsState()
@@ -565,20 +626,35 @@ private fun TibetSoundRootApp(
                 AppTab.SETS -> {
                     CompatibilityAndSetScreen(
                         bowls = bowls,
+                        savedSets = savedSets,
+                        loadedSavedSet = loadedSavedSet,
                         matrix = matrix,
                         pairResult = pairComparison,
                         designedSet = designedSet,
+                        isDesigningSet = isDesigningSet,
                         onComparePair = { a, b -> vm.compareTwoBowls(a, b) },
-                        onDesignSet = { count, tuning, levels, archetype -> vm.generateHarmonicSet(count, tuning, levels, archetype) },
+                        onDesignSet = { count, tuning, levels, archetype, pinnedIds, excludedIds ->
+                            vm.generateHarmonicSet(count, tuning, levels, archetype, pinnedIds, excludedIds)
+                        },
                         onEvaluateCustomSet = { list, tuning -> vm.evaluateCustomHarmonicSet(list, tuning) },
+                        onSaveSetToArchive = { setDesign, customName, customNotes, durationMin, overwriteSet, onSuccess ->
+                            vm.saveSetToArchive(setDesign, customName, customNotes, durationMin, overwriteSet, onSuccess)
+                        },
+                        onDeleteSavedSet = { s -> vm.deleteSavedSetFromArchive(s) },
+                        onLoadSavedSet = { s -> vm.loadSavedSetIntoComposer(s) },
+                        onPreviewSavedSetPdf = { s -> vm.previewSavedSetPdf(s) },
+                        onPrintSavedSetPdf = { s -> printSavedSetDirectly(scope, context, vm, s) },
                         onExportSetPdf = { setDesign -> vm.previewHarmonicSetPdf(setDesign) },
+                        onPrintSetPdf = { setDesign -> printHarmonicSetDirectly(scope, context, vm, setDesign) },
                         onExportMatrixCsv = { mat -> vm.shareMatrixCsv(mat) },
                         onExportSetJson = { setDesign -> vm.shareDesignedSetJson(setDesign) },
                         activePlayingWavPath = activePlayingWavPath,
                         isPlayingSetSequence = isPlayingSetSequence,
                         playingSetBowlId = playingSetBowlId,
                         onTogglePlayWav = { path -> vm.togglePlayWav(path) },
-                        onTogglePlaySet = { list, mode -> vm.togglePlayHarmonicSet(list, mode) }
+                        onTogglePlaySet = { list, mode, descending, overlap ->
+                            vm.togglePlayHarmonicSet(list, mode, descending, overlap)
+                        }
                     )
                 }
 

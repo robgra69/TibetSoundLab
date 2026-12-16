@@ -11,6 +11,7 @@ import androidx.lifecycle.viewModelScope
 import com.tibetsound.lab.data.local.BowlAgeCategory
 import com.tibetsound.lab.data.local.BowlTypology
 import com.tibetsound.lab.data.local.BowlUsageCategory
+import com.tibetsound.lab.data.local.SavedHarmonicSetEntity
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
 import com.tibetsound.lab.domain.comparator.HarmonicComparator
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -53,13 +55,24 @@ import java.util.Locale
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dao = (application as TibetSoundApp).database.bowlDao()
+    private val savedSetDao = (application as TibetSoundApp).database.savedSetDao()
     val analyzer = AudioAnalyzerEngine()
 
     val catalogBowls: StateFlow<List<SingingBowlEntity>> = dao.observeAllBowls()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val savedSets: StateFlow<List<SavedHarmonicSetEntity>> = savedSetDao.observeAllSavedSets()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val fullCompatibilityMatrix: StateFlow<CompatibilityMatrixReport?> = catalogBowls
-        .map { list -> if (list.size >= 2) HarmonicComparator.buildCompatibilityMatrix(list) else null }
+        .map { list ->
+            if (list.size in 2..90) {
+                HarmonicComparator.buildCompatibilityMatrix(list)
+            } else {
+                null
+            }
+        }
+        .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _selectedExcitationMode = MutableStateFlow(ExcitationMode.PERCUSSION)
@@ -131,6 +144,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _designedSet = MutableStateFlow<HarmonicSetDesignResult?>(null)
     val designedSet: StateFlow<HarmonicSetDesignResult?> = _designedSet
 
+    private val _loadedSavedSet = MutableStateFlow<SavedHarmonicSetEntity?>(null)
+    val loadedSavedSet: StateFlow<SavedHarmonicSetEntity?> = _loadedSavedSet
+
+    private val _isDesigningSet = MutableStateFlow(false)
+    val isDesigningSet: StateFlow<Boolean> = _isDesigningSet
+
     private val _previewPdfState = MutableStateFlow<Pair<File, String>?>(null)
     val previewPdfState: StateFlow<Pair<File, String>?> = _previewPdfState
 
@@ -162,6 +181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoStopWatchJob: Job? = null
     private var audioPlaybackJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
+    private var secondaryMediaPlayer: MediaPlayer? = null
     private var stoppedByAutoThreshold = false
     private var lastSessionDurationSec: Double = 30.0
 
@@ -779,6 +799,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val restoredAudioByName = mutableMapOf<String, String>()
                 val restoredPhotosByName = mutableMapOf<String, String>()
                 var jsonContent: String? = null
+                var savedSetsJsonContent: String? = null
 
                 if (isZip) {
                     ZipInputStream(rawBytes.inputStream()).use { zis ->
@@ -788,6 +809,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 val entryName = entry.name
                                 val baseName = File(entryName).name
                                 when {
+                                    baseName.equals("saved_sets_backup.json", ignoreCase = true) -> {
+                                        savedSetsJsonContent = zis.readBytes().toString(Charsets.UTF_8)
+                                    }
                                     entryName.endsWith(".json", ignoreCase = true) -> {
                                         jsonContent = zis.readBytes().toString(Charsets.UTF_8)
                                     }
@@ -849,8 +873,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     dao.insertOrUpdate(sanitized)
                     restoredCount++
                 }
+                var restoredSetsCount = 0
+                if (!savedSetsJsonContent.isNullOrBlank()) {
+                    val importedSets = runCatching {
+                        CsvJsonExporter.parseSavedSetsBackupJson(savedSetsJsonContent!!)
+                    }.getOrDefault(emptyList())
+                    if (importedSets.isNotEmpty()) {
+                        val updatedCatalogByCode = dao.getAllBowlsSnapshot()
+                            .associateBy { it.catalogCode.trim().uppercase(Locale.US) }
+                        val existingSetsByCode = savedSetDao.getAllSavedSetsSnapshot()
+                            .associateBy { it.setCode.trim().uppercase(Locale.US) }
+                        for (sItem in importedSets) {
+                            val existingSet = existingSetsByCode[sItem.setCode.trim().uppercase(Locale.US)]
+                            val remappedBowls = sItem.designResult.selectedBowls.map { sb ->
+                                updatedCatalogByCode[sb.catalogCode.trim().uppercase(Locale.US)] ?: sb
+                            }
+                            val sanitizedSet = sItem.copy(
+                                id = existingSet?.id ?: 0L,
+                                bowlIds = remappedBowls.map { it.id },
+                                designResult = sItem.designResult.copy(selectedBowls = remappedBowls)
+                            )
+                            savedSetDao.insertOrUpdateSet(sanitizedSet)
+                            restoredSetsCount++
+                        }
+                    }
+                }
+
                 _statusMessage.value = if (isZip) {
-                    "Ripristinate $restoredCount campane dal backup ZIP (${restoredAudioByName.size} audio, ${restoredPhotosByName.size} foto)."
+                    "Ripristinate $restoredCount campane e $restoredSetsCount set dal backup ZIP (${restoredAudioByName.size} audio, ${restoredPhotosByName.size} foto)."
                 } else {
                     "Importate $restoredCount campane dal backup JSON."
                 }
@@ -1111,7 +1161,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _statusMessage.value = "Seleziona almeno 2 campane (fino a 9) per valutare l'abbinamento."
             return
         }
-        _designedSet.value = HarmonicComparator.evaluateCustomSet(selectedBowls.take(9), preferredTuning)
+        viewModelScope.launch(Dispatchers.Default) {
+            _isDesigningSet.value = true
+            try {
+                _designedSet.value = HarmonicComparator.evaluateCustomSet(selectedBowls.take(9), preferredTuning)
+            } finally {
+                _isDesigningSet.value = false
+            }
+        }
     }
 
     fun compareTwoBowls(a: SingingBowlEntity, b: SingingBowlEntity) {
@@ -1122,20 +1179,150 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         count: Int,
         preferredTuning: TuningReference?,
         levels: SetCharacteristicLevels = SetCharacteristicLevels(),
-        archetype: HarmonicSetArchetype? = null
+        archetype: HarmonicSetArchetype? = null,
+        pinnedBowlIds: Set<Long> = emptySet(),
+        excludedBowlIds: Set<Long> = emptySet()
     ) {
         val bowls = catalogBowls.value
         if (bowls.size < 2) {
             _statusMessage.value = "Servono almeno 2 campane in catalogo per progettare un set."
             return
         }
-        _designedSet.value = HarmonicComparator.designHarmonicSet(
-            availableBowls = bowls,
-            desiredCount = count,
-            preferredTuning = preferredTuning,
-            levels = levels,
-            archetype = archetype
+        viewModelScope.launch(Dispatchers.Default) {
+            _isDesigningSet.value = true
+            try {
+                val res = HarmonicComparator.designHarmonicSet(
+                    availableBowls = bowls,
+                    desiredCount = count,
+                    preferredTuning = preferredTuning,
+                    levels = levels,
+                    archetype = archetype,
+                    pinnedBowlIds = pinnedBowlIds,
+                    excludedBowlIds = excludedBowlIds
+                )
+                if (res == null) {
+                    _statusMessage.value = "Troppi strumenti esclusi: servono almeno 2 campane disponibili."
+                } else {
+                    _designedSet.value = res
+                }
+            } finally {
+                _isDesigningSet.value = false
+            }
+        }
+    }
+
+    private fun generateNextUniqueSetCode(allSets: List<SavedHarmonicSetEntity>): String {
+        val existingCodes = allSets.map { it.setCode.trim().uppercase(Locale.US) }.toSet()
+        val maxNum = allSets.mapNotNull { s ->
+            Regex("""(\d+)$""").find(s.setCode.trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }.maxOrNull() ?: 0
+        var nextNum = maxNum + 1
+        var candidate = String.format(Locale.US, "SET-2026-%03d", nextNum)
+        while (candidate.uppercase(Locale.US) in existingCodes) {
+            nextNum++
+            candidate = String.format(Locale.US, "SET-2026-%03d", nextNum)
+        }
+        return candidate
+    }
+
+    fun saveSetToArchive(
+        setDesign: HarmonicSetDesignResult,
+        customName: String,
+        customNotes: String,
+        sessionDurationMinutes: Int,
+        overwriteExistingSet: SavedHarmonicSetEntity? = null,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val existingSets = savedSetDao.getAllSavedSetsSnapshot()
+                val setCode = overwriteExistingSet?.setCode ?: generateNextUniqueSetCode(existingSets)
+                val finalName = customName.trim().ifBlank {
+                    setDesign.setCharacterName.ifBlank { "Set Armonico (${setDesign.selectedBowls.size} campane)" }
+                }
+                val enriched = HarmonicComparator.ensureProtocolPopulated(setDesign, sessionDurationMinutes)
+                val sortedBowls = enriched.selectedBowls
+                val entity = SavedHarmonicSetEntity(
+                    id = overwriteExistingSet?.id ?: 0L,
+                    setCode = setCode,
+                    name = finalName,
+                    createdAtTimestamp = System.currentTimeMillis(),
+                    archetypeLabel = enriched.setArchetypeLabel,
+                    setCharacterName = enriched.setCharacterName,
+                    compatibilityVerdictLabel = enriched.compatibilityVerdictLabel,
+                    overallSetHarmonyScore = enriched.overallSetHarmonyScore,
+                    averagePairConsonance = enriched.averagePairConsonance,
+                    tuningPreference = enriched.tuningPreference,
+                    bowlIds = sortedBowls.map { it.id },
+                    bowlCodes = sortedBowls.map { it.catalogCode },
+                    designResult = enriched,
+                    customFunctionNotes = customNotes.trim(),
+                    sessionDurationMinutes = sessionDurationMinutes.coerceIn(15, 120)
+                )
+                val insertedId = savedSetDao.insertOrUpdateSet(entity)
+                _loadedSavedSet.value = entity.copy(id = if (insertedId > 0L) insertedId else entity.id)
+                withContext(Dispatchers.Main) { onSuccess() }
+                _statusMessage.value = if (overwriteExistingSet != null) {
+                    "Set \"$finalName\" ($setCode) aggiornato nell'archivio."
+                } else {
+                    "Set \"$finalName\" salvato nell'archivio set ($setCode)."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore salvataggio set in archivio: " + e.message
+            }
+        }
+    }
+
+    fun deleteSavedSetFromArchive(setEntity: SavedHarmonicSetEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                savedSetDao.deleteSavedSet(setEntity)
+                if (_loadedSavedSet.value?.id == setEntity.id) {
+                    _loadedSavedSet.value = null
+                }
+                _statusMessage.value = "Set \"${setEntity.name}\" (${setEntity.setCode}) eliminato."
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore eliminazione set: " + e.message
+            }
+        }
+    }
+
+    fun loadSavedSetIntoComposer(setEntity: SavedHarmonicSetEntity) {
+        val currentCatalog = catalogBowls.value
+        val byId = currentCatalog.associateBy { it.id }
+        val byCode = currentCatalog.associateBy { it.catalogCode.trim().uppercase(Locale.US) }
+        val refreshedBowls = setEntity.designResult.selectedBowls.map { savedBowl ->
+            byId[savedBowl.id]
+                ?: byCode[savedBowl.catalogCode.trim().uppercase(Locale.US)]
+                ?: savedBowl
+        }.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE }
+
+        val refreshedDesign = HarmonicComparator.ensureProtocolPopulated(
+            setEntity.designResult.copy(selectedBowls = refreshedBowls),
+            setEntity.sessionDurationMinutes
         )
+        _designedSet.value = refreshedDesign
+        _loadedSavedSet.value = setEntity.copy(designResult = refreshedDesign)
+        _statusMessage.value = "Set \"${setEntity.name}\" (${setEntity.setCode}) caricato nel compositore."
+    }
+
+    fun previewSavedSetPdf(setEntity: SavedHarmonicSetEntity) {
+        previewBowlForPhotoOption = null
+        _previewPhotoAvailable.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
+                val pdfFile = File(exportDir, "Protocollo_Set_${setEntity.setCode}.pdf")
+                PdfCertificateGenerator.generateSavedSetProtocolPdf(savedSet = setEntity, outputPdfFile = pdfFile)
+                if (pdfFile.exists() && pdfFile.length() > 0L) {
+                    _previewPdfState.value = pdfFile to "Protocollo Set ${setEntity.setCode} — ${setEntity.name}"
+                } else {
+                    _statusMessage.value = "Il file PDF del set è vuoto."
+                }
+            } catch (e: Exception) {
+                _statusMessage.value = "Errore generazione PDF set salvato: " + e.message
+            }
+        }
     }
 
     private fun resolveBowlWithLiveScores(bowl: SingingBowlEntity): SingingBowlEntity {
@@ -1408,11 +1595,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val bowls = dao.getAllBowlsSnapshot()
+                val sets = savedSetDao.getAllSavedSetsSnapshot()
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val zipFile = File(exportDir, "TibetSound_BackupCompleto.zip")
-                CsvJsonExporter.exportFullBackupZip(bowls, zipFile)
+                CsvJsonExporter.exportFullBackupZip(bowls, zipFile, sets)
                 withContext(Dispatchers.Main) {
-                    launchShareIntent(zipFile, "application/zip", "Backup Completo JSON + Audio")
+                    launchShareIntent(zipFile, "application/zip", "Backup Completo (Campane + Set + Audio + Foto)")
                 }
             } catch (e: Exception) {
                 _statusMessage.value = "Errore creazione backup ZIP: " + e.message
@@ -1484,13 +1672,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayHarmonicSet(
         bowls: List<SingingBowlEntity>,
-        preferredMode: ExcitationMode = ExcitationMode.PERCUSSION
+        preferredMode: ExcitationMode = ExcitationMode.PERCUSSION,
+        descendingOrder: Boolean = false,
+        overlapLayering: Boolean = false
     ) {
         if (_isPlayingSetSequence.value) {
             stopAudioPlayback()
             return
         }
-        val ordered = bowls.sortedBy { b ->
+        val sortedAsc = bowls.sortedBy { b ->
             val ac = if (preferredMode == ExcitationMode.RIMMING) {
                 b.rimmingAnalysis ?: b.percussionAnalysis
             } else {
@@ -1498,6 +1688,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             ac?.fundamentalHz ?: Double.MAX_VALUE
         }
+        val ordered = if (descendingOrder) sortedAsc.reversed() else sortedAsc
         val playable = ordered.mapNotNull { b ->
             val candidates = if (preferredMode == ExcitationMode.RIMMING) {
                 listOfNotNull(b.rimmingWavPath, b.percussionWavPath)
@@ -1515,36 +1706,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audioPlaybackJob = viewModelScope.launch(Dispatchers.Main) {
             _isPlayingSetSequence.value = true
             try {
-                for ((bowl, path) in playable) {
-                    if (!_isPlayingSetSequence.value) break
-                    _playingSetBowlId.value = bowl.id
-                    _activePlayingWavPath.value = path
+                if (overlapLayering) {
+                    // Riproduzione polifonica sovrapposta: la campana precedente continua a risuonare
+                    // mentre quella successiva entra dopo 1,8s (evidenzia battimenti binaurali e fusione armonica)
+                    for ((index, pair) in playable.withIndex()) {
+                        if (!_isPlayingSetSequence.value) break
+                        val (bowl, path) = pair
+                        _playingSetBowlId.value = bowl.id
+                        _activePlayingWavPath.value = path
 
-                    releaseMediaPlayerOnly()
-                    var completed = false
-                    val mp = MediaPlayer().apply {
-                        setDataSource(path)
-                        setOnCompletionListener {
-                            completed = true
+                        try {
+                            secondaryMediaPlayer?.let { smp ->
+                                if (smp.isPlaying) smp.stop()
+                                smp.reset()
+                                smp.release()
+                            }
+                        } catch (_: Exception) {
+                        } finally {
+                            secondaryMediaPlayer = null
                         }
-                        setOnErrorListener { _, _, _ ->
-                            completed = true
-                            true
-                        }
-                        prepare()
-                        start()
-                    }
-                    mediaPlayer = mp
 
-                    val maxAuditionMs = 5500L
-                    var waited = 0L
-                    while (_isPlayingSetSequence.value && !completed && waited < maxAuditionMs) {
-                        delay(150L)
-                        waited += 150L
+                        // Sposta il player corrente sul canale secondario (coda risuonante)
+                        secondaryMediaPlayer = mediaPlayer
+                        mediaPlayer = null
+
+                        var completed = false
+                        val mp = MediaPlayer().apply {
+                            setDataSource(path)
+                            setOnCompletionListener { completed = true }
+                            setOnErrorListener { _, _, _ -> completed = true; true }
+                            prepare()
+                            start()
+                        }
+                        mediaPlayer = mp
+
+                        val stepDelayMs = if (index == playable.lastIndex) 5200L else 1850L
+                        var waited = 0L
+                        while (_isPlayingSetSequence.value && !completed && waited < stepDelayMs) {
+                            delay(120L)
+                            waited += 120L
+                        }
                     }
-                    releaseMediaPlayerOnly()
-                    if (_isPlayingSetSequence.value) {
-                        delay(250L)
+                } else {
+                    for ((bowl, path) in playable) {
+                        if (!_isPlayingSetSequence.value) break
+                        _playingSetBowlId.value = bowl.id
+                        _activePlayingWavPath.value = path
+
+                        releaseMediaPlayerOnly()
+                        var completed = false
+                        val mp = MediaPlayer().apply {
+                            setDataSource(path)
+                            setOnCompletionListener { completed = true }
+                            setOnErrorListener { _, _, _ -> completed = true; true }
+                            prepare()
+                            start()
+                        }
+                        mediaPlayer = mp
+
+                        val maxAuditionMs = 5500L
+                        var waited = 0L
+                        while (_isPlayingSetSequence.value && !completed && waited < maxAuditionMs) {
+                            delay(150L)
+                            waited += 150L
+                        }
+                        releaseMediaPlayerOnly()
+                        if (_isPlayingSetSequence.value) {
+                            delay(250L)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1576,6 +1805,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
         } finally {
             mediaPlayer = null
+        }
+        try {
+            secondaryMediaPlayer?.let { smp ->
+                if (smp.isPlaying) {
+                    smp.stop()
+                }
+                smp.reset()
+                smp.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            secondaryMediaPlayer = null
         }
     }
 

@@ -3,6 +3,7 @@ package com.tibetsound.lab.data.local
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.TypeConverter
+import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.domain.scoring.AlloyType
 import com.tibetsound.lab.domain.scoring.CraftsmanshipType
 import com.tibetsound.lab.domain.scoring.QualityReport
@@ -70,6 +71,26 @@ data class SingingBowlEntity(
     val totalQualityScore: Int
 )
 
+@Serializable
+@Entity(tableName = "saved_harmonic_sets")
+data class SavedHarmonicSetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val setCode: String,
+    val name: String,
+    val createdAtTimestamp: Long,
+    val archetypeLabel: String,
+    val setCharacterName: String,
+    val compatibilityVerdictLabel: String,
+    val overallSetHarmonyScore: Int,
+    val averagePairConsonance: Double,
+    val tuningPreference: String,
+    val bowlIds: List<Long>,
+    val bowlCodes: List<String>,
+    val designResult: HarmonicSetDesignResult,
+    val customFunctionNotes: String = "",
+    val sessionDurationMinutes: Int = 45
+)
+
 class BowlTypeConverters {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -82,6 +103,19 @@ class BowlTypeConverters {
     @TypeConverter
     fun toStringList(raw: String): List<String> =
         if (raw.isBlank()) emptyList() else json.decodeFromString(raw)
+
+    @TypeConverter
+    fun fromLongList(list: List<Long>): String = json.encodeToString(list)
+
+    @TypeConverter
+    fun toLongList(raw: String): List<Long> =
+        if (raw.isBlank()) emptyList() else json.decodeFromString(raw)
+
+    @TypeConverter
+    fun fromHarmonicSetDesignResult(res: HarmonicSetDesignResult): String = json.encodeToString(res)
+
+    @TypeConverter
+    fun toHarmonicSetDesignResult(raw: String): HarmonicSetDesignResult = json.decodeFromString(raw)
 
     @TypeConverter
     fun fromAcousticResult(res: AcousticAnalysisResult?): String =

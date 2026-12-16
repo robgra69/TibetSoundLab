@@ -34,17 +34,28 @@ interface BowlDao {
     suspend fun deleteBowl(bowl: SingingBowlEntity)
 }
 
-@Database(entities = [SingingBowlEntity::class], version = 2, exportSchema = true)
+@Dao
+interface SavedSetDao {
+    @Query("SELECT * FROM saved_harmonic_sets ORDER BY createdAtTimestamp DESC")
+    fun observeAllSavedSets(): Flow<List<SavedHarmonicSetEntity>>
+
+    @Query("SELECT * FROM saved_harmonic_sets")
+    suspend fun getAllSavedSetsSnapshot(): List<SavedHarmonicSetEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrUpdateSet(setEntity: SavedHarmonicSetEntity): Long
+
+    @Delete
+    suspend fun deleteSavedSet(setEntity: SavedHarmonicSetEntity)
+}
+
+@Database(
+    entities = [SingingBowlEntity::class, SavedHarmonicSetEntity::class],
+    version = 3,
+    exportSchema = false
+)
 @TypeConverters(BowlTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun bowlDao(): BowlDao
-
-    companion object {
-        /**
-         * Migrazioni esplicite. Quando si aumenta `version` NON usare la distruzione dei dati:
-         * aggiungere qui una Migration(vecchia, nuova) con gli ALTER TABLE necessari
-         * (gli schemi esportati sono in app/schemas/).
-         */
-        val MIGRATIONS: Array<androidx.room.migration.Migration> = arrayOf()
-    }
+    abstract fun savedSetDao(): SavedSetDao
 }

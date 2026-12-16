@@ -1,5 +1,6 @@
 package com.tibetsound.lab.export
 
+import com.tibetsound.lab.data.local.SavedHarmonicSetEntity
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.comparator.CompatibilityMatrixReport
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
@@ -198,12 +199,26 @@ object CsvJsonExporter {
         return prettyJson.decodeFromString<List<SingingBowlEntity>>(trimmed)
     }
 
-    fun exportFullBackupZip(bowls: List<SingingBowlEntity>, outputZipFile: File): File {
+    fun parseSavedSetsBackupJson(rawJson: String): List<SavedHarmonicSetEntity> {
+        val trimmed = rawJson.trim().removePrefix("\uFEFF")
+        return prettyJson.decodeFromString<List<SavedHarmonicSetEntity>>(trimmed)
+    }
+
+    fun exportFullBackupZip(
+        bowls: List<SingingBowlEntity>,
+        outputZipFile: File,
+        savedSets: List<SavedHarmonicSetEntity> = emptyList()
+    ): File {
         val jsonContent = prettyJson.encodeToString(bowls)
+        val setsJsonContent = prettyJson.encodeToString(savedSets)
 
         ZipOutputStream(BufferedOutputStream(FileOutputStream(outputZipFile))).use { zipOut ->
             zipOut.putNextEntry(ZipEntry("catalog_backup.json"))
             zipOut.write(jsonContent.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
+
+            zipOut.putNextEntry(ZipEntry("saved_sets_backup.json"))
+            zipOut.write(setsJsonContent.toByteArray(Charsets.UTF_8))
             zipOut.closeEntry()
 
             val addedPaths = mutableSetOf<String>()

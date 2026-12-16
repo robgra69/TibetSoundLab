@@ -12,10 +12,14 @@ import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.media.ExifInterface
+import com.tibetsound.lab.data.local.SavedHarmonicSetEntity
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.scoring.BioacousticProfile
 import com.tibetsound.lab.domain.scoring.EvaluationStrictness
 import com.tibetsound.lab.domain.scoring.QualityScorer
+import com.tibetsound.lab.domain.comparator.BodyPlacementZone
+import com.tibetsound.lab.domain.comparator.BowlSetRoleInfo
+import com.tibetsound.lab.domain.comparator.HarmonicComparator
 import com.tibetsound.lab.domain.comparator.HarmonicSetDesignResult
 import com.tibetsound.lab.dsp.AcousticAnalysisResult
 import com.tibetsound.lab.dsp.AudioAnalyzerEngine
@@ -2740,86 +2744,310 @@ object PdfCertificateGenerator {
     }
 
     /**
-     * 2. CERTIFICATO SET ARMONICO PROGETTATO (A4 Verticale: 595 x 842 pt)
-     * Campane ordinate per frequenza fondamentale crescente, con paginazione automatica.
+     * Disegna lo schema grafico vettoriale del posizionamento delle campane intorno e sul corpo.
+     */
+    private fun drawSetBodyPlacementDiagram(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        roles: List<BowlSetRoleInfo>
+    ) {
+        val boxRect = RectF(left, top, left + width, top + height)
+        canvas.drawRoundRect(boxRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorObsidian })
+        canvas.drawRoundRect(boxRect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorGold
+            strokeWidth = 1.1f
+            style = Paint.Style.STROKE
+        })
+
+        val pHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(235, 195, 82)
+            textSize = 7.6f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("SCHEMA POSIZIONAMENTO SUL CORPO & SEMICERCHIO SONORO", left + width / 2f, top + 12f, pHead)
+
+        val cx = left + width * 0.50f
+        val cy = top + height * 0.52f
+        val semiRx = minOf(width * 0.40f, 195f)
+        val semiRy = minOf(height * 0.37f, 68f)
+
+        // Semicerchio esterno acustico (alone dorato tratteggiato)
+        val semiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(95, 212, 175, 55)
+            strokeWidth = 1.0f
+            style = Paint.Style.STROKE
+            pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
+        }
+        canvas.drawOval(RectF(cx - semiRx, cy - semiRy, cx + semiRx, cy + semiRy), semiPaint)
+
+        // Sagoma stilizzata del corpo umano (vista dall'alto supina)
+        val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(45, 128, 203, 196)
+            style = Paint.Style.FILL
+        }
+        val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(165, 128, 203, 196)
+            strokeWidth = 1.0f
+            style = Paint.Style.STROKE
+        }
+
+        val headR = 11f
+        val headCy = cy - semiRy * 0.56f
+        canvas.drawCircle(cx, headCy, headR, bodyFill)
+        canvas.drawCircle(cx, headCy, headR, bodyStroke)
+
+        // Torso & Bacino
+        val torsoRect = RectF(cx - 18f, headCy + headR + 3f, cx + 18f, cy + semiRy * 0.36f)
+        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyFill)
+        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyStroke)
+
+        // Braccia
+        val leftArm = RectF(cx - 27f, torsoRect.top + 3f, cx - 19.5f, torsoRect.bottom - 4f)
+        val rightArm = RectF(cx + 19.5f, torsoRect.top + 3f, cx + 27f, torsoRect.bottom - 4f)
+        canvas.drawRoundRect(leftArm, 4f, 4f, bodyFill)
+        canvas.drawRoundRect(leftArm, 4f, 4f, bodyStroke)
+        canvas.drawRoundRect(rightArm, 4f, 4f, bodyFill)
+        canvas.drawRoundRect(rightArm, 4f, 4f, bodyStroke)
+
+        // Gambe
+        val legsTop = torsoRect.bottom + 2f
+        val legsBottom = cy + semiRy * 0.78f
+        val leftLeg = RectF(cx - 15f, legsTop, cx - 2.5f, legsBottom)
+        val rightLeg = RectF(cx + 2.5f, legsTop, cx + 15f, legsBottom)
+        canvas.drawRoundRect(leftLeg, 4f, 4f, bodyFill)
+        canvas.drawRoundRect(leftLeg, 4f, 4f, bodyStroke)
+        canvas.drawRoundRect(rightLeg, 4f, 4f, bodyFill)
+        canvas.drawRoundRect(rightLeg, 4f, 4f, bodyStroke)
+
+        val zoneLabelsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(150, 220, 228, 235)
+            textSize = 5.4f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("CAPO", cx, headCy - headR - 2.5f, zoneLabelsPaint)
+        canvas.drawText("PIEDI", cx, legsBottom + 7.5f, zoneLabelsPaint)
+
+        val bowlColors = listOf(
+            Color.rgb(255, 213, 79),
+            Color.rgb(77, 208, 225),
+            Color.rgb(255, 138, 101),
+            Color.rgb(129, 199, 132),
+            Color.rgb(186, 104, 200),
+            Color.rgb(212, 175, 55),
+            Color.rgb(79, 195, 247),
+            Color.rgb(255, 183, 77),
+            Color.rgb(161, 136, 127)
+        )
+
+        var leftSideCount = 0
+        var rightSideCount = 0
+
+        val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 5.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
+
+        roles.forEachIndexed { idx, r ->
+            val (bx, by, alignRight) = when (r.placementZone) {
+                BodyPlacementZone.CROWN_ABOVE_HEAD -> Triple(cx, headCy - headR - 16f, false)
+                BodyPlacementZone.EARS_BINAURAL_LEFT -> Triple(cx - headR - 22f, headCy, true)
+                BodyPlacementZone.EARS_BINAURAL_RIGHT -> Triple(cx + headR + 22f, headCy, false)
+                BodyPlacementZone.HEART_CHEST -> Triple(cx, torsoRect.top + torsoRect.height() * 0.28f, false)
+                BodyPlacementZone.SOLAR_PLEXUS -> Triple(cx, torsoRect.top + torsoRect.height() * 0.58f, false)
+                BodyPlacementZone.PELVIS_LOWER -> Triple(cx, torsoRect.top + torsoRect.height() * 0.85f, false)
+                BodyPlacementZone.FEET_GROUNDING -> Triple(cx, legsBottom + 16f, false)
+                BodyPlacementZone.SEMICIRCLE_LEFT -> {
+                    val slot = leftSideCount++
+                    val yOff = -semiRy * 0.22f + slot * 24f
+                    Triple(cx - semiRx * 0.86f, (cy + yOff).coerceIn(top + 24f, top + height - 20f), true)
+                }
+                BodyPlacementZone.SEMICIRCLE_RIGHT -> {
+                    val slot = rightSideCount++
+                    val yOff = -semiRy * 0.22f + slot * 24f
+                    Triple(cx + semiRx * 0.86f, (cy + yOff).coerceIn(top + 24f, top + height - 20f), false)
+                }
+            }
+
+            val col = bowlColors[idx % bowlColors.size]
+            canvas.drawCircle(bx, by, 10.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(65, Color.red(col), Color.green(col), Color.blue(col))
+            })
+            canvas.drawCircle(bx, by, 7.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+            if (r.placementZone.isOnBody) {
+                canvas.drawCircle(bx, by, 8.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    strokeWidth = 0.8f
+                    style = Paint.Style.STROKE
+                })
+            }
+            canvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
+
+            val labelStr = "${r.bowlCode} (${fmt0(r.frequencyHz)}Hz)"
+            if (r.placementZone.isOnBody) {
+                // Etichetta collegata a destra/sinistra fuori dalla sagoma per massima leggibilità
+                val sideDir = if (idx % 2 == 0) -1f else 1f
+                val lx = cx + sideDir * (semiRx * 0.56f)
+                canvas.drawLine(bx + sideDir * 8f, by, lx - sideDir * 3f, by, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(140, Color.red(col), Color.green(col), Color.blue(col))
+                    strokeWidth = 0.7f
+                })
+                tagPaint.textAlign = if (sideDir < 0f) Paint.Align.RIGHT else Paint.Align.LEFT
+                canvas.drawText(labelStr, lx, by + 2.2f, tagPaint)
+            } else if (r.placementZone == BodyPlacementZone.CROWN_ABOVE_HEAD || r.placementZone == BodyPlacementZone.FEET_GROUNDING) {
+                tagPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(labelStr, bx + 11f, by + 2.2f, tagPaint)
+            } else if (alignRight) {
+                tagPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(labelStr, bx - 11f, by + 2.2f, tagPaint)
+            } else {
+                tagPaint.textAlign = Paint.Align.LEFT
+                canvas.drawText(labelStr, bx + 11f, by + 2.2f, tagPaint)
+            }
+        }
+
+        val pLegend = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(190, 200, 210)
+            textSize = 5.6f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            "Cerchio con bordo bianco = Campana appoggiata direttamente sul corpo  •  Numeri 1..${roles.size} = Ordine crescente di frequenza F0",
+            left + width / 2f,
+            top + height - 5.5f,
+            pLegend
+        )
+    }
+
+    /**
+     * 2A. PROTOCOLLO TERAPEUTICO & ESECUTIVO DA SET SALVATO IN ARCHIVIO
+     */
+    fun generateSavedSetProtocolPdf(
+        savedSet: SavedHarmonicSetEntity,
+        outputPdfFile: File
+    ): File {
+        return generateHarmonicSetCertificate(
+            setDesign = savedSet.designResult,
+            outputPdfFile = outputPdfFile,
+            savedSetCode = savedSet.setCode,
+            savedSetName = savedSet.name,
+            customNotes = savedSet.customFunctionNotes,
+            sessionDurationMin = savedSet.sessionDurationMinutes
+        )
+    }
+
+    /**
+     * 2. CERTIFICATO & PROTOCOLLO TERAPEUTICO/ESECUTIVO DEL SET ARMONICO (A4 Verticale: 595 x 842 pt)
      */
     fun generateHarmonicSetCertificate(
         setDesign: HarmonicSetDesignResult,
-        outputPdfFile: File
+        outputPdfFile: File,
+        savedSetCode: String = "",
+        savedSetName: String = "",
+        customNotes: String = "",
+        sessionDurationMin: Int = 45
     ): File {
+        val enriched = HarmonicComparator.ensureProtocolPopulated(setDesign, sessionDurationMin)
         val pageWidth = 595
         val pageHeight = 842
-        val margin = 36f
+        val margin = 30f
         val contentWidth = pageWidth - (margin * 2f)
 
         val pdfDocument = PdfDocument()
 
         val paintHeaderBg = Paint().apply { color = ColorObsidian }
-        val paintGoldLine = Paint().apply { color = ColorGold; strokeWidth = 2.2f }
+        val paintGoldLine = Paint().apply { color = ColorGold; strokeWidth = 2.0f }
         val paintBoxBg = Paint().apply { color = ColorZebraRow }
         val paintGoldBoxBg = Paint().apply { color = ColorLightGoldBg }
+        val paintTealBoxBg = Paint().apply { color = Color.rgb(240, 248, 252) }
+        val paintTableHead = Paint().apply { color = ColorObsidian }
         val paintBorder = Paint().apply {
             color = ColorBorder
-            strokeWidth = 0.8f
+            strokeWidth = 0.75f
+            style = Paint.Style.STROKE
+        }
+        val paintGoldBorder = Paint().apply {
+            color = ColorGold
+            strokeWidth = 1.0f
             style = Paint.Style.STROKE
         }
 
         val paintSubtitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = ColorGold
-            textSize = 9.5f
+            color = Color.rgb(235, 195, 82)
+            textSize = 8.6f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 16.5f
+            textSize = 14.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintHeaderMeta = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(215, 222, 230)
-            textSize = 8.5f
+            color = Color.rgb(220, 226, 232)
+            textSize = 8.0f
         }
         val paintSectionTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorObsidian
-            textSize = 11f
+            textSize = 9.8f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val paintBoxHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorObsidian
+            textSize = 8.4f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintValueBold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextDark
-            textSize = 9.2f
+            textSize = 8.1f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintValueRegular = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextDark
-            textSize = 9.0f
+            textSize = 8.0f
         }
         val paintLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextMuted
-            textSize = 8.5f
+            textSize = 7.5f
+        }
+        val paintTblHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 7.4f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val paintFooter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorTextMuted
-            textSize = 8.0f
+            textSize = 7.5f
         }
 
-        val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
-
-        val sortedBowls = setDesign.selectedBowls.sortedBy { b ->
+        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.ITALY).format(Date())
+        val sortedBowls = enriched.selectedBowls.sortedBy { b ->
             (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
         }
-        val avgSetQuality = if (sortedBowls.isNotEmpty()) {
-            sortedBowls.map { it.totalQualityScore }.average()
-        } else 0.0
+        val minF = enriched.frequencySpanHz.first
+        val maxF = enriched.frequencySpanHz.second
 
         var pageNum = 1
         var page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
         var canvas = page.canvas
 
-        val footerY = pageHeight - 24f
-        val maxY = footerY - 20f
+        val footerY = pageHeight - 20f
+        val maxY = footerY - 16f
 
         fun drawFooter() {
-            canvas.drawLine(margin, footerY - 12f, pageWidth - margin, footerY - 12f, paintBorder)
-            canvas.drawText("TibetSound Lab — Certificato Set Armonico", margin, footerY, paintFooter)
+            canvas.drawLine(margin, footerY - 10f, pageWidth - margin, footerY - 10f, paintBorder)
+            val codeTag = if (savedSetCode.isNotBlank()) " • Registro $savedSetCode" else ""
+            canvas.drawText("TibetSound Lab — Protocollo Terapeutico & Esecutivo Set Armonico$codeTag", margin, footerY, paintFooter)
             val pageLabel = "Pag. $pageNum"
             canvas.drawText(pageLabel, pageWidth - margin - paintFooter.measureText(pageLabel), footerY, paintFooter)
         }
@@ -2830,86 +3058,267 @@ object PdfCertificateGenerator {
             pageNum++
             page = pdfDocument.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
             canvas = page.canvas
-            canvas.drawRect(margin, margin, pageWidth - margin, margin + 30f, paintHeaderBg)
-            canvas.drawLine(margin, margin + 30f, pageWidth - margin, margin + 30f, paintGoldLine)
-            canvas.drawText(
-                "TIBETSOUND LAB • PROGETTAZIONE SET ARMONICO (segue)",
-                margin + 14f,
-                margin + 20f,
-                paintSubtitle
-            )
-            return margin + 50f
+            canvas.drawRect(margin, margin, pageWidth - margin, margin + 28f, paintHeaderBg)
+            canvas.drawLine(margin, margin + 28f, pageWidth - margin, margin + 28f, paintGoldLine)
+            val hdrCont = if (savedSetName.isNotBlank()) {
+                "TIBETSOUND LAB • $savedSetName (segue)"
+            } else {
+                "TIBETSOUND LAB • PROTOCOLLO SET ARMONICO (segue)"
+            }
+            canvas.drawText(truncate(hdrCont, contentWidth - 24f, paintSubtitle), margin + 12f, margin + 18.5f, paintSubtitle)
+            return margin + 42f
         }
 
-        canvas.drawRect(margin, margin, pageWidth - margin, margin + 68f, paintHeaderBg)
-        canvas.drawLine(margin, margin + 68f, pageWidth - margin, margin + 68f, paintGoldLine)
-        canvas.drawText("TIBETSOUND LAB • PROGETTAZIONE SET ARMONICO", margin + 14f, margin + 20f, paintSubtitle)
-        val setTitleLine = setDesign.setCharacterName.takeIf { it.isNotBlank() }
-            ?: "Configurazione Set da ${setDesign.targetCount} Campane"
-        canvas.drawText(truncate(setTitleLine, contentWidth - 28f, paintTitle), margin + 14f, margin + 41f, paintTitle)
-        val compatHdr = setDesign.compatibilityVerdictLabel.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+        fun ensureSpace(neededHeight: Float, currentY: Float): Float {
+            return if (currentY + neededHeight > maxY) startNextPage() else currentY
+        }
+
+        // --- BANNER INTESTAZIONE ---
+        val bannerH = 76f
+        canvas.drawRect(margin, margin, pageWidth - margin, margin + bannerH, paintHeaderBg)
+        canvas.drawLine(margin, margin + bannerH, pageWidth - margin, margin + bannerH, paintGoldLine)
+        val topSub = if (savedSetCode.isNotBlank()) {
+            "TIBETSOUND LAB • ARCHIVIO SET ARMONICI • CODICE $savedSetCode"
+        } else {
+            "TIBETSOUND LAB • PROTOCOLLO TERAPEUTICO & ESECUTIVO DEL SET"
+        }
+        canvas.drawText(topSub, margin + 12f, margin + 17f, paintSubtitle)
+
+        val mainTitle = savedSetName.takeIf { it.isNotBlank() }
+            ?: enriched.setCharacterName.takeIf { it.isNotBlank() }
+            ?: "Set Armonico da ${enriched.targetCount} Campane"
+        canvas.drawText(truncate(mainTitle, contentWidth - 24f, paintTitle), margin + 12f, margin + 36f, paintTitle)
+
+        val compatHdr = enriched.compatibilityVerdictLabel.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
         canvas.drawText(
-            truncate("Compatibilità Set: ${setDesign.overallSetHarmonyScore}/100$compatHdr • Data: $dateStr", contentWidth - 28f, paintHeaderMeta),
-            margin + 14f,
-            margin + 58f,
+            truncate(
+                "Compatibilità: ${enriched.overallSetHarmonyScore}/100$compatHdr • Estensione: ${fmt1(minF)}–${fmt1(maxF)} Hz • Durata: $sessionDurationMin min",
+                contentWidth - 24f,
+                paintHeaderMeta
+            ),
+            margin + 12f,
+            margin + 52f,
+            paintHeaderMeta
+        )
+        canvas.drawText(
+            truncate(
+                "Profilo 6 Livelli: ${enriched.appliedLevels.extendedSummaryBadge()} • Data: $dateStr",
+                contentWidth - 24f,
+                paintHeaderMeta
+            ),
+            margin + 12f,
+            margin + 66f,
             paintHeaderMeta
         )
 
-        var curY = margin + 88f
+        var curY = margin + bannerH + 14f
 
-        canvas.drawText("1. CAMPANE SELEZIONATE IN ORDINE DI FREQUENZA", margin, curY, paintSectionTitle)
-        curY += 6f
+        // --- SEZIONE 1: FUNZIONE, EFFETTI BIOACUSTICI E BENEFICI TERAPEUTICI ---
+        curY = ensureSpace(130f, curY)
+        canvas.drawText("1. FUNZIONE, EFFETTI BIOACUSTICI & BENEFICI TERAPEUTICI", margin, curY, paintSectionTitle)
+        curY += 5f
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
-        curY += 12f
+        curY += 9f
 
-        val rowH = 26f
+        val funcLines = wrapText(enriched.functionAndEffectsItalian, contentWidth - 18f, paintValueRegular)
+        val funcBoxH = (funcLines.size * 11.2f) + 24f
+        curY = ensureSpace(funcBoxH + 8f, curY)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + funcBoxH, paintTealBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + funcBoxH, paintBorder)
+        canvas.drawText("FUNZIONE PRIMARIA & MECCANISMO NEURO-ACUSTICO", margin + 9f, curY + 13f, paintBoxHead)
+        var fy = curY + 25f
+        for (ln in funcLines) {
+            canvas.drawText(ln, margin + 9f, fy, paintValueRegular)
+            fy += 11.2f
+        }
+        curY += funcBoxH + 8f
+
+        val rawBenefitLines = enriched.therapeuticBenefitsItalian.split("\n").flatMap { para ->
+            wrapText(para, contentWidth - 18f, paintValueRegular)
+        }
+        val benBoxH = (rawBenefitLines.size * 11.2f) + 24f
+        curY = ensureSpace(benBoxH + 8f, curY)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + benBoxH, paintGoldBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + benBoxH, paintGoldBorder)
+        canvas.drawText("EFFETTI FISIOLOGICI & BENEFICI TERAPEUTICI ATTESI", margin + 9f, curY + 13f, paintBoxHead)
+        var by = curY + 25f
+        for (ln in rawBenefitLines) {
+            canvas.drawText(ln, margin + 9f, by, paintValueRegular)
+            by += 11.2f
+        }
+        curY += benBoxH + 8f
+
+        if (customNotes.isNotBlank()) {
+            val noteLines = wrapText(customNotes, contentWidth - 18f, paintValueRegular)
+            val noteBoxH = (noteLines.size * 11.2f) + 24f
+            curY = ensureSpace(noteBoxH + 8f, curY)
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + noteBoxH, paintBoxBg)
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + noteBoxH, paintBorder)
+            canvas.drawText("NOTE OPERATIVE DELL'OPERATORE", margin + 9f, curY + 13f, paintBoxHead)
+            var ny = curY + 25f
+            for (ln in noteLines) {
+                canvas.drawText(ln, margin + 9f, ny, paintValueRegular)
+                ny += 11.2f
+            }
+            curY += noteBoxH + 8f
+        }
+
+        curY += 4f
+
+        // --- SEZIONE 2: COME SUONARLE — TECNICA ESECUTIVA & BATTENTI ---
+        val guideParas = enriched.playingTechniqueGuideItalian.split("\n").flatMap { para ->
+            wrapText(para, contentWidth - 18f, paintValueRegular)
+        }
+        val guideBoxH = (guideParas.size * 11.2f) + 24f
+        curY = ensureSpace(guideBoxH + 22f, curY)
+        canvas.drawText("2. COME SUONARLE — TECNICA ESECUTIVA, BATTENTI & GESTIONE CODE", margin, curY, paintSectionTitle)
+        curY += 5f
+        canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
+        curY += 9f
+
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + guideBoxH, paintBoxBg)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + guideBoxH, paintBorder)
+        canvas.drawText("PROTOCOLLO STRUMENTALE DI ECCITAZIONE (PERCUSSIONE A vs SFREGAMENTO B)", margin + 9f, curY + 13f, paintBoxHead)
+        var gy = curY + 25f
+        for (ln in guideParas) {
+            canvas.drawText(ln, margin + 9f, gy, paintValueRegular)
+            gy += 11.2f
+        }
+        curY += guideBoxH + 12f
+
+        // --- SEZIONE 3: SCHEMA POSIZIONAMENTO & ORGANICO STRUMENTALE ---
+        val diagH = 166f
+        curY = ensureSpace(diagH + 62f, curY)
+        canvas.drawText("3. SCHEMA DI POSIZIONAMENTO & ORGANICO STRUMENTALE (ORD. F0)", margin, curY, paintSectionTitle)
+        curY += 5f
+        canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
+        curY += 9f
+
+        if (enriched.bowlRolesAndPlacement.isNotEmpty()) {
+            drawSetBodyPlacementDiagram(
+                canvas = canvas,
+                left = margin,
+                top = curY,
+                width = contentWidth,
+                height = diagH,
+                roles = enriched.bowlRolesAndPlacement
+            )
+            curY += diagH + 8f
+        }
+
+        val colWidths = listOf(128f, 84f, 138f, contentWidth - 350f)
+        val tblHdrH = 18f
+        curY = ensureSpace(tblHdrH + 30f, curY)
+        canvas.drawRect(margin, curY, pageWidth - margin, curY + tblHdrH, paintTableHead)
+        var hx = margin + 5f
+        listOf("CAMPANA", "F0 (NOTA) & T20", "RUOLO & BATTENTE", "POSIZIONAMENTO SPAZIALE / CORPO").forEachIndexed { i, title ->
+            canvas.drawText(title, hx, curY + 12f, paintTblHead)
+            hx += colWidths[i]
+        }
+        curY += tblHdrH
+
         sortedBowls.forEachIndexed { idx, bowl ->
-            if (curY + rowH > maxY) {
-                curY = startNextPage()
-            }
-            if (idx % 2 == 0) {
-                canvas.drawRect(margin, curY, pageWidth - margin, curY + rowH, paintBoxBg)
-            }
+            val roleInfo = enriched.bowlRolesAndPlacement.getOrNull(idx)
             val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
-            val freqInfo = ac?.let {
-                val note = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
-                "${fmt1(it.fundamentalHz)} Hz ($note)"
+            val f0Txt = ac?.let {
+                val n = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+                "${fmt1(it.fundamentalHz)} Hz ($n)"
             } ?: "--"
+            val t20Txt = ac?.let { "T20: ${fmt1(it.sustainT20Sec)}s" } ?: "--"
 
-            canvas.drawText("${idx + 1}. ${bowl.catalogCode} — ${bowl.name}", margin + 8f, curY + 11f, paintValueBold)
-            canvas.drawText(
-                "${bowl.bowlTypology.label} • ${bowl.ageCategory.label} • Ø ${fmt0(bowl.diameterMm)} mm",
-                margin + 8f,
-                curY + 22f,
+            val roleLines = wrapText(
+                "${roleInfo?.roleTitle ?: "Voce Armonica"} — ${roleInfo?.malletRecommendation ?: "Feltro medio"}",
+                colWidths[2] - 8f,
                 paintLabel
             )
-            canvas.drawText(freqInfo, pageWidth - margin - 165f, curY + 15f, paintValueBold)
-            canvas.drawText("Score ${bowl.totalQualityScore}/100", pageWidth - margin - 62f, curY + 15f, paintLabel)
-            curY += rowH
+            val placeLines = wrapText(
+                roleInfo?.bodyOrSpacePlacement ?: "Semicerchio armonico",
+                colWidths[3] - 8f,
+                paintLabel
+            )
+            val maxLines = maxOf(2, roleLines.size, placeLines.size)
+            val rH = maxOf(26f, maxLines * 9.8f + 8f)
+
+            if (curY + rH > maxY) {
+                curY = startNextPage()
+                canvas.drawRect(margin, curY, pageWidth - margin, curY + tblHdrH, paintTableHead)
+                var nhx = margin + 5f
+                listOf("CAMPANA", "F0 (NOTA) & T20", "RUOLO & BATTENTE", "POSIZIONAMENTO SPAZIALE / CORPO").forEachIndexed { i, title ->
+                    canvas.drawText(title, nhx, curY + 12f, paintTblHead)
+                    nhx += colWidths[i]
+                }
+                curY += tblHdrH
+            }
+
+            if (idx % 2 == 1) {
+                canvas.drawRect(margin, curY, pageWidth - margin, curY + rH, paintBoxBg)
+            }
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + rH, paintBorder)
+
+            var cx = margin + 5f
+            canvas.drawText(truncate("${idx + 1}. ${bowl.catalogCode} • ${bowl.name}", colWidths[0] - 8f, paintValueBold), cx, curY + 11f, paintValueBold)
+            canvas.drawText(truncate("${bowl.bowlTypology.label} • Ø ${fmt0(bowl.diameterMm)}mm", colWidths[0] - 8f, paintLabel), cx, curY + 21f, paintLabel)
+            cx += colWidths[0]
+
+            canvas.drawText(truncate(f0Txt, colWidths[1] - 8f, paintValueBold), cx, curY + 11f, paintValueBold)
+            canvas.drawText(t20Txt, cx, curY + 21f, paintLabel)
+            cx += colWidths[1]
+
+            var ry1 = curY + 10.5f
+            for (rl in roleLines) {
+                canvas.drawText(rl, cx, ry1, paintLabel)
+                ry1 += 9.5f
+            }
+            cx += colWidths[2]
+
+            var ry2 = curY + 10.5f
+            for (pl in placeLines) {
+                canvas.drawText(pl, cx, ry2, paintLabel)
+                ry2 += 9.5f
+            }
+
+            curY += rH
         }
 
-        curY += 16f
+        curY += 14f
 
-        val summaryNote = "Configurazione armonica ottimizzata su ${sortedBowls.size} strumenti selezionati dalla collezione per equilibrio intervallare, continuità timbrica e risonanza reciproca."
-        val lines = wrapText(summaryNote, contentWidth - 16f, paintValueRegular)
-        val boxH = (lines.size * 14f) + 16f
-
-        if (curY + 18f + boxH > maxY) {
-            curY = startNextPage()
-        }
-
-        canvas.drawText("2. SINTESI ACUSTICA DEL SET", margin, curY, paintSectionTitle)
-        curY += 6f
+        // --- SEZIONE 4: SEQUENZA OTTIMALE COMPLETA DI TEMPI E MODALITÀ DI ESECUZIONE ---
+        curY = ensureSpace(80f, curY)
+        canvas.drawText("4. SEQUENZA OTTIMALE COMPLETA DI ESECUZIONE (TEMPI & MODALITÀ)", margin, curY, paintSectionTitle)
+        curY += 5f
         canvas.drawLine(margin, curY, pageWidth - margin, curY, paintGoldLine)
-        curY += 12f
+        curY += 9f
 
-        canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintGoldBoxBg)
-        canvas.drawRect(margin, curY, pageWidth - margin, curY + boxH, paintBorder)
+        enriched.executionTimelineSteps.forEachIndexed { idx, step ->
+            val instrLines = wrapText(
+                "Esecuzione: ${step.executionInstructions}  Obiettivo: ${step.acousticGoal}",
+                contentWidth - 18f,
+                paintValueRegular
+            )
+            val cardH = 34f + instrLines.size * 10.8f
+            curY = ensureSpace(cardH + 6f, curY)
 
-        var ty = curY + 16f
-        for (line in lines) {
-            canvas.drawText(line, margin + 10f, ty, paintValueRegular)
-            ty += 14f
+            val bg = if (idx % 2 == 0) paintGoldBoxBg else paintTealBoxBg
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + cardH, bg)
+            canvas.drawRect(margin, curY, pageWidth - margin, curY + cardH, paintBorder)
+
+            canvas.drawText(step.phaseTitle, margin + 9f, curY + 12.5f, paintBoxHead)
+            val timeRight = step.timeRange
+            canvas.drawText(timeRight, pageWidth - margin - 9f - paintValueBold.measureText(timeRight), curY + 12.5f, paintValueBold)
+
+            canvas.drawText(
+                truncate("Campane: ${step.bowlsInvolved}   |   Modalità: ${step.excitationMode}", contentWidth - 18f, paintValueBold),
+                margin + 9f,
+                curY + 24f,
+                paintValueBold
+            )
+
+            var sy = curY + 35.5f
+            for (il in instrLines) {
+                canvas.drawText(il, margin + 9f, sy, paintValueRegular)
+                sy += 10.8f
+            }
+            curY += cardH + 6f
         }
 
         drawFooter()

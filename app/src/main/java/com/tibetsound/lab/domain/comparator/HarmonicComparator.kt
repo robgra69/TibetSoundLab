@@ -4,73 +4,161 @@ import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.scoring.QualityScorer
 import com.tibetsound.lab.dsp.TuningReference
 import kotlinx.serialization.Serializable
+import java.util.Locale
 import kotlin.math.*
+
+@Serializable
+enum class BodyPlacementZone(val label: String, val isOnBody: Boolean) {
+    CROWN_ABOVE_HEAD("Corona / Sopra il Capo", false),
+    EARS_BINAURAL_LEFT("Orecchio Sinistro (Binaurale Sx)", false),
+    EARS_BINAURAL_RIGHT("Orecchio Destro (Binaurale Dx)", false),
+    HEART_CHEST("Torace / Centro Cuore (Sul Corpo)", true),
+    SOLAR_PLEXUS("Plesso Solare / Addome (Sul Corpo)", true),
+    PELVIS_LOWER("Bacino / Zona Lombare (Sul Corpo)", true),
+    FEET_GROUNDING("Pianta dei Piedi / Radicamento", false),
+    SEMICIRCLE_LEFT("Semicerchio Armonico Sinistro", false),
+    SEMICIRCLE_RIGHT("Semicerchio Armonico Destro", false)
+}
 
 @Serializable
 data class SetCharacteristicLevels(
     val mentalDetoxLevel: Int = 2,
     val relaxationLevel: Int = 2,
-    val hypnoticJourneyLevel: Int = 2
+    val hypnoticJourneyLevel: Int = 2,
+    val somaticBodyLevel: Int = 2,
+    val pureHarmonyLevel: Int = 2,
+    val sustainEnvelopeLevel: Int = 2
 ) {
     fun clamped(): SetCharacteristicLevels = SetCharacteristicLevels(
         mentalDetoxLevel = mentalDetoxLevel.coerceIn(0, 3),
         relaxationLevel = relaxationLevel.coerceIn(0, 3),
-        hypnoticJourneyLevel = hypnoticJourneyLevel.coerceIn(0, 3)
+        hypnoticJourneyLevel = hypnoticJourneyLevel.coerceIn(0, 3),
+        somaticBodyLevel = somaticBodyLevel.coerceIn(0, 3),
+        pureHarmonyLevel = pureHarmonyLevel.coerceIn(0, 3),
+        sustainEnvelopeLevel = sustainEnvelopeLevel.coerceIn(0, 3)
     )
 
     fun summaryBadge(): String =
-        "Detox ${mentalDetoxLevel}/3 • Relax ${relaxationLevel}/3 • Ipnotico ${hypnoticJourneyLevel}/3"
+        "Detox $mentalDetoxLevel/3 • Relax $relaxationLevel/3 • Ipnotico $hypnoticJourneyLevel/3"
+
+    fun extendedSummaryBadge(): String =
+        "Detox $mentalDetoxLevel • Relax $relaxationLevel • Ipnotico $hypnoticJourneyLevel | Somatico $somaticBodyLevel • Armonia $pureHarmonyLevel • Sustain $sustainEnvelopeLevel"
 }
 
 enum class HarmonicSetArchetype(
     val label: String,
     val shortLabel: String,
     val description: String,
-    val defaultLevels: SetCharacteristicLevels
+    val defaultLevels: SetCharacteristicLevels,
+    val suggestedDurationMin: Int = 45
 ) {
     TRIPLE_PHASE_PROGRESSIVE(
         label = "Protocollo Trifasico (Detox → Relax → Viaggio)",
-        shortLabel = "Trifasico 3 Livelli",
-        description = "Percorso completo in 3 fasi: pulizia mentale (acute), distensione somatica (medie) e viaggio ipnotico (gravi + binaurale).",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 2, relaxationLevel = 2, hypnoticJourneyLevel = 2)
+        shortLabel = "Trifasico 3 Fasi",
+        description = "Percorso progressivo completo: apertura cristallina (Detox), distensione centrale (Relax) e immersione grave/binaurale (Viaggio).",
+        defaultLevels = SetCharacteristicLevels(2, 2, 2, 2, 2, 2),
+        suggestedDurationMin = 45
     ),
     MENTAL_DETOX(
         label = "Detox Mentale & Chiarezza Cristallina",
         shortLabel = "Detox Mentale",
-        description = "Frequenze medio-acute ad altissima purezza HNR e stabilità per azzerare il rimuginio e schiarire la mente.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 3, relaxationLevel = 1, hypnoticJourneyLevel = 0)
+        description = "Frequenze medio-acute ad altissimo HNR, attacco nitido e intervalli puri per interrompere il rimuginio e schiarire la mente.",
+        defaultLevels = SetCharacteristicLevels(3, 1, 0, 0, 3, 1),
+        suggestedDurationMin = 25
     ),
     SOMATIC_RELAXATION(
         label = "Rilassamento Somatico Profondo",
         shortLabel = "Rilassamento",
-        description = "Timbri caldi, lungo sustain T20 e intervalli consonanti puri per distensione muscolare e calma parasimpatica.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 1, relaxationLevel = 3, hypnoticJourneyLevel = 1)
+        description = "Timbri caldi e vellutati, consonanza piena e lungo sustain T20 per rilassamento muscolare e calma parasimpatica.",
+        defaultLevels = SetCharacteristicLevels(1, 3, 1, 2, 3, 3),
+        suggestedDurationMin = 40
     ),
     HYPNOTIC_DREAM_JOURNEY(
         label = "Viaggio Ipnotico & Onirico Profondo",
         shortLabel = "Viaggio Ipnotico",
-        description = "Sub-armonici profondi e battimenti binaurali Theta/Delta per stati meditativi profondi e visualizzazione.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 1, relaxationLevel = 2, hypnoticJourneyLevel = 3)
+        description = "Sub-armonici profondi e battimenti lenti Theta/Delta per stati meditativi onirici e visualizzazione guidata.",
+        defaultLevels = SetCharacteristicLevels(1, 2, 3, 2, 2, 3),
+        suggestedDurationMin = 50
     ),
     BINAURAL_THETA_TRANCE(
-        label = "Trance Binaurale & Onde Theta",
+        label = "Trance Binaurale & Onde Theta/Delta",
         shortLabel = "Binaurale Theta",
-        description = "Massimizza le coppie con battimento lento (1.2–6.5 Hz) e Wha-Wha naturale per trascinamento cerebrale.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 0, relaxationLevel = 2, hypnoticJourneyLevel = 3)
+        description = "Massimizza le coppie con battimento lento (1.2–6.5 Hz) e Wha-Wha naturale per trascinamento cerebrale profondo.",
+        defaultLevels = SetCharacteristicLevels(0, 2, 3, 2, 1, 3),
+        suggestedDurationMin = 35
+    ),
+    SOMATIC_BODY_MASSAGE(
+        label = "Massaggio Somatico & Applicazione sul Corpo",
+        shortLabel = "Massaggio Corpo",
+        description = "Campane gravi (F0 < 175 Hz) di massa elevata ad alta trasmissione tissutale per appoggio diretto su schiena, torace e plesso.",
+        defaultLevels = SetCharacteristicLevels(0, 2, 3, 3, 2, 3),
+        suggestedDurationMin = 40
+    ),
+    PURE_CONCERT_HARMONY(
+        label = "Armonia Pura & Polifonia da Concerto",
+        shortLabel = "Armonia Pura",
+        description = "Seleziona solo intervalli naturali consonanti (quinte 3:2, quarte 4:3, ottave 2:1) senza attriti per tessiture polifoniche continue.",
+        defaultLevels = SetCharacteristicLevels(2, 3, 0, 1, 3, 3),
+        suggestedDurationMin = 50
+    ),
+    SEVEN_CENTERS_FULL_SCALE(
+        label = "Scala Completa & 7 Centri Energetici",
+        shortLabel = "7 Centri / Scala",
+        description = "Copertura spettrale estesa dal grave all'acuto senza salti di registro per l'armonizzazione progressiva dell'intero asse corporeo.",
+        defaultLevels = SetCharacteristicLevels(2, 2, 2, 2, 3, 2),
+        suggestedDurationMin = 55
+    ),
+    SPATIAL_POLAR_CONTRAST(
+        label = "Contrasto Spaziale (Grave + Cristallino)",
+        shortLabel = "Contrasto Polare",
+        description = "Polarizza le ancore gravi somatiche con campane cristalline acute creando un campo sonoro tridimensionale avvolgente.",
+        defaultLevels = SetCharacteristicLevels(3, 0, 3, 3, 2, 2),
+        suggestedDurationMin = 45
+    ),
+    ALPHA_AWAKENING_FOCUS(
+        label = "Risveglio & Focus Vigile (Onde Alpha)",
+        shortLabel = "Focus Alpha",
+        description = "Battimento moderato (8–12 Hz) e alta penetrazione sonora per chiusura di sessione, energia mentale e presenza vigile.",
+        defaultLevels = SetCharacteristicLevels(3, 1, 1, 1, 2, 1),
+        suggestedDurationMin = 20
     ),
     REGENERATIVE_SOUND_BATH(
         label = "Bagno Sonoro Rigenerante (Detox + Relax)",
         shortLabel = "Detox + Relax",
-        description = "Unisce campane cristalline ad alta penetrazione con campane calde consonanti senza battimenti ipnotici lenti.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 3, relaxationLevel = 3, hypnoticJourneyLevel = 0)
+        description = "Fonde campane luminose ad alta penetrazione con campane calde consonanti; ideale per sessioni di gruppo rigeneranti.",
+        defaultLevels = SetCharacteristicLevels(3, 3, 0, 1, 3, 2),
+        suggestedDurationMin = 45
     ),
     CUSTOM(
-        label = "Combinazione Personalizzata (3 Livelli)",
+        label = "Combinazione Personalizzata (6 Livelli)",
         shortLabel = "Personalizzato",
-        description = "Bilanciamento manuale dell'intensità (0–3) dei tre livelli bioacustici.",
-        defaultLevels = SetCharacteristicLevels(mentalDetoxLevel = 2, relaxationLevel = 2, hypnoticJourneyLevel = 2)
+        description = "Regolazione manuale indipendente (0–3) dei sei parametri bioacustici e intervallari.",
+        defaultLevels = SetCharacteristicLevels(2, 2, 2, 2, 2, 2),
+        suggestedDurationMin = 45
     )
 }
+
+@Serializable
+data class SetExecutionPhaseStep(
+    val phaseTitle: String,
+    val timeRange: String,
+    val bowlsInvolved: String,
+    val excitationMode: String,
+    val executionInstructions: String,
+    val acousticGoal: String
+)
+
+@Serializable
+data class BowlSetRoleInfo(
+    val bowlCode: String,
+    val bowlName: String,
+    val frequencyHz: Double,
+    val noteName: String,
+    val roleTitle: String,
+    val bodyOrSpacePlacement: String,
+    val malletRecommendation: String,
+    val placementZone: BodyPlacementZone = BodyPlacementZone.SEMICIRCLE_LEFT
+)
 
 @Serializable
 data class PartialInteraction(
@@ -125,7 +213,12 @@ data class HarmonicSetDesignResult(
     val setCharacterName: String = "",
     val compatibilityVerdictLabel: String = "",
     val appliedLevels: SetCharacteristicLevels = SetCharacteristicLevels(),
-    val setArchetypeLabel: String = ""
+    val setArchetypeLabel: String = "",
+    val functionAndEffectsItalian: String = "",
+    val therapeuticBenefitsItalian: String = "",
+    val playingTechniqueGuideItalian: String = "",
+    val executionTimelineSteps: List<SetExecutionPhaseStep> = emptyList(),
+    val bowlRolesAndPlacement: List<BowlSetRoleInfo> = emptyList()
 )
 
 object HarmonicComparator {
@@ -144,6 +237,15 @@ object HarmonicComparator {
         3.0 / 1.0 to "Dodicesima / Quinta composta (3:1)"
     )
 
+    private data class BowlAffinities(
+        val detox: Double,
+        val relaxation: Double,
+        val hypnotic: Double,
+        val somaticBody: Double,
+        val pureHarmony: Double,
+        val sustainEnvelope: Double
+    )
+
     private fun deriveCompatibilityVerdict(overallScore: Int): String = when {
         overallScore >= 85 -> "Compatibilità Eccellente • Livello Master"
         overallScore >= 74 -> "Ottima Compatibilità • Equilibrio Terapeutico"
@@ -157,85 +259,69 @@ object HarmonicComparator {
         minF: Double,
         maxF: Double,
         matrix: CompatibilityMatrixReport,
-        levels: SetCharacteristicLevels? = null
+        levels: SetCharacteristicLevels? = null,
+        archetype: HarmonicSetArchetype? = null
     ): String {
         val count = sortedBowls.size
         val hasBinauralBeat = matrix.pairDetails.any { (it.directBeatHz ?: 99.0) in 0.8..7.5 }
         val avgF = if (matrix.frequenciesHz.isNotEmpty()) matrix.frequenciesHz.average() else 220.0
         val spanRatio = if (minF > 1.0) maxF / minF else 1.0
 
+        if (archetype != null && archetype != HarmonicSetArchetype.CUSTOM) {
+            return "${archetype.shortLabel} • ${archetype.label.substringBefore('(').trim()} ($count Campane)"
+        }
+
         if (levels != null) {
             val d = levels.mentalDetoxLevel
             val r = levels.relaxationLevel
             val h = levels.hypnoticJourneyLevel
+            val s = levels.somaticBodyLevel
+            val p = levels.pureHarmonyLevel
             return when {
-                h >= 3 && count == 2 && hasBinauralBeat ->
-                    "Duo Ipnotico Binaurale • Viaggio Onde Theta/Delta"
-                h >= 3 && r >= 2 ->
-                    "Set Viaggio Ipnotico & Onirico Profondo ($count Campane)"
-                h >= 3 ->
-                    "Set Trance Binaurale & Immersione Sub-Armonica"
-                d >= 3 && h == 0 && r <= 1 ->
-                    "Set Detox Mentale & Chiarezza Cristallina"
-                d >= 3 && r >= 3 && h == 0 ->
-                    "Bagno Sonoro Rigenerante • Chiarezza & Calore"
-                r >= 3 && d <= 1 && h <= 1 ->
-                    "Set Rilassamento Somatico & Distensione Profonda"
-                d >= 2 && r >= 2 && h >= 2 ->
-                    "Protocollo Trifasico • Detox, Rilassamento & Viaggio"
-                d > r && d > h ->
-                    "Set Purificazione Mentale & Focus Armonico"
-                r > d && r > h ->
-                    "Set Distensione Somatica & Equilibrio"
-                h > d && h > r ->
-                    "Set Esplorazione Onirica & Risonanza Profonda"
+                s >= 3 && h >= 3 -> "Set Massaggio Somatico & Immersione Profonda ($count Campane)"
+                h >= 3 && count == 2 && hasBinauralBeat -> "Duo Ipnotico Binaurale • Viaggio Onde Theta/Delta"
+                h >= 3 && r >= 2 -> "Set Viaggio Ipnotico & Onirico Profondo ($count Campane)"
+                d >= 3 && p >= 3 && h == 0 -> "Set Detox Mentale & Armonia Cristallina"
+                d >= 3 && r >= 3 && h == 0 -> "Bagno Sonoro Rigenerante • Chiarezza & Calore"
+                p >= 3 && r >= 3 -> "Set Polifonico Consonante • Armonia Giusta"
+                r >= 3 && d <= 1 && h <= 1 -> "Set Rilassamento Somatico & Distensione Profonda"
+                d >= 2 && r >= 2 && h >= 2 -> "Protocollo Trifasico • Detox, Rilassamento & Viaggio"
+                d > r && d > h -> "Set Purificazione Mentale & Focus Armonico"
+                r > d && r > h -> "Set Distensione Somatica & Equilibrio"
+                h > d && h > r -> "Set Esplorazione Onirica & Risonanza Profonda"
                 else -> "Set Armonico Bilanciato • Profilo Su Misura"
             }
         }
 
         return when {
-            count == 2 && hasBinauralBeat && overallScore >= 72 ->
-                "Duo Binaurale Onirico (Onde Alpha / Theta)"
-            count == 2 && overallScore >= 80 ->
-                "Duo Armonico Consonante"
-            count == 3 && hasBinauralBeat && overallScore >= 74 ->
-                "Triade Binaurale di Rilassamento Profondo"
-            count >= 7 && overallScore >= 80 ->
-                "Set Completo dei 7 Centri • Bagno Sonoro Master"
-            count >= 7 ->
-                "Orchestra Armonica Immersiva ($count Campane)"
-            avgF < 175.0 && overallScore >= 75 ->
-                "Set Somatico Profondo • Radicamento e Terra"
-            avgF > 360.0 && overallScore >= 75 ->
-                "Set Armonico Cristallino • Chiarezza e Luce"
-            spanRatio >= 2.8 && overallScore >= 82 ->
-                "Set Master da Concerto • Ampio Spettro"
-            overallScore >= 85 ->
-                "Set Armonico Master • Risonanza Pura"
-            overallScore >= 74 ->
-                "Set Terapeutico Equilibrato • Sound Healing"
-            overallScore >= 62 ->
-                "Set Meditativo Progressivo • Contrasti Timbrici"
-            else ->
-                "Set Timbrico Sequenziale • Esplorazione Sonora"
+            count == 2 && hasBinauralBeat && overallScore >= 72 -> "Duo Binaurale Onirico (Onde Alpha / Theta)"
+            count == 2 && overallScore >= 80 -> "Duo Armonico Consonante"
+            count == 3 && hasBinauralBeat && overallScore >= 74 -> "Triade Binaurale di Rilassamento Profondo"
+            count >= 7 && overallScore >= 80 -> "Set Completo dei 7 Centri • Bagno Sonoro Master"
+            count >= 7 -> "Orchestra Armonica Immersiva ($count Campane)"
+            avgF < 175.0 && overallScore >= 75 -> "Set Somatico Profondo • Radicamento e Terra"
+            avgF > 360.0 && overallScore >= 75 -> "Set Armonico Cristallino • Chiarezza e Luce"
+            spanRatio >= 2.8 && overallScore >= 82 -> "Set Master da Concerto • Ampio Spettro"
+            overallScore >= 85 -> "Set Armonico Master • Risonanza Pura"
+            overallScore >= 74 -> "Set Terapeutico Equilibrato • Sound Healing"
+            overallScore >= 62 -> "Set Meditativo Progressivo • Contrasti Timbrici"
+            else -> "Set Timbrico Sequenziale • Esplorazione Sonora"
         }
     }
 
-    /**
-     * Calcola l'affinità (0..100) di una singola campana rispetto ai 3 livelli bioacustici:
-     * - Triple(detoxAffinity, relaxationAffinity, hypnoticAffinity)
-     */
-    private fun computeBowlLevelAffinities(bowl: SingingBowlEntity): Triple<Double, Double, Double> {
+    private fun computeBowlLevelAffinities(bowl: SingingBowlEntity): BowlAffinities {
         val ac = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
         val f0 = ac?.fundamentalHz ?: 220.0
         val hnr = ac?.harmonicToNoiseRatioDb ?: 18.0
         val stab = ac?.fundamentalStabilityCents ?: 4.0
         val consonance = ac?.modalConsonanceIndex ?: 70.0
         val sustainT20 = ac?.sustainT20Sec ?: 12.0
+        val edt = ac?.schroederEdtSec ?: 8.0
         val depthIdx = ac?.soundDepthIndex ?: 55.0
         val beatHz = ac?.beatFrequencyHz ?: 0.0
         val beatDepth = ac?.beatModulationDepthPercent ?: 0.0
         val purity = bowl.qualityReport.timbralPurityScore.toDouble()
+        val modalRichness = bowl.qualityReport.modalRichnessScore.toDouble()
 
         val bio = if (ac != null && (
                 bowl.qualityReport.bioacousticProfile.timbreWarmthScore < 0 ||
@@ -254,7 +340,6 @@ object HarmonicComparator {
             bowl.qualityReport.bioacousticProfile
         }
 
-        // 1. Detox Mentale: frequenze medio-acute/cristalline (260..620 Hz), alto HNR, alta purezza, alta stabilità
         val freqDetoxScore = when {
             f0 >= 380.0 -> 95.0
             f0 >= 280.0 -> 78.0 + ((f0 - 280.0) / 100.0) * 17.0
@@ -267,7 +352,6 @@ object HarmonicComparator {
         val penetrationBonus = bio.soundPenetrationScore.coerceIn(0, 100) * 0.25
         val detoxAffinity = (freqDetoxScore * 0.45 + clarityScore * 0.35 + penetrationBonus * 0.80).coerceIn(0.0, 100.0)
 
-        // 2. Rilassamento Somatico: calore timbrico, registro medio-grave equilibrato (140..320 Hz), sustain T20 lungo, consonanza
         val freqRelaxScore = when {
             f0 in 150.0..295.0 -> 92.0
             f0 in 115.0..150.0 -> 78.0
@@ -283,7 +367,6 @@ object HarmonicComparator {
             sustainScore * 0.18
         ).coerceIn(0.0, 100.0)
 
-        // 3. Ipnotico & Viaggio Mentale: profondità sub-armonica (F0 < 220 Hz), vibrazione somatica, battimento Wha-Wha lento (0.8..7.5 Hz)
         val freqHypnoScore = when {
             f0 <= 165.0 -> 96.0
             f0 <= 215.0 -> 80.0 + ((215.0 - f0) / 50.0) * 16.0
@@ -305,7 +388,82 @@ object HarmonicComparator {
             selfBeatScore * 0.20
         ).coerceIn(0.0, 100.0)
 
-        return Triple(detoxAffinity, relaxationAffinity, hypnoticAffinity)
+        val massScore = ((bowl.weightGrams.coerceIn(400.0, 3200.0) - 400.0) / 2800.0 * 100.0)
+        val lowFreqBodyScore = when {
+            f0 <= 145.0 -> 98.0
+            f0 <= 185.0 -> 82.0 + ((185.0 - f0) / 40.0) * 16.0
+            f0 <= 240.0 -> 55.0 + ((240.0 - f0) / 55.0) * 27.0
+            else -> 25.0
+        }
+        val somaticBodyAffinity = (
+            somatic * 0.40 +
+            lowFreqBodyScore * 0.35 +
+            massScore * 0.25
+        ).coerceIn(0.0, 100.0)
+
+        val stabScore = max(0.0, 100.0 - stab * 8.0)
+        val pureHarmonyAffinity = (
+            consonance * 0.45 +
+            modalRichness * 0.30 +
+            stabScore * 0.25
+        ).coerceIn(0.0, 100.0)
+
+        val edtScore = ((edt.coerceIn(2.0, 24.0) / 24.0) * 100.0)
+        val sustainEnvelopeAffinity = (
+            sustainScore * 0.45 +
+            edtScore * 0.30 +
+            warmth * 0.25
+        ).coerceIn(0.0, 100.0)
+
+        return BowlAffinities(
+            detox = detoxAffinity,
+            relaxation = relaxationAffinity,
+            hypnotic = hypnoticAffinity,
+            somaticBody = somaticBodyAffinity,
+            pureHarmony = pureHarmonyAffinity,
+            sustainEnvelope = sustainEnvelopeAffinity
+        )
+    }
+
+    private fun selectCandidatePoolForDesign(
+        availableBowls: List<SingingBowlEntity>,
+        pinnedBowlIds: Set<Long>,
+        scoreFn: (SingingBowlEntity) -> Double
+    ): List<SingingBowlEntity> {
+        if (availableBowls.size <= 68) return availableBowls
+
+        val selectedMap = LinkedHashMap<Long, SingingBowlEntity>()
+        availableBowls.filter { it.id in pinnedBowlIds }.forEach { selectedMap[it.id] = it }
+
+        availableBowls.sortedByDescending { scoreFn(it) }
+            .take(32)
+            .forEach { selectedMap[it.id] = it }
+
+        val bands = listOf(
+            availableBowls.filter { ((it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0) < 175.0 },
+            availableBowls.filter { ((it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0) in 175.0..260.0 },
+            availableBowls.filter { ((it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0) in 260.0..380.0 },
+            availableBowls.filter { ((it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0) > 380.0 }
+        )
+        for (band in bands) {
+            band.sortedByDescending { scoreFn(it) }
+                .take(8)
+                .forEach { if (selectedMap.size < 68) selectedMap[it.id] = it }
+        }
+
+        val byFreq = availableBowls.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0 }
+        val currentSnapshot = selectedMap.values.toList()
+        for (anchor in currentSnapshot.take(16)) {
+            if (selectedMap.size >= 68) break
+            val fA = (anchor.percussionAnalysis ?: anchor.rimmingAnalysis)?.fundamentalHz ?: continue
+            val partner = byFreq.firstOrNull { cand ->
+                cand.id !in selectedMap &&
+                    abs(((cand.percussionAnalysis ?: cand.rimmingAnalysis)?.fundamentalHz ?: 0.0) - fA) in 1.2..6.5
+            }
+            if (partner != null) selectedMap[partner.id] = partner
+        }
+
+        return selectedMap.values.toList()
     }
 
     fun comparePair(bowlA: SingingBowlEntity, bowlB: SingingBowlEntity): PairCompatibilityResult {
@@ -448,9 +606,6 @@ object HarmonicComparator {
         )
     }
 
-    /**
-     * Costruisce la matrice di compatibilità N x N per tutte le campane passate.
-     */
     fun buildCompatibilityMatrix(bowls: List<SingingBowlEntity>): CompatibilityMatrixReport {
         val sorted = bowls.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0 }
         val n = sorted.size
@@ -479,54 +634,326 @@ object HarmonicComparator {
         )
     }
 
-    /**
-     * Progetta un set armonico ottimale da 2 a 14 campane massimizzando la consonanza globale,
-     * la coerenza di diapason (432 Hz / 440 Hz / Misto) e la combinazione dei 3 livelli bioacustici
-     * (Detox Mentale, Rilassamento Somatico, Ipnotico & Viaggio Mentale).
-     */
+    fun buildTherapeuticProtocolDetails(
+        sortedBowls: List<SingingBowlEntity>,
+        matrix: CompatibilityMatrixReport,
+        levels: SetCharacteristicLevels,
+        archetype: HarmonicSetArchetype?,
+        sessionDurationMin: Int = archetype?.suggestedDurationMin ?: 45
+    ): ProtocolTextsBundle {
+        val freqs = matrix.frequenciesHz
+        val minF = freqs.minOrNull() ?: 120.0
+        val maxF = freqs.maxOrNull() ?: 440.0
+        val binauralPairs = matrix.pairDetails.filter { (it.directBeatHz ?: 99.0) in 0.8..12.0 }
+        val purePairsCount = matrix.pairDetails.count { it.justIntonationMatch != null || it.consonanceScore >= 82 }
+
+        val archName = archetype?.takeIf { it != HarmonicSetArchetype.CUSTOM }?.label
+            ?: "Set Armonico Combinato (${levels.extendedSummaryBadge()})"
+
+        val functionAndEffects = buildString {
+            append("Il set \"$archName\" opera su un'estensione frequenziale compresa tra ${String.format(Locale.US, "%.1f", minF)} Hz e ${String.format(Locale.US, "%.1f", maxF)} Hz ")
+            append("con un indice di consonanza inter-campana di ${String.format(Locale.US, "%.1f", matrix.averageConsonanceScore)}/100. ")
+            if (binauralPairs.isNotEmpty()) {
+                val p = binauralPairs.first()
+                val beatVal = p.directBeatHz ?: 3.5
+                val waveBand = when {
+                    beatVal < 4.0 -> "Delta (0.5–4 Hz, rigenerazione profonda e sospensione del senso del tempo)"
+                    beatVal <= 7.5 -> "Theta (4–7.5 Hz, stato onirico, creatività intuitiva e rilascio emotivo)"
+                    else -> "Alpha (8–12 Hz, calma vigile e presenza mentale)"
+                }
+                append("L'interazione tra ${p.bowlAName} e ${p.bowlBName} genera un battimento acustico naturale di ${String.format(Locale.US, "%.2f", beatVal)} Hz che favorisce la sincronizzazione cerebrale in banda $waveBand. ")
+            }
+            if (levels.somaticBodyLevel >= 2 || minF < 175.0) {
+                append("Le componenti gravi ad alta massa meccanica trasmettono micro-vibrazioni meccaniche ai tessuti e ai liquidi corporei, stimolando il nervo vago e la risposta parasimpatica. ")
+            }
+            if (levels.mentalDetoxLevel >= 2) {
+                append("I sovratoni cristallini puri ad elevato rapporto armonico/rumore (HNR) interrompono i circuiti del rimuginio cognitivo, creando uno spazio mentale limpido e silenzioso.")
+            }
+        }
+
+        val therapeuticBenefits = buildString {
+            val items = mutableListOf<String>()
+            if (levels.mentalDetoxLevel >= 2) {
+                items.add("• Detox Mentale & Chiarezza: riduzione immediata del sovraccarico cognitivo, miglioramento della concentrazione e silenzio interiore.")
+            }
+            if (levels.relaxationLevel >= 2) {
+                items.add("• Rilassamento Somatico: scioglimento delle tensioni miofasciali profonde, rallentamento della frequenza cardiaca e regolarizzazione del respiro.")
+            }
+            if (levels.hypnoticJourneyLevel >= 2) {
+                items.add("• Viaggio Ipnotico & Meditativo: facilitazione degli stati di coscienza non ordinari (onde Theta/Delta), visualizzazione guidata e riequilibrio emotivo.")
+            }
+            if (levels.somaticBodyLevel >= 2) {
+                items.add("• Trattamento Corporeo Diretto: trasmissione vibratoria profonda su plesso solare, torace, colonna vertebrale e articolazioni.")
+            }
+            if (purePairsCount >= 1 || levels.pureHarmonyLevel >= 2) {
+                items.add("• Risonanza Armonica Avvolgente: fusione delle parziali naturali (quinte, quarte e ottave giuste) ideale per bagni sonori di gruppo e armonizzazione ambientale.")
+            }
+            if (items.isEmpty()) {
+                items.add("• Riequilibrio Psico-Acustico Generale: armonizzazione progressiva attraverso timbri complementari.")
+            }
+            append(items.joinToString("\n"))
+        }
+
+        val playingGuide = buildString {
+            append("1. Scelta dei Battenti (Mallets): utilizzare un battente grande in feltro morbido per le campane gravi (< 190 Hz) in modo da estrarre la fondamentale F0 calda senza spigoli metallici; impiegare feltro medio o legno rivestito per le campane intermedie e acute per far emergere la brillantezza di F1/F2.\n")
+            append("2. Modalità A (Percussione) vs Modalità B (Sfregamento): iniziare ogni fase con tocchi percussivi spaziati lasciando decadere almeno il 60% del tempo T20 prima del colpo successivo. Introdurre lo sfregamento continuo (Modalità B) con rotazione lenta e pressione costante sul bordo esterno per creare un tappeto armonico continuo e modulare il Wha-Wha.\n")
+            append("3. Gestione delle Coppie Binaurali e Accordi: quando due campane distano meno di 7 Hz, percuoterle a distanza di 1,5 secondi l'una dall'altra per innescare la pulsazione binaurale; evitare invece di percuotere simultaneamente campane con intervalli dissonanti stretti, preferendo l'alternanza temporale.")
+        }
+
+        // Assegna zone corporee e spaziali univoche e bilanciate per lo schema grafico
+        val primaryBinaural = binauralPairs.firstOrNull()
+        val usedZones = mutableSetOf<BodyPlacementZone>()
+        var semicircleSideToggle = false
+
+        val bowlRoles = sortedBowls.mapIndexed { idx, b ->
+            val ac = b.percussionAnalysis ?: b.rimmingAnalysis
+            val f0 = ac?.fundamentalHz ?: 220.0
+            val note = ac?.let {
+                if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
+            } ?: "--"
+
+            val zone: BodyPlacementZone = when {
+                primaryBinaural != null && b.id == primaryBinaural.bowlAId && BodyPlacementZone.EARS_BINAURAL_LEFT !in usedZones ->
+                    BodyPlacementZone.EARS_BINAURAL_LEFT
+                primaryBinaural != null && b.id == primaryBinaural.bowlBId && BodyPlacementZone.EARS_BINAURAL_RIGHT !in usedZones ->
+                    BodyPlacementZone.EARS_BINAURAL_RIGHT
+                f0 < 165.0 && BodyPlacementZone.SOLAR_PLEXUS !in usedZones ->
+                    BodyPlacementZone.SOLAR_PLEXUS
+                f0 < 195.0 && BodyPlacementZone.PELVIS_LOWER !in usedZones ->
+                    BodyPlacementZone.PELVIS_LOWER
+                f0 in 195.0..265.0 && BodyPlacementZone.HEART_CHEST !in usedZones ->
+                    BodyPlacementZone.HEART_CHEST
+                f0 > 350.0 && BodyPlacementZone.CROWN_ABOVE_HEAD !in usedZones ->
+                    BodyPlacementZone.CROWN_ABOVE_HEAD
+                idx == 0 && BodyPlacementZone.FEET_GROUNDING !in usedZones ->
+                    BodyPlacementZone.FEET_GROUNDING
+                idx == sortedBowls.lastIndex && BodyPlacementZone.CROWN_ABOVE_HEAD !in usedZones ->
+                    BodyPlacementZone.CROWN_ABOVE_HEAD
+                else -> {
+                    semicircleSideToggle = !semicircleSideToggle
+                    if (semicircleSideToggle) BodyPlacementZone.SEMICIRCLE_LEFT else BodyPlacementZone.SEMICIRCLE_RIGHT
+                }
+            }
+            usedZones.add(zone)
+
+            val role = when (zone) {
+                BodyPlacementZone.EARS_BINAURAL_LEFT -> "Coppia Binaurale Sx • Induzione Theta/Alpha"
+                BodyPlacementZone.EARS_BINAURAL_RIGHT -> "Coppia Binaurale Dx • Induzione Theta/Alpha"
+                BodyPlacementZone.SOLAR_PLEXUS -> "Ancora Somatica Sul Corpo • Plesso Solare"
+                BodyPlacementZone.PELVIS_LOWER -> "Radicamento Somatico • Bacino / Lombare"
+                BodyPlacementZone.HEART_CHEST -> "Risonanza Centrale Sul Corpo • Torace / Cuore"
+                BodyPlacementZone.CROWN_ABOVE_HEAD -> "Apertura Cristallina & Detox • Corona"
+                BodyPlacementZone.FEET_GROUNDING -> "Radicamento Terra • Base dei Piedi"
+                BodyPlacementZone.SEMICIRCLE_LEFT -> "Ponte Armonico Laterale Sx (Polifonia)"
+                BodyPlacementZone.SEMICIRCLE_RIGHT -> "Ponte Armonico Laterale Dx (Polifonia)"
+            }
+
+            val placement = when (zone) {
+                BodyPlacementZone.EARS_BINAURAL_LEFT -> "A sinistra del capo (25–35 cm dall'orecchio Sx) per effetto stereo binaurale"
+                BodyPlacementZone.EARS_BINAURAL_RIGHT -> "A destra del capo (25–35 cm dall'orecchio Dx) per effetto stereo binaurale"
+                BodyPlacementZone.SOLAR_PLEXUS -> "Appoggio diretto sul corpo: plesso solare / addome centrale"
+                BodyPlacementZone.PELVIS_LOWER -> "Appoggio diretto sul corpo: basso ventre / zona lombare"
+                BodyPlacementZone.HEART_CHEST -> "Appoggio diretto sul corpo: centro del petto / sterno"
+                BodyPlacementZone.CROWN_ABOVE_HEAD -> "Oltre la sommità del capo (30–40 cm dalla corona) per diffusione"
+                BodyPlacementZone.FEET_GROUNDING -> "Ai piedi della persona (20–30 cm dalle piante) per radicamento"
+                BodyPlacementZone.SEMICIRCLE_LEFT -> "Semicerchio armonico esterno sinistro (altezza spalle/fianco)"
+                BodyPlacementZone.SEMICIRCLE_RIGHT -> "Semicerchio armonico esterno destro (altezza spalle/fianco)"
+            }
+
+            val mallet = when {
+                f0 < 180.0 -> "Battente grande in feltro morbido (estrazione F0 profonda)"
+                f0 <= 330.0 -> "Battente medio in feltro + batacchio legno/pelle per sfregamento B"
+                else -> "Battente piccolo/medio compatto per attacco nitido e armonici"
+            }
+
+            BowlSetRoleInfo(
+                bowlCode = b.catalogCode,
+                bowlName = b.name,
+                frequencyHz = f0,
+                noteName = note,
+                roleTitle = role,
+                bodyOrSpacePlacement = placement,
+                malletRecommendation = mallet,
+                placementZone = zone
+            )
+        }
+
+        val totalMin = sessionDurationMin.coerceIn(15, 120)
+        val t1End = (totalMin * 0.18).roundToInt().coerceAtLeast(3)
+        val t2End = (totalMin * 0.48).roundToInt().coerceAtLeast(t1End + 4)
+        val t3End = (totalMin * 0.85).roundToInt().coerceAtLeast(t2End + 5)
+
+        val highBowls = sortedBowls.takeLast(min(2, sortedBowls.size))
+        val midBowls = if (sortedBowls.size >= 3) {
+            sortedBowls.subList(1, sortedBowls.size - 1)
+        } else {
+            sortedBowls
+        }
+        val lowBowls = sortedBowls.take(min(2, sortedBowls.size))
+
+        fun formatList(list: List<SingingBowlEntity>): String =
+            list.joinToString(", ") { b ->
+                val f = (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: 0.0
+                "${b.catalogCode} (${String.format(Locale.US, "%.0f", f)} Hz)"
+            }
+
+        val steps = listOf(
+            SetExecutionPhaseStep(
+                phaseTitle = "FASE 1 • Apertura & Detox Mentale",
+                timeRange = "00:00 – ${String.format(Locale.US, "%02d:00", t1End)} (${t1End} min)",
+                bowlsInvolved = formatList(highBowls.reversed()),
+                excitationMode = "Modalità A (Percussione nitida)",
+                executionInstructions = "Tocchi singoli spaziati ogni 12–15 secondi partendo dalla frequenza più acuta a scendere. Lasciare estinguere l'onda prima del colpo successivo.",
+                acousticGoal = "Interrompere il flusso dei pensieri, schiarire il campo percettivo e centrare l'attenzione."
+            ),
+            SetExecutionPhaseStep(
+                phaseTitle = "FASE 2 • Espansione Armonica & Rilassamento",
+                timeRange = "${String.format(Locale.US, "%02d:00", t1End)} – ${String.format(Locale.US, "%02d:00", t2End)} (${t2End - t1End} min)",
+                bowlsInvolved = formatList(midBowls),
+                excitationMode = "Misto A + B (Percussione morbida + Sfregamento)",
+                executionInstructions = "Alternare accordi consonanti (quinte/ottave) con sfregamento continuo lento sul bordo per sovrapporre gli armonici F1/F2 a dinamica dolce (mp).",
+                acousticGoal = "Distensione muscolare progressiva, rallentamento respiratorio e apertura del respiro toracico."
+            ),
+            SetExecutionPhaseStep(
+                phaseTitle = "FASE 3 • Immersione Profonda & Viaggio Ipnotico",
+                timeRange = "${String.format(Locale.US, "%02d:00", t2End)} – ${String.format(Locale.US, "%02d:00", t3End)} (${t3End - t2End} min)",
+                bowlsInvolved = formatList(lowBowls) + if (binauralPairs.isNotEmpty()) " + Coppia Binaurale" else "",
+                excitationMode = "Modalità A grave + B continuo (Layering)",
+                executionInstructions = "Percussione morbida sulle campane gravi (ogni 18–20 sec) combinata con l'attivazione sfasata di 1,5s della coppia binaurale per sostenere il battimento Theta/Delta.",
+                acousticGoal = "Risonanza somatica tissutale profonda, stato onirico rigenerativo e sospensione del tempo."
+            ),
+            SetExecutionPhaseStep(
+                phaseTitle = "FASE 4 • Silenzio Integrativo & Rientro",
+                timeRange = "${String.format(Locale.US, "%02d:00", t3End)} – ${String.format(Locale.US, "%02d:00", totalMin)} (${totalMin - t3End} min)",
+                bowlsInvolved = "Silenzio + Chiusura ${highBowls.lastOrNull()?.catalogCode ?: sortedBowls.last().catalogCode}",
+                excitationMode = "Silenzio assoluto + 1 tocco cristallino finale",
+                executionInstructions = "Mantenere 3–4 minuti di silenzio completo dopo l'ultima coda RT60; concludere con un singolo tocco leggero sulla campana più luminosa per favorire il rientro.",
+                acousticGoal = "Integrazione neuro-acustica dei benefici e risveglio vigile ed equilibrato."
+            )
+        )
+
+        return ProtocolTextsBundle(
+            functionAndEffects = functionAndEffects,
+            therapeuticBenefits = therapeuticBenefits,
+            playingGuide = playingGuide,
+            executionSteps = steps,
+            bowlRoles = bowlRoles
+        )
+    }
+
+    data class ProtocolTextsBundle(
+        val functionAndEffects: String,
+        val therapeuticBenefits: String,
+        val playingGuide: String,
+        val executionSteps: List<SetExecutionPhaseStep>,
+        val bowlRoles: List<BowlSetRoleInfo>
+    )
+
+    fun ensureProtocolPopulated(
+        setDesign: HarmonicSetDesignResult,
+        sessionDurationMin: Int = 45
+    ): HarmonicSetDesignResult {
+        val sorted = setDesign.selectedBowls.sortedBy {
+            (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE
+        }
+        if (sorted.isEmpty()) return setDesign
+        val bundle = buildTherapeuticProtocolDetails(
+            sortedBowls = sorted,
+            matrix = setDesign.matrix,
+            levels = setDesign.appliedLevels,
+            archetype = HarmonicSetArchetype.entries.firstOrNull { it.label == setDesign.setArchetypeLabel },
+            sessionDurationMin = sessionDurationMin
+        )
+        return setDesign.copy(
+            selectedBowls = sorted,
+            functionAndEffectsItalian = setDesign.functionAndEffectsItalian.ifBlank { bundle.functionAndEffects },
+            therapeuticBenefitsItalian = setDesign.therapeuticBenefitsItalian.ifBlank { bundle.therapeuticBenefits },
+            playingTechniqueGuideItalian = setDesign.playingTechniqueGuideItalian.ifBlank { bundle.playingGuide },
+            executionTimelineSteps = bundle.executionSteps,
+            bowlRolesAndPlacement = if (setDesign.bowlRolesAndPlacement.size == sorted.size) {
+                setDesign.bowlRolesAndPlacement
+            } else {
+                bundle.bowlRoles
+            }
+        )
+    }
+
     fun designHarmonicSet(
         availableBowls: List<SingingBowlEntity>,
         desiredCount: Int,
         preferredTuning: TuningReference? = null,
         levels: SetCharacteristicLevels = SetCharacteristicLevels(),
-        archetype: HarmonicSetArchetype? = null
+        archetype: HarmonicSetArchetype? = null,
+        pinnedBowlIds: Set<Long> = emptySet(),
+        excludedBowlIds: Set<Long> = emptySet()
     ): HarmonicSetDesignResult? {
+        val effectiveExcluded = excludedBowlIds - pinnedBowlIds
+        val eligibleBowls = if (effectiveExcluded.isEmpty()) {
+            availableBowls
+        } else {
+            availableBowls.filter { it.id !in effectiveExcluded }
+        }
         val targetN = desiredCount.coerceIn(2, 14)
-        if (availableBowls.size < 2) return null
-        val actualN = min(targetN, availableBowls.size)
+        if (eligibleBowls.size < 2) return null
+        val actualN = min(targetN, eligibleBowls.size)
         val normLevels = levels.clamped()
-        val totalWeight = (normLevels.mentalDetoxLevel + normLevels.relaxationLevel + normLevels.hypnoticJourneyLevel)
-            .coerceAtLeast(1)
-            .toDouble()
+        val totalWeight = (
+            normLevels.mentalDetoxLevel +
+            normLevels.relaxationLevel +
+            normLevels.hypnoticJourneyLevel +
+            normLevels.somaticBodyLevel +
+            normLevels.pureHarmonyLevel +
+            normLevels.sustainEnvelopeLevel
+        ).coerceAtLeast(1).toDouble()
+
         val wDetox = normLevels.mentalDetoxLevel / totalWeight
         val wRelax = normLevels.relaxationLevel / totalWeight
         val wHypno = normLevels.hypnoticJourneyLevel / totalWeight
+        val wSomatic = normLevels.somaticBodyLevel / totalWeight
+        val wPure = normLevels.pureHarmonyLevel / totalWeight
+        val wSustain = normLevels.sustainEnvelopeLevel / totalWeight
 
-        // Pre-calcola le compatibilità a coppie e le affinità sui 3 livelli
-        val pairMap = mutableMapOf<Pair<Long, Long>, PairCompatibilityResult>()
-        for (i in availableBowls.indices) {
-            for (j in (i + 1) until availableBowls.size) {
-                val a = availableBowls[i]
-                val b = availableBowls[j]
-                val res = comparePair(a, b)
-                pairMap[a.id to b.id] = res
-                pairMap[b.id to a.id] = res
-            }
-        }
-        val affinityMap = availableBowls.associate { it.id to computeBowlLevelAffinities(it) }
+        val fullAffinityMap = eligibleBowls.associate { it.id to computeBowlLevelAffinities(it) }
 
         fun bowlIntrinsicFitness(b: SingingBowlEntity): Double {
             val ac = b.percussionAnalysis ?: b.rimmingAnalysis
-            val baseQuality = b.totalQualityScore * 0.25
+            val baseQuality = b.totalQualityScore * 0.24
             val tuningFit = when (preferredTuning) {
                 TuningReference.HZ_432 -> max(0.0, 22.0 - abs(ac?.centsDeviation432 ?: 25.0) * 0.75)
                 TuningReference.HZ_440 -> max(0.0, 22.0 - abs(ac?.centsDeviation440 ?: 25.0) * 0.75)
                 null -> 11.0
             }
-            val (affD, affR, affH) = affinityMap[b.id] ?: Triple(60.0, 60.0, 60.0)
-            val levelAlignment = (affD * wDetox + affR * wRelax + affH * wHypno) * 0.55
+            val aff = fullAffinityMap[b.id] ?: BowlAffinities(60.0, 60.0, 60.0, 60.0, 60.0, 60.0)
+            val levelAlignment = (
+                aff.detox * wDetox +
+                aff.relaxation * wRelax +
+                aff.hypnotic * wHypno +
+                aff.somaticBody * wSomatic +
+                aff.pureHarmony * wPure +
+                aff.sustainEnvelope * wSustain
+            ) * 0.58
             return baseQuality + tuningFit + levelAlignment
         }
+
+        val candidatePool = selectCandidatePoolForDesign(
+            availableBowls = eligibleBowls,
+            pinnedBowlIds = pinnedBowlIds,
+            scoreFn = ::bowlIntrinsicFitness
+        )
+
+        val pairMap = mutableMapOf<Pair<Long, Long>, PairCompatibilityResult>()
+        for (i in candidatePool.indices) {
+            for (j in (i + 1) until candidatePool.size) {
+                val a = candidatePool[i]
+                val b = candidatePool[j]
+                val res = comparePair(a, b)
+                pairMap[a.id to b.id] = res
+                pairMap[b.id to a.id] = res
+            }
+        }
+
+        val validPinned = candidatePool.filter { it.id in pinnedBowlIds }.take(actualN)
+        val validPinnedIds = validPinned.map { it.id }.toSet()
 
         fun evaluateSubsetObjective(subset: List<SingingBowlEntity>): Double {
             if (subset.size < 2) return bowlIntrinsicFitness(subset.first())
@@ -534,18 +961,26 @@ object HarmonicComparator {
             var pairCnt = 0
             var spacingScore = 0.0
             var binauralPairsCount = 0
+            var justMatchesCount = 0
 
             for (i in subset.indices) {
                 val fA = (subset[i].percussionAnalysis ?: subset[i].rimmingAnalysis)?.fundamentalHz ?: 220.0
                 for (j in (i + 1) until subset.size) {
                     val fB = (subset[j].percussionAnalysis ?: subset[j].rimmingAnalysis)?.fundamentalHz ?: 220.0
-                    pairSum += pairMap[subset[i].id to subset[j].id]?.consonanceScore?.toDouble() ?: 70.0
+                    val pairRes = pairMap[subset[i].id to subset[j].id]
+                    pairSum += pairRes?.consonanceScore?.toDouble() ?: 70.0
+                    if (pairRes?.justIntonationMatch != null) justMatchesCount++
                     pairCnt++
                     val diff = abs(fA - fB)
                     if (diff in 1.0..6.5) binauralPairsCount++
                     spacingScore += when {
-                        diff < 0.8 -> -20.0
-                        diff in 1.0..6.5 -> if (normLevels.hypnoticJourneyLevel >= 2) 14.0 else if (normLevels.hypnoticJourneyLevel == 0) -10.0 else 4.0
+                        diff < 0.8 -> -22.0
+                        diff in 1.0..6.5 -> when {
+                            normLevels.hypnoticJourneyLevel >= 2 -> 14.0
+                            normLevels.pureHarmonyLevel >= 3 && normLevels.hypnoticJourneyLevel == 0 -> -14.0
+                            normLevels.hypnoticJourneyLevel == 0 -> -9.0
+                            else -> 4.0
+                        }
                         diff > 18.0 -> 3.5
                         else -> -3.5
                     }
@@ -555,39 +990,63 @@ object HarmonicComparator {
             val avgSpacing = if (pairCnt > 0) spacingScore / pairCnt else 0.0
             val intrinsicAvg = subset.map { bowlIntrinsicFitness(it) }.average()
 
-            // Bonus copertura multi-livello: se l'utente attiva più livelli contemporaneamente (es. Trifasico),
-            // premia il set che raggiunge punteggi alti su tutti i livelli richiesti.
-            val maxD = subset.maxOf { affinityMap[it.id]?.first ?: 50.0 }
-            val maxR = subset.maxOf { affinityMap[it.id]?.second ?: 50.0 }
-            val maxH = subset.maxOf { affinityMap[it.id]?.third ?: 50.0 }
-            val avgD = subset.map { affinityMap[it.id]?.first ?: 50.0 }.average()
-            val avgR = subset.map { affinityMap[it.id]?.second ?: 50.0 }.average()
-            val avgH = subset.map { affinityMap[it.id]?.third ?: 50.0 }.average()
+            val maxD = subset.maxOf { fullAffinityMap[it.id]?.detox ?: 50.0 }
+            val maxR = subset.maxOf { fullAffinityMap[it.id]?.relaxation ?: 50.0 }
+            val maxH = subset.maxOf { fullAffinityMap[it.id]?.hypnotic ?: 50.0 }
+            val maxS = subset.maxOf { fullAffinityMap[it.id]?.somaticBody ?: 50.0 }
+            val maxP = subset.maxOf { fullAffinityMap[it.id]?.pureHarmony ?: 50.0 }
+            val maxSu = subset.maxOf { fullAffinityMap[it.id]?.sustainEnvelope ?: 50.0 }
+
+            val avgD = subset.map { fullAffinityMap[it.id]?.detox ?: 50.0 }.average()
+            val avgR = subset.map { fullAffinityMap[it.id]?.relaxation ?: 50.0 }.average()
+            val avgH = subset.map { fullAffinityMap[it.id]?.hypnotic ?: 50.0 }.average()
+            val avgS = subset.map { fullAffinityMap[it.id]?.somaticBody ?: 50.0 }.average()
+            val avgP = subset.map { fullAffinityMap[it.id]?.pureHarmony ?: 50.0 }.average()
+            val avgSu = subset.map { fullAffinityMap[it.id]?.sustainEnvelope ?: 50.0 }.average()
 
             val coverageBonus = (
                 (normLevels.mentalDetoxLevel / 3.0) * (maxD * 0.55 + avgD * 0.45) +
                 (normLevels.relaxationLevel / 3.0) * (maxR * 0.55 + avgR * 0.45) +
-                (normLevels.hypnoticJourneyLevel / 3.0) * (maxH * 0.55 + avgH * 0.45)
-            ) * 0.22
+                (normLevels.hypnoticJourneyLevel / 3.0) * (maxH * 0.55 + avgH * 0.45) +
+                (normLevels.somaticBodyLevel / 3.0) * (maxS * 0.55 + avgS * 0.45) +
+                (normLevels.pureHarmonyLevel / 3.0) * (maxP * 0.55 + avgP * 0.45) +
+                (normLevels.sustainEnvelopeLevel / 3.0) * (maxSu * 0.55 + avgSu * 0.45)
+            ) * 0.14
 
-            val binauralGoalBonus = if (normLevels.hypnoticJourneyLevel >= 2 && binauralPairsCount >= 1) {
-                8.5
-            } else {
-                0.0
+            val freqs = subset.map { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0 }
+            val spanRatio = if ((freqs.minOrNull() ?: 1.0) > 1.0) (freqs.maxOrNull() ?: 1.0) / (freqs.minOrNull() ?: 1.0) else 1.0
+
+            val archetypeBonus = when (archetype) {
+                HarmonicSetArchetype.SEVEN_CENTERS_FULL_SCALE -> if (spanRatio >= 2.2) 10.0 else 0.0
+                HarmonicSetArchetype.SPATIAL_POLAR_CONTRAST -> if (spanRatio >= 2.4) 11.0 else 0.0
+                HarmonicSetArchetype.PURE_CONCERT_HARMONY -> justMatchesCount * 3.5
+                HarmonicSetArchetype.BINAURAL_THETA_TRANCE -> if (binauralPairsCount >= 1) 12.0 else -6.0
+                HarmonicSetArchetype.SOMATIC_BODY_MASSAGE -> if ((freqs.minOrNull() ?: 220.0) < 170.0) 9.0 else 0.0
+                else -> if (normLevels.hypnoticJourneyLevel >= 2 && binauralPairsCount >= 1) 7.5 else 0.0
             }
 
-            return avgCons * 0.62 + intrinsicAvg * 0.38 + avgSpacing + coverageBonus + binauralGoalBonus
+            val consWeight = if (normLevels.pureHarmonyLevel >= 3) 0.68 else 0.60
+            return avgCons * consWeight + intrinsicAvg * (1.0 - consWeight) + avgSpacing + coverageBonus + archetypeBonus
         }
 
-        // Ricerca multi-start greedy + swap refinement per trovare il sottoinsieme di dimensione actualN con punteggio massimo
         var bestSet = emptyList<SingingBowlEntity>()
         var bestObjective = Double.NEGATIVE_INFINITY
 
-        val orderedSeeds = availableBowls.sortedByDescending { bowlIntrinsicFitness(it) }.take(min(12, availableBowls.size))
+        val unpinnedCandidates = candidatePool.filter { it.id !in validPinnedIds }
+        val orderedSeeds = if (validPinned.isNotEmpty()) {
+            listOf(validPinned.first())
+        } else {
+            unpinnedCandidates.sortedByDescending { bowlIntrinsicFitness(it) }.take(min(12, unpinnedCandidates.size))
+        }
 
         for (seed in orderedSeeds) {
-            val current = mutableListOf(seed)
-            val remaining = availableBowls.filter { it.id != seed.id }.toMutableList()
+            val current = if (validPinned.isNotEmpty()) {
+                validPinned.toMutableList()
+            } else {
+                mutableListOf(seed)
+            }
+            val currentIds = current.map { it.id }.toMutableSet()
+            val remaining = candidatePool.filter { it.id !in currentIds }.toMutableList()
 
             while (current.size < actualN && remaining.isNotEmpty()) {
                 var bestCand: SingingBowlEntity? = null
@@ -609,7 +1068,6 @@ object HarmonicComparator {
                 } else break
             }
 
-            // Raffinamento 2-opt: scambia localmente coppie (campana nel set <-> campana esclusa) finché migliora l'obiettivo
             if (remaining.isNotEmpty() && current.size >= 2) {
                 var improved = true
                 var passes = 0
@@ -620,6 +1078,7 @@ object HarmonicComparator {
                     var bestSwapIdx = -1
                     var bestRemIdx = -1
                     for (selIdx in current.indices) {
+                        if (current[selIdx].id in validPinnedIds) continue
                         val originalBowl = current[selIdx]
                         for (remIdx in remaining.indices) {
                             val candBowl = remaining[remIdx]
@@ -673,28 +1132,22 @@ object HarmonicComparator {
         val archetypeTitle = archetype?.takeIf { it != HarmonicSetArchetype.CUSTOM }?.label
             ?: "Combinazione Su Misura (${normLevels.summaryBadge()})"
 
-        val phaseProtocol = when {
-            normLevels.mentalDetoxLevel >= 2 && normLevels.relaxationLevel >= 2 && normLevels.hypnoticJourneyLevel >= 2 ->
-                "Protocollo consigliato: 1) Apertura Detox con le campane più acute (${String.format("%.0f", maxF)} Hz) per schiarire la mente; 2) Fase centrale di Rilassamento sulle frequenze medie; 3) Immersione Ipnotica finale sulle campane gravi (${String.format("%.0f", minF)} Hz) e battimenti binaurali."
-            normLevels.hypnoticJourneyLevel >= 3 ->
-                "Protocollo consigliato: sfregamento lento e percussione morbida alternata per attivare i battimenti Theta/Delta e favorire il viaggio onirico."
-            normLevels.mentalDetoxLevel >= 3 && normLevels.hypnoticJourneyLevel == 0 ->
-                "Protocollo consigliato: tocchi nitidi e spaziati dal registro medio all'acuto per massimizzare la pulizia mentale e la chiarezza percettiva."
-            normLevels.relaxationLevel >= 3 ->
-                "Protocollo consigliato: progressione ascendente dolce lasciando decadere completamente ogni armonico per un rilassamento somatico profondo."
-            else ->
-                "Protocollo consigliato: progressione armonica graduale con ascolto prolungato delle code di risonanza."
-        }
+        val protocolBundle = buildTherapeuticProtocolDetails(
+            sortedBowls = bestSet,
+            matrix = finalMatrix,
+            levels = normLevels,
+            archetype = archetype,
+            sessionDurationMin = archetype?.suggestedDurationMin ?: 45
+        )
 
         val summary = buildString {
-            append("$archetypeTitle [${normLevels.summaryBadge()}] — ")
+            append("$archetypeTitle [${normLevels.extendedSummaryBadge()}] — ")
             append("Estensione ${String.format("%.1f", minF)}–${String.format("%.1f", maxF)} Hz, ")
-            append("consonanza media ${String.format("%.1f", finalMatrix.averageConsonanceScore)}/100. ")
-            append(phaseProtocol)
+            append("consonanza media ${String.format("%.1f", finalMatrix.averageConsonanceScore)}/100.")
         }
 
         val verdictLbl = deriveCompatibilityVerdict(overallScore)
-        val charName = deriveSetCharacterName(bestSet, overallScore, minF, maxF, finalMatrix, normLevels)
+        val charName = deriveSetCharacterName(bestSet, overallScore, minF, maxF, finalMatrix, normLevels, archetype)
 
         return HarmonicSetDesignResult(
             targetCount = bestSet.size,
@@ -709,14 +1162,15 @@ object HarmonicComparator {
             setCharacterName = charName,
             compatibilityVerdictLabel = verdictLbl,
             appliedLevels = normLevels,
-            setArchetypeLabel = archetypeTitle
+            setArchetypeLabel = archetypeTitle,
+            functionAndEffectsItalian = protocolBundle.functionAndEffects,
+            therapeuticBenefitsItalian = protocolBundle.therapeuticBenefits,
+            playingTechniqueGuideItalian = protocolBundle.playingGuide,
+            executionTimelineSteps = protocolBundle.executionSteps,
+            bowlRolesAndPlacement = protocolBundle.bowlRoles
         )
     }
 
-    /**
-     * Valuta un set personalizzato scelto manualmente dall'utente (da 2 fino a 9 campane),
-     * calcolando il grado di compatibilità complessivo e suggerendo l'utilizzo ottimale.
-     */
     fun evaluateCustomSet(
         selectedBowls: List<SingingBowlEntity>,
         preferredTuning: TuningReference? = null
@@ -732,44 +1186,34 @@ object HarmonicComparator {
         val avgQuality = sorted.map { it.totalQualityScore }.average()
         val overallScore = (matrix.averageConsonanceScore * 0.72 + avgQuality * 0.28).roundToInt().coerceIn(25, 100)
 
-        // Stima i 3 livelli naturali espressi dal set manuale scelto
         val affinities = sorted.map { computeBowlLevelAffinities(it) }
-        val estDetox = ((affinities.map { it.first }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3)
-        val estRelax = ((affinities.map { it.second }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3)
-        val estHypno = ((affinities.map { it.third }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3)
-        val estimatedLevels = SetCharacteristicLevels(estDetox, estRelax, estHypno)
+        val estimatedLevels = SetCharacteristicLevels(
+            mentalDetoxLevel = ((affinities.map { it.detox }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3),
+            relaxationLevel = ((affinities.map { it.relaxation }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3),
+            hypnoticJourneyLevel = ((affinities.map { it.hypnotic }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3),
+            somaticBodyLevel = ((affinities.map { it.somaticBody }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3),
+            pureHarmonyLevel = ((affinities.map { it.pureHarmony }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3),
+            sustainEnvelopeLevel = ((affinities.map { it.sustainEnvelope }.average() / 100.0) * 3.0).roundToInt().coerceIn(0, 3)
+        )
 
-        val compatLabel = when {
-            overallScore >= 85 -> "Compatibilità Eccellente (Set Armonico da Concerto / Master)"
-            overallScore >= 74 -> "Ottima Compatibilità (Set Terapeutico Equilibrato)"
-            overallScore >= 62 -> "Buona Compatibilità (Set Versatile con Contrasti Timbrici)"
-            else -> "Compatibilità Moderata (Consigliato uso sequenziale, non simultaneo)"
-        }
-
-        val optimalUsage = when {
-            sorted.size >= 7 && overallScore >= 75 ->
-                "Utilizzo ottimale: Bagno sonoro immersivo completo, armonizzazione dei 7 centri energetici e sessioni di gruppo."
-            sorted.size in 4..6 && overallScore >= 75 ->
-                "Utilizzo ottimale: Trattamento individuale completo (radicamento, cuore e rilassamento profondo) e meditazione guidata."
-            sorted.size in 2..3 && matrix.pairDetails.any { (it.directBeatHz ?: 99.0) in 0.8..6.0 } ->
-                "Utilizzo ottimale: Induzione binaurale (onde Alpha/Theta), rilassamento rapido e lavoro mirato sul sistema nervoso."
-            overallScore >= 68 ->
-                "Utilizzo ottimale: Pratiche meditative, transizioni sonore progressive e sessioni di riequilibrio."
-            else ->
-                "Utilizzo ottimale: Suonare le campane in sequenza alternata (una alla volta) per valorizzarne i timbri distinti."
-        }
+        val protocolBundle = buildTherapeuticProtocolDetails(
+            sortedBowls = sorted,
+            matrix = matrix,
+            levels = estimatedLevels,
+            archetype = null,
+            sessionDurationMin = 45
+        )
 
         val sequence = sorted.mapIndexed { idx, b ->
             val f = (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: 0.0
             "${idx + 1}. ${b.catalogCode} (${b.name}) — ${String.format("%.1f", f)} Hz"
         }
 
-        val summary = "$compatLabel — Punteggio set: $overallScore/100 " +
-            "(consonanza media coppie: ${String.format("%.1f", matrix.averageConsonanceScore)}/100, " +
-            "estensione ${String.format("%.1f", minF)}–${String.format("%.1f", maxF)} Hz). $optimalUsage"
-
         val verdictLbl = deriveCompatibilityVerdict(overallScore)
         val charName = deriveSetCharacterName(sorted, overallScore, minF, maxF, matrix)
+        val summary = "$verdictLbl — Punteggio set: $overallScore/100 " +
+            "(consonanza media coppie: ${String.format("%.1f", matrix.averageConsonanceScore)}/100, " +
+            "estensione ${String.format("%.1f", minF)}–${String.format("%.1f", maxF)} Hz)."
 
         return HarmonicSetDesignResult(
             targetCount = sorted.size,
@@ -784,7 +1228,12 @@ object HarmonicComparator {
             setCharacterName = charName,
             compatibilityVerdictLabel = verdictLbl,
             appliedLevels = estimatedLevels,
-            setArchetypeLabel = "Set Manuale (${estimatedLevels.summaryBadge()})"
+            setArchetypeLabel = "Set Manuale (${estimatedLevels.summaryBadge()})",
+            functionAndEffectsItalian = protocolBundle.functionAndEffects,
+            therapeuticBenefitsItalian = protocolBundle.therapeuticBenefits,
+            playingTechniqueGuideItalian = protocolBundle.playingGuide,
+            executionTimelineSteps = protocolBundle.executionSteps,
+            bowlRolesAndPlacement = protocolBundle.bowlRoles
         )
     }
 }
