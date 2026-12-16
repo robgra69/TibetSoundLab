@@ -2743,19 +2743,19 @@ object PdfCertificateGenerator {
         canvas.drawText("di profondità somatica e tenuta", legRect.left + 13f, legRect.top + 13.6f, pLeg)
     }
 
-    private fun pdfShortZoneTitle(zone: BodyPlacementZone): String = when (zone) {
-        BodyPlacementZone.CROWN_ABOVE_HEAD -> "SOPRA LA TESTA"
+    private fun pdfZoneFullTitle(zone: BodyPlacementZone): String = when (zone) {
+        BodyPlacementZone.CROWN_ABOVE_HEAD -> "SOPRA LA TESTA — CORONA"
         BodyPlacementZone.EARS_BINAURAL_LEFT -> "SPAZIO SINISTRO"
         BodyPlacementZone.EARS_BINAURAL_RIGHT -> "SPAZIO DESTRO"
         BodyPlacementZone.HEART_CHEST -> "SUL CUORE"
         BodyPlacementZone.SOLAR_PLEXUS -> "PLESSO SOLARE"
         BodyPlacementZone.PELVIS_LOWER -> "BACINO / ADDOME"
-        BodyPlacementZone.FEET_GROUNDING -> "AI PIEDI"
-        BodyPlacementZone.SEMICIRCLE_LEFT -> "CAMPO SINISTRO"
-        BodyPlacementZone.SEMICIRCLE_RIGHT -> "CAMPO DESTRO"
+        BodyPlacementZone.FEET_GROUNDING -> "AI PIEDI — RADICAMENTO"
+        BodyPlacementZone.SEMICIRCLE_LEFT -> "SPAZIO SINISTRO"
+        BodyPlacementZone.SEMICIRCLE_RIGHT -> "SPAZIO DESTRO"
     }
 
-    private fun pdfShortMallet(mallet: String): String = when {
+    private fun pdfMalletShort(mallet: String): String = when {
         mallet.contains("grande", ignoreCase = true) -> "Mazza Feltro Pesante"
         mallet.contains("piccolo", ignoreCase = true) -> "Mazza Feltro Compatta"
         else -> "Mazza Feltro Media"
@@ -2763,7 +2763,7 @@ object PdfCertificateGenerator {
 
     /**
      * Disegna lo schema grafico vettoriale del posizionamento delle campane intorno e sul corpo
-     * con sagoma centrale supina, riquadri callout laterali collegati e legenda contatto/spazio.
+     * fedele al layout approvato (sagoma supina centrale, semicerchio sonoro, marker numerati e callout laterali).
      */
     private fun drawSetBodyPlacementDiagram(
         canvas: Canvas,
@@ -2795,21 +2795,21 @@ object PdfCertificateGenerator {
         )
 
         val cx = left + width * 0.50f
-        val cy = top + height * 0.52f
-        val semiRx = 82f
-        val semiRy = minOf(height * 0.39f, 78f)
+        val cy = top + height * 0.50f
+        val semiRx = 58f
+        val semiRy = minOf(height * 0.37f, 76f)
 
         // Aloni concentrici radiali
         val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(26, 77, 208, 225)
+            color = Color.argb(24, 77, 208, 225)
             strokeWidth = 0.7f
             style = Paint.Style.STROKE
         }
         for (ring in 1..3) {
-            canvas.drawCircle(cx, cy - semiRy * 0.12f, semiRx * (0.48f + ring * 0.16f), auraPaint)
+            canvas.drawCircle(cx, cy - semiRy * 0.10f, semiRx * (0.52f + ring * 0.17f), auraPaint)
         }
 
-        // Semicerchio esterno acustico (alone dorato tratteggiato)
+        // Semicerchio esterno acustico tratteggiato
         val semiPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(120, 212, 175, 55)
             strokeWidth = 1.0f
@@ -2820,7 +2820,7 @@ object PdfCertificateGenerator {
 
         // Sagoma anatomica supina stilizzata
         val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(35, 52, 70)
+            color = Color.rgb(34, 51, 68)
             style = Paint.Style.FILL
         }
         val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2829,41 +2829,43 @@ object PdfCertificateGenerator {
             style = Paint.Style.STROKE
         }
 
-        val headR = 11f
+        val headR = 10.5f
         val headCy = cy - semiRy * 0.56f
+        canvas.drawRoundRect(
+            RectF(cx - 13f, headCy - headR - 4f, cx + 13f, headCy - headR + 4f),
+            3.5f,
+            3.5f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(26, 37, 48) }
+        )
         canvas.drawCircle(cx, headCy, headR, bodyFill)
         canvas.drawCircle(cx, headCy, headR, bodyStroke)
 
-        // Collo
         val neckTop = headCy + headR - 1f
         canvas.drawRect(cx - 4f, neckTop, cx + 4f, neckTop + 5f, bodyFill)
 
-        // Torso & Bacino
-        val torsoLeft = cx - 17f
+        val torsoLeft = cx - 16f
         val torsoTop = neckTop + 4f
-        val torsoRight = cx + 17f
+        val torsoRight = cx + 16f
         val torsoBottom = cy + semiRy * 0.34f
         val torsoRect = RectF(torsoLeft, torsoTop, torsoRight, torsoBottom)
-        canvas.drawRoundRect(torsoRect, 10f, 10f, bodyFill)
-        canvas.drawRoundRect(torsoRect, 10f, 10f, bodyStroke)
+        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyFill)
+        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyStroke)
 
-        // Braccia
-        val leftArm = RectF(torsoLeft - 8.5f, torsoTop + 3f, torsoLeft - 2f, torsoBottom - 4f)
-        val rightArm = RectF(torsoRight + 2f, torsoTop + 3f, torsoRight + 8.5f, torsoBottom - 4f)
-        canvas.drawRoundRect(leftArm, 3.5f, 3.5f, bodyFill)
-        canvas.drawRoundRect(leftArm, 3.5f, 3.5f, bodyStroke)
-        canvas.drawRoundRect(rightArm, 3.5f, 3.5f, bodyFill)
-        canvas.drawRoundRect(rightArm, 3.5f, 3.5f, bodyStroke)
+        val leftArm = RectF(torsoLeft - 7.5f, torsoTop + 3f, torsoLeft - 2f, torsoBottom - 4f)
+        val rightArm = RectF(torsoRight + 2f, torsoTop + 3f, torsoRight + 7.5f, torsoBottom - 4f)
+        canvas.drawRoundRect(leftArm, 3f, 3f, bodyFill)
+        canvas.drawRoundRect(leftArm, 3f, 3f, bodyStroke)
+        canvas.drawRoundRect(rightArm, 3f, 3f, bodyFill)
+        canvas.drawRoundRect(rightArm, 3f, 3f, bodyStroke)
 
-        // Gambe
         val legsTop = torsoBottom + 2f
-        val legsBottom = cy + semiRy * 0.80f
-        val leftLeg = RectF(cx - 14f, legsTop, cx - 2f, legsBottom)
-        val rightLeg = RectF(cx + 2f, legsTop, cx + 14f, legsBottom)
-        canvas.drawRoundRect(leftLeg, 4f, 4f, bodyFill)
-        canvas.drawRoundRect(leftLeg, 4f, 4f, bodyStroke)
-        canvas.drawRoundRect(rightLeg, 4f, 4f, bodyFill)
-        canvas.drawRoundRect(rightLeg, 4f, 4f, bodyStroke)
+        val legsBottom = cy + semiRy * 0.78f
+        val leftLeg = RectF(cx - 13f, legsTop, cx - 2f, legsBottom)
+        val rightLeg = RectF(cx + 2f, legsTop, cx + 13f, legsBottom)
+        canvas.drawRoundRect(leftLeg, 3.5f, 3.5f, bodyFill)
+        canvas.drawRoundRect(leftLeg, 3.5f, 3.5f, bodyStroke)
+        canvas.drawRoundRect(rightLeg, 3.5f, 3.5f, bodyFill)
+        canvas.drawRoundRect(rightLeg, 3.5f, 3.5f, bodyStroke)
 
         val bowlColors = listOf(
             Color.rgb(255, 213, 79),
@@ -2880,32 +2882,31 @@ object PdfCertificateGenerator {
         val leftList = mutableListOf<Int>()
         val rightList = mutableListOf<Int>()
         roles.forEachIndexed { idx, r ->
-            val goLeft = when (r.placementZone) {
+            when (r.placementZone) {
                 BodyPlacementZone.EARS_BINAURAL_LEFT,
                 BodyPlacementZone.SEMICIRCLE_LEFT,
                 BodyPlacementZone.HEART_CHEST,
-                BodyPlacementZone.PELVIS_LOWER -> true
-                else -> false
+                BodyPlacementZone.PELVIS_LOWER -> leftList.add(idx)
+                else -> rightList.add(idx)
             }
-            if (goLeft) leftList.add(idx) else rightList.add(idx)
         }
         if (leftList.isEmpty() && roles.size >= 2) {
             rightList.clear()
             roles.indices.forEach { if (it % 2 == 1) leftList.add(it) else rightList.add(it) }
         }
 
-        val cardW = (cx - semiRx - left - 18f).coerceAtLeast(126f)
+        val cardW = (cx - semiRx - left - 18f).coerceAtLeast(136f)
         val leftCardX = left + 10f
         val rightCardX = left + width - 10f - cardW
 
         val cardCenterY = mutableMapOf<Int, Float>()
-        val leftSpacing = ((height - 34f) / maxOf(leftList.size, 1)).coerceAtMost(38f)
+        val leftSpacing = ((height - 46f) / maxOf(leftList.size, 1)).coerceAtMost(42f)
         leftList.forEachIndexed { posIdx, roleIdx ->
-            cardCenterY[roleIdx] = top + 26f + posIdx * leftSpacing + 12f
+            cardCenterY[roleIdx] = top + 25f + posIdx * leftSpacing + 11.5f
         }
-        val rightSpacing = ((height - 52f) / maxOf(rightList.size, 1)).coerceAtMost(36f)
+        val rightSpacing = ((height - 62f) / maxOf(rightList.size, 1)).coerceAtMost(38f)
         rightList.forEachIndexed { posIdx, roleIdx ->
-            cardCenterY[roleIdx] = top + 26f + posIdx * rightSpacing + 12f
+            cardCenterY[roleIdx] = top + 25f + posIdx * rightSpacing + 11.5f
         }
 
         var leftSlot = 0
@@ -2913,29 +2914,29 @@ object PdfCertificateGenerator {
 
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorObsidian
-            textSize = 7.2f
+            textSize = 7.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val pCardTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 6.2f
+            textSize = 6.0f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val pCardSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(207, 216, 220)
-            textSize = 5.4f
+            textSize = 5.3f
         }
         val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 
         roles.forEachIndexed { idx, r ->
             val (bx, by) = when (r.placementZone) {
-                BodyPlacementZone.CROWN_ABOVE_HEAD -> cx to (headCy - headR - 14f)
-                BodyPlacementZone.EARS_BINAURAL_LEFT -> (cx - headR - 16f) to headCy
-                BodyPlacementZone.EARS_BINAURAL_RIGHT -> (cx + headR + 16f) to headCy
+                BodyPlacementZone.CROWN_ABOVE_HEAD -> cx to (headCy - headR - 13f)
+                BodyPlacementZone.EARS_BINAURAL_LEFT -> (cx - headR - 15f) to headCy
+                BodyPlacementZone.EARS_BINAURAL_RIGHT -> (cx + headR + 15f) to headCy
                 BodyPlacementZone.HEART_CHEST -> cx to (torsoTop + torsoRect.height() * 0.25f)
                 BodyPlacementZone.SOLAR_PLEXUS -> cx to (torsoTop + torsoRect.height() * 0.55f)
                 BodyPlacementZone.PELVIS_LOWER -> cx to (torsoTop + torsoRect.height() * 0.85f)
-                BodyPlacementZone.FEET_GROUNDING -> cx to (legsBottom + 13f)
+                BodyPlacementZone.FEET_GROUNDING -> cx to (legsBottom + 12f)
                 BodyPlacementZone.SEMICIRCLE_LEFT -> {
                     val s = leftSlot++
                     (cx - semiRx * 0.78f) to (torsoTop + 12f + s * 22f).coerceAtMost(legsBottom - 8f)
@@ -2956,7 +2957,6 @@ object PdfCertificateGenerator {
             val edgeX = if (isLeft) cRight else cLeft
             val elbowX = if (isLeft) minOf(bx - 10f, edgeX + 10f) else maxOf(bx + 10f, edgeX - 10f)
 
-            // Linea di raccordo angolata
             val lPath = Path().apply {
                 moveTo(bx, by)
                 lineTo(elbowX, cY)
@@ -2969,7 +2969,6 @@ object PdfCertificateGenerator {
             })
             canvas.drawCircle(edgeX, cY, 1.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
 
-            // Box callout laterale
             val cRect = RectF(cLeft, cTop, cRight, cTop + cH)
             canvas.drawRoundRect(cRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(21, 30, 40) })
             canvas.drawRoundRect(cRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2978,25 +2977,26 @@ object PdfCertificateGenerator {
                 style = Paint.Style.STROKE
             })
             pCardTitle.color = col
-            val line1 = "${idx + 1} • ${pdfShortZoneTitle(r.placementZone)} (${fmt0(r.frequencyHz)} Hz)"
+            val noteClean = r.noteName.substringBefore(" ").trim().takeIf { it.isNotBlank() && it != "--" }
+            val hzLbl = if (noteClean != null) "$noteClean — ${fmt1(r.frequencyHz)} Hz" else "${fmt1(r.frequencyHz)} Hz"
+            val line1 = "${idx + 1} • ${pdfZoneFullTitle(r.placementZone)} ($hzLbl)"
             val contactTxt = if (r.placementZone.isOnBody) "Sul Corpo" else "Spazio Sonoro"
-            val line2 = "${r.bowlCode} • $contactTxt • ${pdfShortMallet(r.malletRecommendation)}"
+            val line2 = "$contactTxt • ${pdfMalletShort(r.malletRecommendation)}"
             canvas.drawText(truncate(line1, cardW - 8f, pCardTitle), cLeft + 4f, cTop + 9.5f, pCardTitle)
             canvas.drawText(truncate(line2, cardW - 8f, pCardSub), cLeft + 4f, cTop + 18.5f, pCardSub)
 
-            // Marker campana sulla sagoma / spazio
-            canvas.drawCircle(bx, by, 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawCircle(bx, by, 9.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(65, Color.red(col), Color.green(col), Color.blue(col))
             })
-            canvas.drawCircle(bx, by, 7.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+            canvas.drawCircle(bx, by, 7.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
             if (r.placementZone.isOnBody) {
-                canvas.drawCircle(bx, by, 8.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                canvas.drawCircle(bx, by, 8.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE
                     strokeWidth = 0.85f
                     style = Paint.Style.STROKE
                 })
             } else {
-                canvas.drawCircle(bx, by, 9.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                canvas.drawCircle(bx, by, 8.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = col
                     strokeWidth = 0.75f
                     style = Paint.Style.STROKE
@@ -3005,6 +3005,16 @@ object PdfCertificateGenerator {
             }
             canvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
         }
+
+        // Etichetta CAMPO ACUSTICO SEMICERCHIO SONORO in basso a sinistra
+        val pField = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(176, 190, 197)
+            textSize = 5.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val fBottom = top + height - 8f
+        canvas.drawText("CAMPO ACUSTICO", left + 10f, fBottom - 7f, pField)
+        canvas.drawText("SEMICERCHIO SONORO", left + 10f, fBottom, pField)
 
         // Legenda in basso a destra (Sul Corpo vs Nello Spazio Sonoro)
         val legW = 128f

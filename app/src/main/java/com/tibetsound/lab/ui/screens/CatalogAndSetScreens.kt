@@ -2315,19 +2315,19 @@ private fun ExecutionTimelineSection(
     }
 }
 
-private fun shortZoneTitleForCallout(zone: BodyPlacementZone): String = when (zone) {
-    BodyPlacementZone.CROWN_ABOVE_HEAD -> "SOPRA LA TESTA"
+private fun zoneHeadingLabel(zone: BodyPlacementZone): String = when (zone) {
+    BodyPlacementZone.CROWN_ABOVE_HEAD -> "SOPRA LA TESTA — CORONA"
     BodyPlacementZone.EARS_BINAURAL_LEFT -> "SPAZIO SINISTRO"
     BodyPlacementZone.EARS_BINAURAL_RIGHT -> "SPAZIO DESTRO"
     BodyPlacementZone.HEART_CHEST -> "SUL CUORE"
     BodyPlacementZone.SOLAR_PLEXUS -> "PLESSO SOLARE"
     BodyPlacementZone.PELVIS_LOWER -> "BACINO / ADDOME"
-    BodyPlacementZone.FEET_GROUNDING -> "AI PIEDI"
-    BodyPlacementZone.SEMICIRCLE_LEFT -> "CAMPO SINISTRO"
-    BodyPlacementZone.SEMICIRCLE_RIGHT -> "CAMPO DESTRO"
+    BodyPlacementZone.FEET_GROUNDING -> "AI PIEDI — RADICAMENTO"
+    BodyPlacementZone.SEMICIRCLE_LEFT -> "SPAZIO SINISTRO"
+    BodyPlacementZone.SEMICIRCLE_RIGHT -> "SPAZIO DESTRO"
 }
 
-private fun shortMalletLabel(mallet: String): String = when {
+private fun malletShortDesc(mallet: String): String = when {
     mallet.contains("grande", ignoreCase = true) -> "Mazza Feltro Pesante"
     mallet.contains("piccolo", ignoreCase = true) -> "Mazza Feltro Compatta"
     else -> "Mazza Feltro Media"
@@ -2352,35 +2352,30 @@ private fun BodyAndSpacePlacementDiagram(
         Color(0xFFA1887F)
     )
 
-    // Suddivide le campane in colonna sinistra e colonna destra in base alla zona anatomica/spaziale
+    // Assegna ogni campana al lato sinistro o destro in modo ordinato e leggibile
     val leftIndices = remember(roles) {
-        val list = mutableListOf<Int>()
+        val left = mutableListOf<Int>()
         roles.forEachIndexed { idx, r ->
-            val goLeft = when (r.placementZone) {
+            when (r.placementZone) {
                 BodyPlacementZone.EARS_BINAURAL_LEFT,
                 BodyPlacementZone.SEMICIRCLE_LEFT,
                 BodyPlacementZone.HEART_CHEST,
-                BodyPlacementZone.PELVIS_LOWER -> true
-                BodyPlacementZone.CROWN_ABOVE_HEAD,
-                BodyPlacementZone.EARS_BINAURAL_RIGHT,
-                BodyPlacementZone.SEMICIRCLE_RIGHT,
-                BodyPlacementZone.SOLAR_PLEXUS,
-                BodyPlacementZone.FEET_GROUNDING -> false
+                BodyPlacementZone.PELVIS_LOWER -> left.add(idx)
+                else -> Unit
             }
-            if (goLeft) list.add(idx)
         }
-        // Bilancia se una colonna è vuota e ci sono >= 2 campane
-        if (list.isEmpty() && roles.size >= 2) {
+        if (left.isEmpty() && roles.size >= 2) {
             roles.indices.filter { it % 2 == 1 }
         } else {
-            list
+            left
         }
     }
     val rightIndices = remember(roles, leftIndices) {
         roles.indices.filter { it !in leftIndices }
     }
 
-    val cardCenterYMap = remember(roles) { mutableStateMapOf<Int, Float>() }
+    val rowCount = maxOf(leftIndices.size, rightIndices.size, 1)
+    val diagramHeightDp = (rowCount * 62 + 86).coerceIn(270, 440)
 
     Column(
         modifier = modifier
@@ -2401,42 +2396,64 @@ private fun BodyAndSpacePlacementDiagram(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 270.dp)
+                .height(diagramHeightDp.dp)
         ) {
-            // Livello 1: Canvas centrale con sagoma umana supina, semicerchio acustico, marker e linee di raccordo
+            // Calcola posizioni Y deterministiche dei callout box così linee e card combaciano sempre
+            val leftYs = (0 until leftIndices.size).map { i ->
+                val span = (diagramHeightDp - 78f).coerceAtLeast(60f)
+                val step = if (leftIndices.size > 1) span / (leftIndices.size - 1) else 0f
+                val yDp = if (leftIndices.size == 1) diagramHeightDp * 0.44f else 22f + i * step
+                yDp.dp
+            }
+            val rightYs = (0 until rightIndices.size).map { i ->
+                val span = (diagramHeightDp - 96f).coerceAtLeast(60f)
+                val step = if (rightIndices.size > 1) span / (rightIndices.size - 1) else 0f
+                val yDp = if (rightIndices.size == 1) diagramHeightDp * 0.42f else 18f + i * step
+                yDp.dp
+            }
+
+            // 1) Canvas centrale: sagoma supina, semicerchio sonoro, marker numerati e linee di raccordo
             Canvas(modifier = Modifier.matchParentSize()) {
-                val cx = size.width / 2f
-                val cy = size.height * 0.50f
-                val semiRx = (size.width * 0.25f).coerceIn(52.dp.toPx(), 108.dp.toPx())
-                val semiRy = (size.height * 0.42f).coerceIn(96.dp.toPx(), 150.dp.toPx())
+                val cx = size.width * 0.50f
+                val cy = size.height * 0.48f
+                val semiRx = (size.width * 0.14f).coerceIn(44.dp.toPx(), 64.dp.toPx())
+                val semiRy = (size.height * 0.39f).coerceIn(92.dp.toPx(), 156.dp.toPx())
 
                 // Aloni concentrici radiali intorno al corpo
                 for (ring in 1..3) {
-                    val rr = semiRx * (0.52f + ring * 0.16f)
+                    val rr = semiRx * (0.55f + ring * 0.18f)
                     drawCircle(
                         color = CyanAccent.copy(alpha = 0.08f),
                         radius = rr,
-                        center = Offset(cx, cy - semiRy * 0.12f),
+                        center = Offset(cx, cy - semiRy * 0.10f),
                         style = Stroke(width = 0.8.dp.toPx())
                     )
                 }
 
                 // Semicerchio / campo acustico esterno dorato tratteggiato
                 drawOval(
-                    color = GoldAccent.copy(alpha = 0.42f),
+                    color = GoldAccent.copy(alpha = 0.45f),
                     topLeft = Offset(cx - semiRx, cy - semiRy),
                     size = Size(semiRx * 2f, semiRy * 2f),
                     style = Stroke(
                         width = 1.1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
                     )
                 )
 
                 // Sagoma anatomica supina stilizzata e proporzionata
-                val bodyFill = Color(0xFF233446)
+                val bodyFill = Color(0xFF223344)
                 val bodyStroke = CyanAccent.copy(alpha = 0.65f)
-                val headR = 13.dp.toPx()
+                val headR = 11.dp.toPx()
                 val headCy = cy - semiRy * 0.56f
+
+                // Cuscino / corona dietro la testa
+                drawRoundRect(
+                    color = Color(0xFF1A2530),
+                    topLeft = Offset(cx - 14.dp.toPx(), headCy - headR - 5.dp.toPx()),
+                    size = Size(28.dp.toPx(), 9.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
 
                 // Testa
                 drawCircle(color = bodyFill, radius = headR, center = Offset(cx, headCy))
@@ -2444,97 +2461,97 @@ private fun BodyAndSpacePlacementDiagram(
 
                 // Collo
                 val neckTop = headCy + headR - 1.dp.toPx()
-                val neckBottom = neckTop + 6.dp.toPx()
+                val neckBottom = neckTop + 5.dp.toPx()
                 drawRect(
                     color = bodyFill,
-                    topLeft = Offset(cx - 5.dp.toPx(), neckTop),
-                    size = Size(10.dp.toPx(), 7.dp.toPx())
+                    topLeft = Offset(cx - 4.dp.toPx(), neckTop),
+                    size = Size(8.dp.toPx(), 6.dp.toPx())
                 )
 
                 // Busto (spalle + torace + bacino)
-                val torsoLeft = cx - 21.dp.toPx()
+                val torsoLeft = cx - 18.dp.toPx()
                 val torsoTop = neckBottom
-                val torsoW = 42.dp.toPx()
+                val torsoW = 36.dp.toPx()
                 val torsoH = semiRy * 0.82f
                 drawRoundRect(
                     color = bodyFill,
                     topLeft = Offset(torsoLeft, torsoTop),
                     size = Size(torsoW, torsoH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(13.dp.toPx(), 13.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx(), 11.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyStroke,
                     topLeft = Offset(torsoLeft, torsoTop),
                     size = Size(torsoW, torsoH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(13.dp.toPx(), 13.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(11.dp.toPx(), 11.dp.toPx()),
                     style = Stroke(width = 1.1.dp.toPx())
                 )
 
                 // Braccia lungo i fianchi
-                val armW = 7.5.dp.toPx()
-                val armH = torsoH * 0.88f
+                val armW = 6.5.dp.toPx()
+                val armH = torsoH * 0.86f
                 drawRoundRect(
                     color = bodyFill,
-                    topLeft = Offset(torsoLeft - armW - 2.5.dp.toPx(), torsoTop + 3.dp.toPx()),
+                    topLeft = Offset(torsoLeft - armW - 2.dp.toPx(), torsoTop + 3.dp.toPx()),
                     size = Size(armW, armH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyStroke,
-                    topLeft = Offset(torsoLeft - armW - 2.5.dp.toPx(), torsoTop + 3.dp.toPx()),
+                    topLeft = Offset(torsoLeft - armW - 2.dp.toPx(), torsoTop + 3.dp.toPx()),
                     size = Size(armW, armH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                    style = Stroke(width = 0.9.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = Stroke(width = 0.85.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyFill,
-                    topLeft = Offset(torsoLeft + torsoW + 2.5.dp.toPx(), torsoTop + 3.dp.toPx()),
+                    topLeft = Offset(torsoLeft + torsoW + 2.dp.toPx(), torsoTop + 3.dp.toPx()),
                     size = Size(armW, armH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyStroke,
-                    topLeft = Offset(torsoLeft + torsoW + 2.5.dp.toPx(), torsoTop + 3.dp.toPx()),
+                    topLeft = Offset(torsoLeft + torsoW + 2.dp.toPx(), torsoTop + 3.dp.toPx()),
                     size = Size(armW, armH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                    style = Stroke(width = 0.9.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    style = Stroke(width = 0.85.dp.toPx())
                 )
 
                 // Gambe
                 val legTop = torsoTop + torsoH + 2.dp.toPx()
-                val legH = semiRy * 0.52f
-                val legW = 14.5.dp.toPx()
+                val legH = semiRy * 0.50f
+                val legW = 12.5.dp.toPx()
                 drawRoundRect(
                     color = bodyFill,
-                    topLeft = Offset(cx - legW - 2.5.dp.toPx(), legTop),
+                    topLeft = Offset(cx - legW - 2.dp.toPx(), legTop),
                     size = Size(legW, legH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyStroke,
-                    topLeft = Offset(cx - legW - 2.5.dp.toPx(), legTop),
+                    topLeft = Offset(cx - legW - 2.dp.toPx(), legTop),
                     size = Size(legW, legH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                    style = Stroke(width = 0.9.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = Stroke(width = 0.85.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyFill,
-                    topLeft = Offset(cx + 2.5.dp.toPx(), legTop),
+                    topLeft = Offset(cx + 2.dp.toPx(), legTop),
                     size = Size(legW, legH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx())
                 )
                 drawRoundRect(
                     color = bodyStroke,
-                    topLeft = Offset(cx + 2.5.dp.toPx(), legTop),
+                    topLeft = Offset(cx + 2.dp.toPx(), legTop),
                     size = Size(legW, legH),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx(), 5.dp.toPx()),
-                    style = Stroke(width = 0.9.dp.toPx())
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                    style = Stroke(width = 0.85.dp.toPx())
                 )
 
                 val numPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#141B22")
-                    textSize = 9.dp.toPx()
+                    textSize = 8.5.dp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                     isFakeBoldText = true
                 }
@@ -2542,188 +2559,202 @@ private fun BodyAndSpacePlacementDiagram(
 
                 var leftSlot = 0
                 var rightSlot = 0
-                val leftCardInnerX = cx - 57.dp.toPx()
-                val rightCardInnerX = cx + 57.dp.toPx()
+                val leftColEndPx = size.width * 0.36f
+                val rightColStartPx = size.width * 0.64f
+                val cardHalfH = 21.dp.toPx()
 
                 roles.forEachIndexed { idx, r ->
                     val (bx, by) = when (r.placementZone) {
-                        BodyPlacementZone.CROWN_ABOVE_HEAD -> Offset(cx, headCy - headR - 16.dp.toPx())
-                        BodyPlacementZone.EARS_BINAURAL_LEFT -> Offset(cx - headR - 18.dp.toPx(), headCy)
-                        BodyPlacementZone.EARS_BINAURAL_RIGHT -> Offset(cx + headR + 18.dp.toPx(), headCy)
+                        BodyPlacementZone.CROWN_ABOVE_HEAD -> Offset(cx, headCy - headR - 14.dp.toPx())
+                        BodyPlacementZone.EARS_BINAURAL_LEFT -> Offset(cx - headR - 15.dp.toPx(), headCy)
+                        BodyPlacementZone.EARS_BINAURAL_RIGHT -> Offset(cx + headR + 15.dp.toPx(), headCy)
                         BodyPlacementZone.HEART_CHEST -> Offset(cx, torsoTop + torsoH * 0.24f)
                         BodyPlacementZone.SOLAR_PLEXUS -> Offset(cx, torsoTop + torsoH * 0.54f)
                         BodyPlacementZone.PELVIS_LOWER -> Offset(cx, torsoTop + torsoH * 0.84f)
-                        BodyPlacementZone.FEET_GROUNDING -> Offset(cx, legTop + legH + 14.dp.toPx())
+                        BodyPlacementZone.FEET_GROUNDING -> Offset(cx, legTop + legH + 12.dp.toPx())
                         BodyPlacementZone.SEMICIRCLE_LEFT -> {
                             val s = leftSlot++
-                            val yPos = torsoTop + 14.dp.toPx() + s * 28.dp.toPx()
+                            val yPos = torsoTop + 12.dp.toPx() + s * 24.dp.toPx()
                             Offset(cx - semiRx * 0.78f, yPos.coerceAtMost(legTop + legH * 0.6f))
                         }
                         BodyPlacementZone.SEMICIRCLE_RIGHT -> {
                             val s = rightSlot++
-                            val yPos = torsoTop + 14.dp.toPx() + s * 28.dp.toPx()
+                            val yPos = torsoTop + 12.dp.toPx() + s * 24.dp.toPx()
                             Offset(cx + semiRx * 0.78f, yPos.coerceAtMost(legTop + legH * 0.6f))
                         }
                     }
 
                     val col = nodeColors[idx % nodeColors.size]
                     val isSelected = idx == selectedIdx
-                    val isLeftCard = idx in leftIndices
-                    val targetX = if (isLeftCard) leftCardInnerX else rightCardInnerX
-                    val targetY = cardCenterYMap[idx] ?: by
+                    val leftPos = leftIndices.indexOf(idx)
+                    val rightPos = rightIndices.indexOf(idx)
 
-                    // Linea di raccordo angolata dal marker alla scheda callout
-                    val elbowX = if (isLeftCard) {
-                        minOf(bx - 10.dp.toPx(), targetX + 10.dp.toPx())
-                    } else {
-                        maxOf(bx + 10.dp.toPx(), targetX - 10.dp.toPx())
+                    if (leftPos >= 0) {
+                        val cCenterY = leftYs[leftPos].toPx() + cardHalfH
+                        val elbowX = (bx - 10.dp.toPx()).coerceAtLeast(leftColEndPx + 6.dp.toPx())
+                        val p = Path().apply {
+                            moveTo(bx, by)
+                            lineTo(elbowX, cCenterY)
+                            lineTo(leftColEndPx, cCenterY)
+                        }
+                        drawPath(
+                            path = p,
+                            color = col.copy(alpha = if (isSelected) 0.95f else 0.65f),
+                            style = Stroke(width = if (isSelected) 1.5.dp.toPx() else 1.0.dp.toPx())
+                        )
+                        drawCircle(color = col, radius = 2.2.dp.toPx(), center = Offset(leftColEndPx, cCenterY))
+                    } else if (rightPos >= 0) {
+                        val cCenterY = rightYs[rightPos].toPx() + cardHalfH
+                        val elbowX = (bx + 10.dp.toPx()).coerceAtMost(rightColStartPx - 6.dp.toPx())
+                        val p = Path().apply {
+                            moveTo(bx, by)
+                            lineTo(elbowX, cCenterY)
+                            lineTo(rightColStartPx, cCenterY)
+                        }
+                        drawPath(
+                            path = p,
+                            color = col.copy(alpha = if (isSelected) 0.95f else 0.65f),
+                            style = Stroke(width = if (isSelected) 1.5.dp.toPx() else 1.0.dp.toPx())
+                        )
+                        drawCircle(color = col, radius = 2.2.dp.toPx(), center = Offset(rightColStartPx, cCenterY))
                     }
-                    val leaderPath = Path().apply {
-                        moveTo(bx, by)
-                        lineTo(elbowX, targetY)
-                        lineTo(targetX, targetY)
-                    }
-                    drawPath(
-                        path = leaderPath,
-                        color = col.copy(alpha = if (isSelected) 0.95f else 0.65f),
-                        style = Stroke(width = if (isSelected) 1.5.dp.toPx() else 1.0.dp.toPx())
-                    )
-                    drawCircle(color = col, radius = 2.2.dp.toPx(), center = Offset(targetX, targetY))
 
-                    // Cerchio marker campana
+                    // Cerchio numerato pulito sulla campana (senza testo sovrapposto al corpo)
                     drawCircle(
                         color = col.copy(alpha = if (isSelected) 0.42f else 0.20f),
-                        radius = if (isSelected) 14.dp.toPx() else 11.5.dp.toPx(),
+                        radius = if (isSelected) 13.dp.toPx() else 10.5.dp.toPx(),
                         center = Offset(bx, by)
                     )
-                    drawCircle(color = col, radius = 8.5.dp.toPx(), center = Offset(bx, by))
+                    drawCircle(color = col, radius = 8.dp.toPx(), center = Offset(bx, by))
                     if (r.placementZone.isOnBody) {
-                        // Bordo continuo bianco = Sul Corpo (Contatto)
                         drawCircle(
                             color = Color.White,
-                            radius = 10.dp.toPx(),
+                            radius = 9.4.dp.toPx(),
                             center = Offset(bx, by),
                             style = Stroke(width = 1.1.dp.toPx())
                         )
                     } else {
-                        // Bordo tratteggiato = Nello Spazio Sonoro (Intorno)
                         drawCircle(
                             color = col.copy(alpha = 0.85f),
-                            radius = 10.5.dp.toPx(),
+                            radius = 9.8.dp.toPx(),
                             center = Offset(bx, by),
                             style = Stroke(
                                 width = 0.9.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.5f, 2.5f), 0f)
                             )
                         )
                     }
                     drawContext.canvas.nativeCanvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
                 }
+
+                // Etichetta in basso a sinistra: CAMPO ACUSTICO SEMICERCHIO SONORO
+                val fieldPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#B0BEC5")
+                    textSize = 7.2.dp.toPx()
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                val fieldY = size.height - 6.dp.toPx()
+                drawContext.canvas.nativeCanvas.drawText("CAMPO ACUSTICO", 4.dp.toPx(), fieldY - 8.dp.toPx(), fieldPaint)
+                drawContext.canvas.nativeCanvas.drawText("SEMICERCHIO SONORO", 4.dp.toPx(), fieldY, fieldPaint)
+                drawLine(
+                    color = GoldAccent.copy(alpha = 0.55f),
+                    start = Offset(76.dp.toPx(), fieldY - 4.dp.toPx()),
+                    end = Offset(cx - semiRx * 0.55f, cy + semiRy * 0.65f),
+                    strokeWidth = 0.9.dp.toPx()
+                )
             }
 
-            // Livello 2: Colonne Sinistra e Destra con schede callout pulite e cliccabili
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // 2) Callout box a sinistra
+            leftIndices.forEachIndexed { posIdx, idx ->
+                val r = roles[idx]
+                val col = nodeColors[idx % nodeColors.size]
+                PlacementCalloutBox(
+                    indexOneBased = idx + 1,
+                    role = r,
+                    accentColor = col,
+                    isSelected = idx == selectedIdx,
+                    onClick = { selectedIdx = idx },
+                    modifier = Modifier
+                        .fillMaxWidth(0.36f)
+                        .align(Alignment.TopStart)
+                        .offset(y = leftYs[posIdx])
+                )
+            }
+
+            // 3) Callout box a destra
+            rightIndices.forEachIndexed { posIdx, idx ->
+                val r = roles[idx]
+                val col = nodeColors[idx % nodeColors.size]
+                PlacementCalloutBox(
+                    indexOneBased = idx + 1,
+                    role = r,
+                    accentColor = col,
+                    isSelected = idx == selectedIdx,
+                    onClick = { selectedIdx = idx },
+                    modifier = Modifier
+                        .fillMaxWidth(0.36f)
+                        .align(Alignment.TopEnd)
+                        .offset(y = rightYs[posIdx])
+                )
+            }
+
+            // 4) Legenda in basso a destra (Sul Corpo vs Nello Spazio Sonoro)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF151E28),
+                border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(bottom = 2.dp)
             ) {
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    leftIndices.forEach { idx ->
-                        val r = roles[idx]
-                        val col = nodeColors[idx % nodeColors.size]
-                        PlacementCalloutCard(
-                            indexOneBased = idx + 1,
-                            role = r,
-                            accentColor = col,
-                            isSelected = idx == selectedIdx,
-                            onClick = { selectedIdx = idx },
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { coords ->
-                                    val pos = coords.positionInParent()
-                                    cardCenterYMap[idx] = pos.y + (coords.size.height / 2f)
-                                }
+                                .size(7.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(AmberLight)
+                                .border(1.dp, Color.White, androidx.compose.foundation.shape.CircleShape)
+                        )
+                        Text(
+                            text = "Sul Corpo (Contatto)",
+                            fontSize = 8.sp,
+                            lineHeight = 9.5.sp,
+                            color = Color(0xFFECEFF1),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(CyanAccent.copy(alpha = 0.4f))
+                                .border(1.dp, CyanAccent, androidx.compose.foundation.shape.CircleShape)
+                        )
+                        Text(
+                            text = "Nello Spazio Sonoro (Intorno)",
+                            fontSize = 8.sp,
+                            lineHeight = 9.5.sp,
+                            color = Color(0xFFECEFF1),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
-
-                // Corridoio centrale riservato alla sagoma umana
-                Spacer(modifier = Modifier.width(114.dp))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    rightIndices.forEach { idx ->
-                        val r = roles[idx]
-                        val col = nodeColors[idx % nodeColors.size]
-                        PlacementCalloutCard(
-                            indexOneBased = idx + 1,
-                            role = r,
-                            accentColor = col,
-                            isSelected = idx == selectedIdx,
-                            onClick = { selectedIdx = idx },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .onGloballyPositioned { coords ->
-                                    val pos = coords.positionInParent()
-                                    cardCenterYMap[idx] = pos.y + (coords.size.height / 2f)
-                                }
-                        )
-                    }
-                }
-            }
-        }
-
-        // Legenda compatta in basso (Sul Corpo vs Nello Spazio Sonoro)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF151E28))
-                .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(AmberLight)
-                        .border(1.2.dp, Color.White, androidx.compose.foundation.shape.CircleShape)
-                )
-                Text(
-                    text = "Sul Corpo (Contatto)",
-                    fontSize = 10.sp,
-                    color = Color(0xFFECEFF1),
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(CyanAccent.copy(alpha = 0.45f))
-                        .border(1.dp, CyanAccent, androidx.compose.foundation.shape.CircleShape)
-                )
-                Text(
-                    text = "Nello Spazio Sonoro (Intorno)",
-                    fontSize = 10.sp,
-                    color = Color(0xFFECEFF1),
-                    fontWeight = FontWeight.SemiBold
-                )
             }
         }
 
@@ -2759,7 +2790,7 @@ private fun BodyAndSpacePlacementDiagram(
 }
 
 @Composable
-private fun PlacementCalloutCard(
+private fun PlacementCalloutBox(
     indexOneBased: Int,
     role: BowlSetRoleInfo,
     accentColor: Color,
@@ -2767,39 +2798,45 @@ private fun PlacementCalloutCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val zoneTitle = shortZoneTitleForCallout(role.placementZone)
-    val hzTxt = "${String.format(Locale.US, "%.0f", role.frequencyHz)} Hz"
-    val contactTag = if (role.placementZone.isOnBody) "Sul Corpo" else "Spazio Sonoro"
-    val malletShort = shortMalletLabel(role.malletRecommendation)
+    val zoneTitle = zoneHeadingLabel(role.placementZone)
+    val noteClean = role.noteName.substringBefore(" ").trim().takeIf { it.isNotBlank() && it != "--" }
+    val hzPart = if (noteClean != null) {
+        "$noteClean — ${String.format(Locale.US, "%.1f", role.frequencyHz)} Hz"
+    } else {
+        "${String.format(Locale.US, "%.1f", role.frequencyHz)} Hz"
+    }
+    val contactLabel = if (role.placementZone.isOnBody) "Sul Corpo" else "Spazio Sonoro"
+    val malletLbl = malletShortDesc(role.malletRecommendation)
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(7.dp),
-        color = if (isSelected) Color(0xFF1E2B3A) else Color(0xFF151E28),
+        shape = RoundedCornerShape(6.dp),
+        color = if (isSelected) Color(0xFF1C2936) else Color(0xFF151E28),
         border = BorderStroke(
-            width = if (isSelected) 1.3.dp else 0.8.dp,
-            color = accentColor.copy(alpha = if (isSelected) 0.95f else 0.55f)
+            width = if (isSelected) 1.2.dp else 0.75.dp,
+            color = accentColor.copy(alpha = if (isSelected) 0.92f else 0.50f)
         ),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
-            verticalArrangement = Arrangement.spacedBy(1.5.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Text(
-                text = "$indexOneBased • $zoneTitle ($hzTxt)",
-                fontSize = 9.5.sp,
-                lineHeight = 11.sp,
+                text = "$indexOneBased • $zoneTitle ($hzPart)",
+                fontSize = 8.3.sp,
+                lineHeight = 9.8.sp,
                 color = accentColor,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 maxLines = 2
             )
             Text(
-                text = "${role.bowlCode} • $contactTag • $malletShort",
-                fontSize = 8.5.sp,
-                lineHeight = 10.sp,
+                text = "$contactLabel • $malletLbl",
+                fontSize = 7.6.sp,
+                lineHeight = 9.0.sp,
                 color = Color(0xFFCFD8DC),
-                maxLines = 2
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
