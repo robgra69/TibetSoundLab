@@ -2828,18 +2828,18 @@ object PdfCertificateGenerator {
         )
 
         val cx = left + width * 0.50f
-        val cy = top + height * 0.50f
-        val semiRx = 58f
+        val cy = top + height * 0.49f
+        val semiRx = 56f
         val semiRy = minOf(height * 0.37f, 76f)
 
         // Aloni concentrici radiali
         val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(24, 77, 208, 225)
+            color = Color.argb(22, 77, 208, 225)
             strokeWidth = 0.7f
             style = Paint.Style.STROKE
         }
         for (ring in 1..3) {
-            canvas.drawCircle(cx, cy - semiRy * 0.10f, semiRx * (0.52f + ring * 0.17f), auraPaint)
+            canvas.drawCircle(cx, cy - semiRy * 0.08f, semiRx * (0.55f + ring * 0.17f), auraPaint)
         }
 
         // Semicerchio esterno acustico tratteggiato
@@ -2851,50 +2851,72 @@ object PdfCertificateGenerator {
         }
         canvas.drawOval(RectF(cx - semiRx, cy - semiRy, cx + semiRx, cy + semiRy), semiPaint)
 
-        // Sagoma anatomica supina stilizzata
+        // Sagoma anatomica supina continua (testa, spalle arrotondate, busto sagomato, braccia, gambe)
         val bodyFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(34, 51, 68)
+            color = Color.rgb(36, 56, 74)
             style = Paint.Style.FILL
         }
         val bodyStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(175, 128, 203, 196)
+            color = Color.argb(185, 128, 203, 196)
             strokeWidth = 0.95f
             style = Paint.Style.STROKE
         }
 
-        val headR = 10.5f
-        val headCy = cy - semiRy * 0.56f
+        val headR = 9.5f
+        val headCy = cy - semiRy * 0.57f
         canvas.drawRoundRect(
-            RectF(cx - 13f, headCy - headR - 4f, cx + 13f, headCy - headR + 4f),
+            RectF(cx - 13f, headCy - headR - 3.5f, cx + 13f, headCy - headR + 4.5f),
             3.5f,
             3.5f,
-            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(26, 37, 48) }
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(27, 40, 54) }
         )
         canvas.drawCircle(cx, headCy, headR, bodyFill)
         canvas.drawCircle(cx, headCy, headR, bodyStroke)
 
-        val neckTop = headCy + headR - 1f
-        canvas.drawRect(cx - 4f, neckTop, cx + 4f, neckTop + 5f, bodyFill)
+        val shoulderY = headCy + headR + 3.5f
+        val torsoH = semiRy * 0.76f
+        val waistY = shoulderY + torsoH * 0.56f
+        val hipY = shoulderY + torsoH
+        val shoulderHalfW = 16.5f
+        val waistHalfW = 12.5f
+        val hipHalfW = 15.0f
 
-        val torsoLeft = cx - 16f
-        val torsoTop = neckTop + 4f
-        val torsoRight = cx + 16f
-        val torsoBottom = cy + semiRy * 0.34f
-        val torsoRect = RectF(torsoLeft, torsoTop, torsoRight, torsoBottom)
-        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyFill)
-        canvas.drawRoundRect(torsoRect, 9f, 9f, bodyStroke)
+        val torsoPath = Path().apply {
+            moveTo(cx - 4f, headCy + headR - 1f)
+            lineTo(cx + 4f, headCy + headR - 1f)
+            quadTo(cx + shoulderHalfW, shoulderY, cx + shoulderHalfW, shoulderY + 8f)
+            cubicTo(
+                cx + shoulderHalfW, waistY - 6f,
+                cx + waistHalfW, waistY,
+                cx + hipHalfW, hipY - 6f
+            )
+            quadTo(cx + hipHalfW, hipY, cx + 9.5f, hipY)
+            lineTo(cx - 9.5f, hipY)
+            quadTo(cx - hipHalfW, hipY, cx - hipHalfW, hipY - 6f)
+            cubicTo(
+                cx - waistHalfW, waistY,
+                cx - shoulderHalfW, waistY - 6f,
+                cx - shoulderHalfW, shoulderY + 8f
+            )
+            quadTo(cx - shoulderHalfW, shoulderY, cx - 4f, headCy + headR - 1f)
+            close()
+        }
+        canvas.drawPath(torsoPath, bodyFill)
+        canvas.drawPath(torsoPath, bodyStroke)
 
-        val leftArm = RectF(torsoLeft - 7.5f, torsoTop + 3f, torsoLeft - 2f, torsoBottom - 4f)
-        val rightArm = RectF(torsoRight + 2f, torsoTop + 3f, torsoRight + 7.5f, torsoBottom - 4f)
-        canvas.drawRoundRect(leftArm, 3f, 3f, bodyFill)
-        canvas.drawRoundRect(leftArm, 3f, 3f, bodyStroke)
-        canvas.drawRoundRect(rightArm, 3f, 3f, bodyFill)
-        canvas.drawRoundRect(rightArm, 3f, 3f, bodyStroke)
+        val armW = 5.0f
+        val armH = torsoH * 0.84f
+        val leftArm = RectF(cx - shoulderHalfW - armW - 1.5f, shoulderY + 5f, cx - shoulderHalfW - 1.5f, shoulderY + 5f + armH)
+        val rightArm = RectF(cx + shoulderHalfW + 1.5f, shoulderY + 5f, cx + shoulderHalfW + 1.5f + armW, shoulderY + 5f + armH)
+        canvas.drawRoundRect(leftArm, 2.8f, 2.8f, bodyFill)
+        canvas.drawRoundRect(leftArm, 2.8f, 2.8f, bodyStroke)
+        canvas.drawRoundRect(rightArm, 2.8f, 2.8f, bodyFill)
+        canvas.drawRoundRect(rightArm, 2.8f, 2.8f, bodyStroke)
 
-        val legsTop = torsoBottom + 2f
-        val legsBottom = cy + semiRy * 0.78f
-        val leftLeg = RectF(cx - 13f, legsTop, cx - 2f, legsBottom)
-        val rightLeg = RectF(cx + 2f, legsTop, cx + 13f, legsBottom)
+        val legsTop = hipY + 1.5f
+        val legsBottom = legsTop + semiRy * 0.56f
+        val leftLeg = RectF(cx - 12f, legsTop, cx - 1.8f, legsBottom)
+        val rightLeg = RectF(cx + 1.8f, legsTop, cx + 12f, legsBottom)
         canvas.drawRoundRect(leftLeg, 3.5f, 3.5f, bodyFill)
         canvas.drawRoundRect(leftLeg, 3.5f, 3.5f, bodyStroke)
         canvas.drawRoundRect(rightLeg, 3.5f, 3.5f, bodyFill)
@@ -2912,34 +2934,43 @@ object PdfCertificateGenerator {
             Color.rgb(161, 136, 127)
         )
 
-        val leftList = mutableListOf<Int>()
-        val rightList = mutableListOf<Int>()
-        roles.forEachIndexed { idx, r ->
-            when (r.placementZone) {
-                BodyPlacementZone.EARS_BINAURAL_LEFT,
-                BodyPlacementZone.SEMICIRCLE_LEFT,
-                BodyPlacementZone.HEART_CHEST,
-                BodyPlacementZone.PELVIS_LOWER -> leftList.add(idx)
-                else -> rightList.add(idx)
-            }
-        }
-        if (leftList.isEmpty() && roles.size >= 2) {
-            rightList.clear()
-            roles.indices.forEach { if (it % 2 == 1) leftList.add(it) else rightList.add(it) }
+        fun zoneOrder(z: BodyPlacementZone): Int = when (z) {
+            BodyPlacementZone.CROWN_ABOVE_HEAD -> 0
+            BodyPlacementZone.EARS_BINAURAL_LEFT, BodyPlacementZone.EARS_BINAURAL_RIGHT -> 1
+            BodyPlacementZone.HEART_CHEST -> 2
+            BodyPlacementZone.SEMICIRCLE_LEFT, BodyPlacementZone.SEMICIRCLE_RIGHT -> 3
+            BodyPlacementZone.SOLAR_PLEXUS -> 4
+            BodyPlacementZone.PELVIS_LOWER -> 5
+            BodyPlacementZone.FEET_GROUNDING -> 6
         }
 
-        val cardW = (cx - semiRx - left - 18f).coerceAtLeast(136f)
+        val leftList = mutableListOf<Int>()
+        val rightList = mutableListOf<Int>()
+        for (idx in roles.indices.sortedBy { zoneOrder(roles[it].placementZone) }) {
+            when (roles[idx].placementZone) {
+                BodyPlacementZone.EARS_BINAURAL_LEFT,
+                BodyPlacementZone.SEMICIRCLE_LEFT -> leftList.add(idx)
+                BodyPlacementZone.EARS_BINAURAL_RIGHT,
+                BodyPlacementZone.SEMICIRCLE_RIGHT -> rightList.add(idx)
+                else -> if (leftList.size <= rightList.size) leftList.add(idx) else rightList.add(idx)
+            }
+        }
+        leftList.sortBy { zoneOrder(roles[it].placementZone) }
+        rightList.sortBy { zoneOrder(roles[it].placementZone) }
+
+        val cardW = (cx - semiRx - left - 18f).coerceAtLeast(138f)
         val leftCardX = left + 10f
         val rightCardX = left + width - 10f - cardW
 
         val cardCenterY = mutableMapOf<Int, Float>()
-        val leftSpacing = ((height - 46f) / maxOf(leftList.size, 1)).coerceAtMost(42f)
+        val availSpan = height - 56f
         leftList.forEachIndexed { posIdx, roleIdx ->
-            cardCenterY[roleIdx] = top + 25f + posIdx * leftSpacing + 11.5f
+            val y = if (leftList.size == 1) top + height * 0.45f else top + 30f + (availSpan * posIdx / (leftList.size - 1))
+            cardCenterY[roleIdx] = y
         }
-        val rightSpacing = ((height - 62f) / maxOf(rightList.size, 1)).coerceAtMost(38f)
         rightList.forEachIndexed { posIdx, roleIdx ->
-            cardCenterY[roleIdx] = top + 25f + posIdx * rightSpacing + 11.5f
+            val y = if (rightList.size == 1) top + height * 0.45f else top + 30f + (availSpan * posIdx / (rightList.size - 1))
+            cardCenterY[roleIdx] = y
         }
 
         var leftSlot = 0
@@ -2952,51 +2983,53 @@ object PdfCertificateGenerator {
             textAlign = Paint.Align.CENTER
         }
         val pCardTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 6.0f
+            textSize = 5.9f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val pCardSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(207, 216, 220)
-            textSize = 5.3f
+            textSize = 5.2f
         }
         val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 
         roles.forEachIndexed { idx, r ->
             val (bx, by) = when (r.placementZone) {
-                BodyPlacementZone.CROWN_ABOVE_HEAD -> cx to (headCy - headR - 13f)
-                BodyPlacementZone.EARS_BINAURAL_LEFT -> (cx - headR - 15f) to headCy
-                BodyPlacementZone.EARS_BINAURAL_RIGHT -> (cx + headR + 15f) to headCy
-                BodyPlacementZone.HEART_CHEST -> cx to (torsoTop + torsoRect.height() * 0.25f)
-                BodyPlacementZone.SOLAR_PLEXUS -> cx to (torsoTop + torsoRect.height() * 0.55f)
-                BodyPlacementZone.PELVIS_LOWER -> cx to (torsoTop + torsoRect.height() * 0.85f)
-                BodyPlacementZone.FEET_GROUNDING -> cx to (legsBottom + 12f)
+                BodyPlacementZone.CROWN_ABOVE_HEAD -> cx to (headCy - headR - 12f)
+                BodyPlacementZone.EARS_BINAURAL_LEFT -> (cx - headR - 14f) to headCy
+                BodyPlacementZone.EARS_BINAURAL_RIGHT -> (cx + headR + 14f) to headCy
+                BodyPlacementZone.HEART_CHEST -> cx to (shoulderY + torsoH * 0.25f)
+                BodyPlacementZone.SOLAR_PLEXUS -> cx to (shoulderY + torsoH * 0.54f)
+                BodyPlacementZone.PELVIS_LOWER -> cx to (shoulderY + torsoH * 0.82f)
+                BodyPlacementZone.FEET_GROUNDING -> cx to (legsBottom + 11f)
                 BodyPlacementZone.SEMICIRCLE_LEFT -> {
                     val s = leftSlot++
-                    (cx - semiRx * 0.78f) to (torsoTop + 12f + s * 22f).coerceAtMost(legsBottom - 8f)
+                    (cx - semiRx * 0.82f) to (shoulderY + 12f + s * 22f).coerceAtMost(legsBottom - 8f)
                 }
                 BodyPlacementZone.SEMICIRCLE_RIGHT -> {
                     val s = rightSlot++
-                    (cx + semiRx * 0.78f) to (torsoTop + 12f + s * 22f).coerceAtMost(legsBottom - 8f)
+                    (cx + semiRx * 0.82f) to (shoulderY + 12f + s * 22f).coerceAtMost(legsBottom - 8f)
                 }
             }
 
             val col = bowlColors[idx % bowlColors.size]
             val isLeft = idx in leftList
+            val posInCol = if (isLeft) leftList.indexOf(idx) else rightList.indexOf(idx)
             val cY = cardCenterY[idx] ?: by
-            val cH = 23f
+            val cH = 22f
             val cTop = cY - cH / 2f
             val cLeft = if (isLeft) leftCardX else rightCardX
             val cRight = cLeft + cardW
             val edgeX = if (isLeft) cRight else cLeft
-            val elbowX = if (isLeft) minOf(bx - 10f, edgeX + 10f) else maxOf(bx + 10f, edgeX - 10f)
+            val busX = if (isLeft) edgeX + 5f + (posInCol % 3) * 2.5f else edgeX - 5f - (posInCol % 3) * 2.5f
 
             val lPath = Path().apply {
                 moveTo(bx, by)
-                lineTo(elbowX, cY)
+                lineTo(busX, by)
+                lineTo(busX, cY)
                 lineTo(edgeX, cY)
             }
             canvas.drawPath(lPath, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(185, Color.red(col), Color.green(col), Color.blue(col))
+                color = Color.argb(175, Color.red(col), Color.green(col), Color.blue(col))
                 strokeWidth = 0.85f
                 style = Paint.Style.STROKE
             })
@@ -3011,25 +3044,25 @@ object PdfCertificateGenerator {
             })
             pCardTitle.color = col
             val noteClean = r.noteName.substringBefore(" ").trim().takeIf { it.isNotBlank() && it != "--" }
-            val hzLbl = if (noteClean != null) "$noteClean — ${fmt1(r.frequencyHz)} Hz" else "${fmt1(r.frequencyHz)} Hz"
-            val line1 = "${idx + 1} • ${pdfZoneFullTitle(r.placementZone)} ($hzLbl)"
-            val contactTxt = if (r.placementZone.isOnBody) "Sul Corpo" else "Spazio Sonoro"
-            val line2 = "$contactTxt • ${pdfMalletShort(r.malletRecommendation)}"
-            canvas.drawText(truncate(line1, cardW - 8f, pCardTitle), cLeft + 4f, cTop + 9.5f, pCardTitle)
-            canvas.drawText(truncate(line2, cardW - 8f, pCardSub), cLeft + 4f, cTop + 18.5f, pCardSub)
+            val hzLbl = if (noteClean != null) "$noteClean • ${fmt0(r.frequencyHz)}Hz" else "${fmt0(r.frequencyHz)}Hz"
+            val line1 = "${idx + 1} • ${pdfZoneFullTitle(r.placementZone)}"
+            val contactTxt = if (r.placementZone.isOnBody) "Sul Corpo" else "Spazio"
+            val line2 = "${r.bowlCode} ($hzLbl) • $contactTxt • ${pdfMalletShort(r.malletRecommendation)}"
+            canvas.drawText(truncate(line1, cardW - 8f, pCardTitle), cLeft + 4f, cTop + 9.0f, pCardTitle)
+            canvas.drawText(truncate(line2, cardW - 8f, pCardSub), cLeft + 4f, cTop + 18.0f, pCardSub)
 
-            canvas.drawCircle(bx, by, 9.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            canvas.drawCircle(bx, by, 9.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.argb(65, Color.red(col), Color.green(col), Color.blue(col))
             })
-            canvas.drawCircle(bx, by, 7.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+            canvas.drawCircle(bx, by, 6.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
             if (r.placementZone.isOnBody) {
-                canvas.drawCircle(bx, by, 8.4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                canvas.drawCircle(bx, by, 8.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = Color.WHITE
                     strokeWidth = 0.85f
                     style = Paint.Style.STROKE
                 })
             } else {
-                canvas.drawCircle(bx, by, 8.8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                canvas.drawCircle(bx, by, 8.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = col
                     strokeWidth = 0.75f
                     style = Paint.Style.STROKE
@@ -3039,24 +3072,14 @@ object PdfCertificateGenerator {
             canvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
         }
 
-        // Etichetta CAMPO ACUSTICO SEMICERCHIO SONORO in basso a sinistra
-        val pField = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(176, 190, 197)
-            textSize = 5.5f
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val fBottom = top + height - 8f
-        canvas.drawText("CAMPO ACUSTICO", left + 10f, fBottom - 7f, pField)
-        canvas.drawText("SEMICERCHIO SONORO", left + 10f, fBottom, pField)
-
-        // Legenda in basso a destra (Sul Corpo vs Nello Spazio Sonoro)
-        val legW = 128f
-        val legH = 24f
-        val legLeft = left + width - 10f - legW
-        val legTop = top + height - 8f - legH
+        // Legenda orizzontale pulita centrata in basso
+        val legW = 246f
+        val legH = 14f
+        val legLeft = left + (width - legW) / 2f
+        val legTop = top + height - 6f - legH
         val legRect = RectF(legLeft, legTop, legLeft + legW, legTop + legH)
-        canvas.drawRoundRect(legRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(21, 30, 40) })
-        canvas.drawRoundRect(legRect, 4f, 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawRoundRect(legRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(21, 30, 40) })
+        canvas.drawRoundRect(legRect, 3.5f, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(70, 255, 255, 255)
             strokeWidth = 0.6f
             style = Paint.Style.STROKE
@@ -3065,18 +3088,18 @@ object PdfCertificateGenerator {
             color = Color.rgb(225, 232, 240)
             textSize = 5.3f
         }
-        canvas.drawCircle(legLeft + 9f, legTop + 7.5f, 3.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 213, 79) })
-        canvas.drawCircle(legLeft + 9f, legTop + 7.5f, 4.1f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(legLeft + 10f, legTop + 7f, 3.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 213, 79) })
+        canvas.drawCircle(legLeft + 10f, legTop + 7f, 3.9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; strokeWidth = 0.6f; style = Paint.Style.STROKE
         })
-        canvas.drawText("Sul Corpo (Contatto)", legLeft + 16f, legTop + 9.3f, pLeg)
+        canvas.drawText("Sul Corpo (Contatto diretto)", legLeft + 17f, legTop + 8.8f, pLeg)
 
-        canvas.drawCircle(legLeft + 9f, legTop + 17.5f, 3.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(77, 208, 225) })
-        canvas.drawCircle(legLeft + 9f, legTop + 17.5f, 4.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawCircle(legLeft + 128f, legTop + 7f, 3.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(77, 208, 225) })
+        canvas.drawCircle(legLeft + 128f, legTop + 7f, 4.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(77, 208, 225); strokeWidth = 0.6f; style = Paint.Style.STROKE
             pathEffect = DashPathEffect(floatArrayOf(2f, 1.5f), 0f)
         })
-        canvas.drawText("Nello Spazio Sonoro (Intorno)", legLeft + 16f, legTop + 19.3f, pLeg)
+        canvas.drawText("Nello Spazio Sonoro (Intorno)", legLeft + 135f, legTop + 8.8f, pLeg)
     }
 
     private fun drawGroupFloorPlacementDiagram(
@@ -3109,22 +3132,33 @@ object PdfCertificateGenerator {
         )
 
         val cx = left + width * 0.50f
-        val cy = top + height * 0.52f
-        val outerRx = minOf(width * 0.34f, 155f)
-        val outerRy = minOf(height * 0.35f, 68f)
+        val cy = top + height * 0.50f
+        val outerRx = minOf(width * 0.31f, 142f)
+        val outerRy = minOf(height * 0.33f, 66f)
 
+        // Cerchio esterno di risonanza ambientale
+        canvas.drawOval(
+            RectF(cx - outerRx * 1.15f, cy - outerRy * 1.15f, cx + outerRx * 1.15f, cy + outerRy * 1.15f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(30, 77, 208, 225)
+                strokeWidth = 0.7f
+                style = Paint.Style.STROKE
+            }
+        )
+
+        // Cerchio perimetrale delle campane su cuscini/anelli isolanti
         canvas.drawOval(
             RectF(cx - outerRx, cy - outerRy, cx + outerRx, cy + outerRy),
             Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(125, 212, 175, 55)
-                strokeWidth = 1.0f
+                color = Color.argb(145, 212, 175, 55)
+                strokeWidth = 1.1f
                 style = Paint.Style.STROKE
                 pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
             }
         )
 
         val grpRx = outerRx * 0.56f
-        val grpRy = outerRy * 0.52f
+        val grpRy = outerRy * 0.54f
         canvas.drawOval(
             RectF(cx - grpRx, cy - grpRy, cx + grpRx, cy + grpRy),
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(32, 77, 208, 225) }
@@ -3137,6 +3171,16 @@ object PdfCertificateGenerator {
                 style = Paint.Style.STROKE
             }
         )
+
+        // Tappetini dei partecipanti disposti in cerchio
+        for (p in 0 until 6) {
+            val ang = (-PI / 2.0) + (2.0 * PI * p / 6)
+            val mx = cx + (grpRx * 0.62f * cos(ang)).toFloat()
+            val my = cy + (grpRy * 0.62f * sin(ang)).toFloat()
+            canvas.drawCircle(mx, my, 4.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(170, 128, 203, 196)
+            })
+        }
 
         val pGrp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -3168,30 +3212,63 @@ object PdfCertificateGenerator {
             color = Color.WHITE
             textSize = 5.4f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.CENTER
+        }
+        val subTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(128, 222, 234)
+            textSize = 4.9f
         }
         val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 
         roles.forEachIndexed { idx, r ->
             val ang = (-PI / 2.0) + (2.0 * PI * idx / roles.size)
-            val bx = cx + (outerRx * cos(ang)).toFloat()
-            val by = cy + (outerRy * sin(ang)).toFloat()
+            val cosA = cos(ang).toFloat()
+            val sinA = sin(ang).toFloat()
+            val bx = cx + outerRx * cosA
+            val by = cy + outerRy * sinA
             val col = bowlColors[idx % bowlColors.size]
 
-            canvas.drawCircle(bx, by, 7.2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
+            // Onda radiale verso il centro
+            canvas.drawLine(
+                bx,
+                by,
+                cx + grpRx * 0.85f * cosA,
+                cy + grpRy * 0.85f * sinA,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(65, Color.red(col), Color.green(col), Color.blue(col))
+                    strokeWidth = 0.7f
+                }
+            )
+
+            // Anello isolante a pavimento
+            canvas.drawCircle(bx, by, 9.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(120, Color.red(col), Color.green(col), Color.blue(col))
+                strokeWidth = 0.8f
+                style = Paint.Style.STROKE
+            })
+            canvas.drawCircle(bx, by, 7.0f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = col })
             canvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
 
-            val yOff = if (sin(ang) >= 0.0) 13.5f else -9.5f
-            canvas.drawText("${r.bowlCode} (${fmt0(r.frequencyHz)}Hz)", bx, by + yOff, tagPaint)
+            val lx = cx + (outerRx + 13f) * cosA
+            val ly = cy + (outerRy + 12f) * sinA
+            val align = when {
+                abs(cosA) < 0.22f -> Paint.Align.CENTER
+                cosA > 0f -> Paint.Align.LEFT
+                else -> Paint.Align.RIGHT
+            }
+            tagPaint.textAlign = align
+            subTagPaint.textAlign = align
+            val noteClean = r.noteName.substringBefore(" ").trim().takeIf { it.isNotBlank() && it != "--" } ?: "Pavimento"
+            canvas.drawText("${r.bowlCode} • ${fmt0(r.frequencyHz)}Hz", lx, ly - 1f, tagPaint)
+            canvas.drawText(noteClean, lx, ly + 5.5f, subTagPaint)
         }
 
         val pFoot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(195, 208, 218)
-            textSize = 5.5f
+            textSize = 5.4f
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(
-            "Campane disposte sul pavimento su cuscino/anello isolante lungo il cerchio esterno (50–80 cm dal gruppo)",
+            "Campane disposte sul pavimento su cuscino/anello isolante lungo il cerchio esterno (50–80 cm dal gruppo, 40 cm tra campane)",
             left + width / 2f,
             top + height - 6f,
             pFoot
@@ -3676,7 +3753,7 @@ object PdfCertificateGenerator {
     ): File {
         val pageWidth = 842
         val pageHeight = 595
-        val margin = 32f
+        val margin = 22f
 
         val pdfDocument = PdfDocument()
 
@@ -3733,19 +3810,20 @@ object PdfCertificateGenerator {
 
         data class ColSpec(val title: String, val width: Float)
         val columns = listOf(
-            ColSpec("CODICE", 60f),
-            ColSpec("DENOMINAZIONE", 104f),
-            ColSpec("TIPOLOGIA", 68f),
-            ColSpec("EPOCA", 38f),
-            ColSpec("DIAMETRO", 46f),
-            ColSpec("F0 (HUM)", 84f),
-            ColSpec("F1 (PRIME)", 84f),
-            ColSpec("T20 / RT60", 58f),
-            ColSpec("WHA-WHA", 44f),
-            ColSpec("VIBR.", 40f),
-            ColSpec("PENETR.", 42f),
-            ColSpec("SCORE", 38f),
-            ColSpec("VALORE", 48f)
+            ColSpec("CODICE", 52f),
+            ColSpec("DENOMINAZIONE", 124f),
+            ColSpec("TIPOLOGIA", 62f),
+            ColSpec("EPOCA", 34f),
+            ColSpec("DIAMETRO", 42f),
+            ColSpec("F0 (HUM)", 78f),
+            ColSpec("F1 (PRIME)", 78f),
+            ColSpec("T20 / RT60", 54f),
+            ColSpec("TIMBRO", 64f),
+            ColSpec("WHA-WHA", 42f),
+            ColSpec("VIBR.", 36f),
+            ColSpec("PENETR.", 38f),
+            ColSpec("SCORE", 36f),
+            ColSpec("VALORE", 28f)
         )
 
         val dateStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.ITALY).format(Date())
@@ -3833,6 +3911,12 @@ object PdfCertificateGenerator {
             val t20Str = ac?.let {
                 String.format(Locale.US, "%.1fs / %.0fs", it.sustainT20Sec, it.sustainRt60Sec)
             } ?: "--"
+            val warmthShort = bio.warmthCategory.substringBefore(" ").trim().takeIf { it.isNotBlank() } ?: ""
+            val timbreStr = if (warmthShort.isNotBlank()) {
+                "${bio.timbreWarmthScore} $warmthShort"
+            } else {
+                "${bio.timbreWarmthScore}/100"
+            }
             val beatStr = ac?.takeIf { it.beatModulationDepthPercent >= 6.0 }
                 ?.let { String.format(Locale.US, "%.2f Hz", it.beatFrequencyHz) } ?: "Lineare"
             val vibrStr = "${bio.somaticVibrationScore}/100"
@@ -3849,14 +3933,13 @@ object PdfCertificateGenerator {
             canvas.drawText(truncate(bowl.catalogCode, columns[0].width - 4f, paintCellBold), cx, textY, paintCellBold)
             cx += columns[0].width
 
+            // Cerchio colorato della nota posizionato DAVANTI alla denominazione
             val catNoteRaw = ac?.let {
                 if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
             }.orEmpty()
-            val catNameTrunc = truncate(bowl.name, columns[1].width - 17f, paintCellBold)
-            canvas.drawText(catNameTrunc, cx, textY, paintCellBold)
+            var nameStartX = cx
             if (catNoteRaw.isNotBlank()) {
-                val badgeX = (cx + paintCellBold.measureText(catNameTrunc) + 6.5f)
-                    .coerceAtMost(cx + columns[1].width - 6.5f)
+                val badgeX = cx + 5.2f
                 drawNotePitchCircle(
                     canvas = canvas,
                     cx = badgeX,
@@ -3864,7 +3947,10 @@ object PdfCertificateGenerator {
                     radius = 4.2f,
                     rawNote = catNoteRaw
                 )
+                nameStartX = cx + 13.0f
             }
+            val availNameW = (cx + columns[1].width - 4f) - nameStartX
+            canvas.drawText(truncate(bowl.name, availNameW, paintCellBold), nameStartX, textY, paintCellBold)
             cx += columns[1].width
 
             canvas.drawText(truncate(bowl.bowlTypology.label, columns[2].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
@@ -3890,19 +3976,22 @@ object PdfCertificateGenerator {
             canvas.drawText(truncate(t20Str, columns[7].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[7].width
 
-            canvas.drawText(truncate(beatStr, columns[8].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
+            canvas.drawText(truncate(timbreStr, columns[8].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[8].width
 
-            canvas.drawText(vibrStr, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(beatStr, columns[9].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[9].width
 
-            canvas.drawText(penetrStr, cx, textY, paintCellRegular)
+            canvas.drawText(truncate(vibrStr, columns[10].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[10].width
 
-            canvas.drawText("${bowl.totalQualityScore}/100", cx, textY, paintCellBold)
+            canvas.drawText(truncate(penetrStr, columns[11].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
             cx += columns[11].width
 
-            canvas.drawText(truncate(valStr, columns[12].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
+            canvas.drawText(truncate("${bowl.totalQualityScore}/100", columns[12].width - 4f, paintCellBold), cx, textY, paintCellBold)
+            cx += columns[12].width
+
+            canvas.drawText(truncate(valStr, columns[13].width - 4f, paintCellRegular), cx, textY, paintCellRegular)
 
             canvas.drawLine(margin, curY + rowHeight, pageWidth - margin, curY + rowHeight, paintGridLine)
             canvas.drawLine(margin, curY, margin, curY + rowHeight, paintGridLine)
