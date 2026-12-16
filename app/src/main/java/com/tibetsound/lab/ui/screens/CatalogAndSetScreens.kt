@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import android.graphics.Typeface
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
@@ -2652,7 +2653,7 @@ private fun BodyAndSpacePlacementDiagram(
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#B0BEC5")
                     textSize = 7.2.dp.toPx()
-                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
                 }
                 val fieldY = size.height - 6.dp.toPx()
                 drawContext.canvas.nativeCanvas.drawText("CAMPO ACUSTICO", 4.dp.toPx(), fieldY - 8.dp.toPx(), fieldPaint)
