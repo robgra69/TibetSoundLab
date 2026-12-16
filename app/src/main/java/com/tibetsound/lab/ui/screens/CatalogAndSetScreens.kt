@@ -3075,7 +3075,7 @@ private fun GroupFloorLayoutDiagram(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "DISPOSIZIONE SUL PAVIMENTO • SESSIONE COLLETTIVA (${roles.size} CAMPANE)",
+            text = "DISPOSIZIONE SUL PAVIMENTO • SESSIONE COLLETTIVA (${roles.size} CAMPANE + OPERATORE)",
             style = MaterialTheme.typography.labelSmall,
             color = CyanAccent,
             fontWeight = FontWeight.Bold
@@ -3084,26 +3084,34 @@ private fun GroupFloorLayoutDiagram(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(276.dp),
+                .height(310.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
+                val cx = size.width * 0.50f
+                val cy = size.height * 0.45f
                 val outerRx = (size.width * 0.34f).coerceAtMost(132.dp.toPx())
-                val outerRy = (size.height * 0.32f).coerceAtMost(84.dp.toPx())
+                val outerRy = (size.height * 0.30f).coerceAtMost(84.dp.toPx())
 
-                // Cerchio di risonanza ambientale esterna
+                // Perimetro sala / tappeto acustico
+                drawRoundRect(
+                    color = Color(0xFF131D27),
+                    topLeft = Offset(6.dp.toPx(), 4.dp.toPx()),
+                    size = Size(size.width - 12.dp.toPx(), size.height - 28.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                )
+
+                // Anello di risonanza ambientale
                 drawOval(
-                    color = CyanAccent.copy(alpha = 0.10f),
+                    color = CyanAccent.copy(alpha = 0.12f),
                     topLeft = Offset(cx - outerRx * 1.15f, cy - outerRy * 1.15f),
                     size = Size(outerRx * 2.30f, outerRy * 2.30f),
                     style = Stroke(width = 0.8.dp.toPx())
                 )
 
-                // Perimetro di posizionamento delle campane sul pavimento (cuscini/anelli isolanti)
+                // Perimetro di appoggio delle campane sul pavimento (cuscini/anelli isolanti)
                 drawOval(
-                    color = GoldAccent.copy(alpha = 0.52f),
+                    color = GoldAccent.copy(alpha = 0.55f),
                     topLeft = Offset(cx - outerRx, cy - outerRy),
                     size = Size(outerRx * 2f, outerRy * 2f),
                     style = Stroke(
@@ -3112,22 +3120,22 @@ private fun GroupFloorLayoutDiagram(
                     )
                 )
 
-                // Area centrale dei tappetini del gruppo
-                val groupRx = outerRx * 0.56f
-                val groupRy = outerRy * 0.54f
+                // Area centrale dei tappetini dei partecipanti
+                val groupRx = outerRx * 0.54f
+                val groupRy = outerRy * 0.52f
                 drawOval(
-                    color = CyanAccent.copy(alpha = 0.12f),
+                    color = CyanAccent.copy(alpha = 0.14f),
                     topLeft = Offset(cx - groupRx, cy - groupRy),
                     size = Size(groupRx * 2f, groupRy * 2f)
                 )
                 drawOval(
-                    color = CyanAccent.copy(alpha = 0.45f),
+                    color = CyanAccent.copy(alpha = 0.48f),
                     topLeft = Offset(cx - groupRx, cy - groupRy),
                     size = Size(groupRx * 2f, groupRy * 2f),
-                    style = Stroke(width = 1.dp.toPx())
+                    style = Stroke(width = 1.1.dp.toPx())
                 )
 
-                // Tappetini radiali dei partecipanti rivolti verso il centro
+                // Partecipanti disposti in cerchio nell'area centrale
                 val matCount = 6
                 for (p in 0 until matCount) {
                     val ang = (-PI / 2.0) + (2.0 * PI * p / matCount)
@@ -3135,37 +3143,66 @@ private fun GroupFloorLayoutDiagram(
                     val my = cy + (groupRy * 0.62f * sin(ang)).toFloat()
                     drawCircle(
                         color = Color(0xFF26A69A).copy(alpha = 0.35f),
-                        radius = 9.dp.toPx(),
+                        radius = 8.5.dp.toPx(),
                         center = Offset(mx, my)
                     )
                     drawCircle(
-                        color = Color(0xFF80CBC4).copy(alpha = 0.85f),
-                        radius = 4.5.dp.toPx(),
+                        color = Color(0xFF80CBC4).copy(alpha = 0.90f),
+                        radius = 4.2.dp.toPx(),
                         center = Offset(mx, my)
                     )
                 }
-
-                // Postazione operatore (in basso a sinistra del perimetro)
-                val opX = cx - outerRx * 0.88f
-                val opY = cy + outerRy * 0.88f
-                drawCircle(color = GoldAccent.copy(alpha = 0.25f), radius = 8.dp.toPx(), center = Offset(opX, opY))
-                val opPaint = android.graphics.Paint().apply {
-                    isAntiAlias = true
-                    color = android.graphics.Color.parseColor("#FFD54F")
-                    textSize = 6.8.dp.toPx()
-                    textAlign = android.graphics.Paint.Align.CENTER
-                    isFakeBoldText = true
-                }
-                drawContext.canvas.nativeCanvas.drawText("OPERATORE", opX, opY + 14.dp.toPx(), opPaint)
 
                 val centerTxtPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#ECEFF1")
-                    textSize = 7.5.dp.toPx()
+                    textSize = 7.4.dp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                     isFakeBoldText = true
                 }
                 drawContext.canvas.nativeCanvas.drawText("AREA GRUPPO", cx, cy + 2.5.dp.toPx(), centerTxtPaint)
+
+                // Postazione Operatore ben evidenziata in basso al centro-sinistra con corridoio di movimento
+                val opX = cx
+                val opY = cy + outerRy + 32.dp.toPx()
+                drawRoundRect(
+                    color = Color(0xFF241E10),
+                    topLeft = Offset(opX - 44.dp.toPx(), opY - 11.dp.toPx()),
+                    size = Size(88.dp.toPx(), 22.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                )
+                drawRoundRect(
+                    color = GoldAccent.copy(alpha = 0.85f),
+                    topLeft = Offset(opX - 44.dp.toPx(), opY - 11.dp.toPx()),
+                    size = Size(88.dp.toPx(), 22.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                    style = Stroke(width = 1.1.dp.toPx())
+                )
+                drawCircle(color = AmberLight, radius = 4.5.dp.toPx(), center = Offset(opX - 31.dp.toPx(), opY))
+                val opPaint = android.graphics.Paint().apply {
+                    isAntiAlias = true
+                    color = android.graphics.Color.parseColor("#FFD54F")
+                    textSize = 7.4.dp.toPx()
+                    textAlign = android.graphics.Paint.Align.LEFT
+                    isFakeBoldText = true
+                }
+                drawContext.canvas.nativeCanvas.drawText("OPERATORE", opX - 22.dp.toPx(), opY + 2.5.dp.toPx(), opPaint)
+
+                // Archi di movimento dell'operatore lungo il corridoio perimetrale
+                drawLine(
+                    color = GoldAccent.copy(alpha = 0.45f),
+                    start = Offset(opX - 46.dp.toPx(), opY),
+                    end = Offset(cx - outerRx * 0.82f, cy + outerRy * 0.65f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                )
+                drawLine(
+                    color = GoldAccent.copy(alpha = 0.45f),
+                    start = Offset(opX + 46.dp.toPx(), opY),
+                    end = Offset(cx + outerRx * 0.82f, cy + outerRy * 0.65f),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 4f), 0f)
+                )
 
                 val numPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
@@ -3177,18 +3214,25 @@ private fun GroupFloorLayoutDiagram(
                 val lblPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.WHITE
-                    textSize = 7.4.dp.toPx()
+                    textSize = 7.3.dp.toPx()
                     isFakeBoldText = true
                 }
                 val subLblPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#80DEEA")
-                    textSize = 6.6.dp.toPx()
+                    textSize = 6.5.dp.toPx()
                 }
                 val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 
+                // Distribuisce le campane lungo l'arco superiore/laterale lasciando libero il varco basso per l'Operatore
+                val startAng = (-PI / 2.0) - (PI * 0.78)
+                val sweepAng = PI * 1.56
                 roles.forEachIndexed { idx, r ->
-                    val ang = (-PI / 2.0) + (2.0 * PI * idx / roles.size)
+                    val ang = if (roles.size == 1) {
+                        -PI / 2.0
+                    } else {
+                        startAng + (sweepAng * idx / (roles.size - 1))
+                    }
                     val cosA = cos(ang).toFloat()
                     val sinA = sin(ang).toFloat()
                     val bx = cx + outerRx * cosA
@@ -3204,14 +3248,14 @@ private fun GroupFloorLayoutDiagram(
                         strokeWidth = if (isSel) 1.4.dp.toPx() else 0.8.dp.toPx()
                     )
 
-                    // Cuscino/anello isolante sul pavimento sotto la campana
+                    // Cuscino/anello isolante a pavimento
                     drawCircle(
                         color = Color(0xFF1C2833),
                         radius = if (isSel) 14.5.dp.toPx() else 12.dp.toPx(),
                         center = Offset(bx, by)
                     )
                     drawCircle(
-                        color = col.copy(alpha = if (isSel) 0.90f else 0.45f),
+                        color = col.copy(alpha = if (isSel) 0.92f else 0.48f),
                         radius = if (isSel) 14.5.dp.toPx() else 12.dp.toPx(),
                         center = Offset(bx, by),
                         style = Stroke(width = 1.dp.toPx())
@@ -3219,12 +3263,8 @@ private fun GroupFloorLayoutDiagram(
                     drawCircle(color = col, radius = 8.5.dp.toPx(), center = Offset(bx, by))
                     drawContext.canvas.nativeCanvas.drawText("${idx + 1}", bx, by - numYOff, numPaint)
 
-                    // Etichetta esterna radiale con allineamento intelligente (sinistra / centro / destra)
-                    val labelDistX = outerRx + 17.dp.toPx()
-                    val labelDistY = outerRy + 16.dp.toPx()
-                    val lx = cx + labelDistX * cosA
-                    val ly = cy + labelDistY * sinA
-
+                    val lx = cx + (outerRx + 17.dp.toPx()) * cosA
+                    val ly = cy + (outerRy + 16.dp.toPx()) * sinA
                     val align = when {
                         abs(cosA) < 0.22f -> android.graphics.Paint.Align.CENTER
                         cosA > 0f -> android.graphics.Paint.Align.LEFT
@@ -3237,6 +3277,39 @@ private fun GroupFloorLayoutDiagram(
                     val noteShort = r.noteName.substringBefore(" ").trim().takeIf { it.isNotBlank() && it != "--" } ?: "Pavimento"
                     drawContext.canvas.nativeCanvas.drawText(tag, lx, ly - 1.dp.toPx(), lblPaint)
                     drawContext.canvas.nativeCanvas.drawText(noteShort, lx, ly + 8.dp.toPx(), subLblPaint)
+                }
+            }
+
+            // Legenda in basso
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF151E28),
+                border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "● Campane su cuscino/anello a pavimento",
+                        fontSize = 8.sp,
+                        color = CyanAccent,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "■ Postazione & corridoio Operatore",
+                        fontSize = 8.sp,
+                        color = AmberLight,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -3276,7 +3349,7 @@ private fun GroupFloorLayoutDiagram(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Pavimento: su cuscino/anello isolante sul perimetro esterno (50–80 cm dal gruppo, 40 cm tra campane)",
+                        text = "Pavimento: su cuscino/anello isolante lungo il perimetro (50–80 cm dal gruppo, varco libero per l'operatore)",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White
                     )

@@ -1570,8 +1570,10 @@ fun AcousticReportScreen(
         // Selettore modello certificato PDF + azioni rapide
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CertificateTemplate.entries.forEach { tpl ->
                     FilterChip(
@@ -1585,8 +1587,7 @@ fun AcousticReportScreen(
                                 maxLines = 1,
                                 softWrap = false
                             )
-                        },
-                        modifier = Modifier.weight(1f)
+                        }
                     )
                 }
             }
