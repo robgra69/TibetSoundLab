@@ -750,39 +750,45 @@ fun RealTimeChartsDashboard(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "2. FORMA ONDA STABILIZZATA",
-                            color = LabelMuted,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Text(
+                        text = "2. FORMA ONDA STABILIZZATA",
+                        color = LabelMuted,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             text = "Ampiezza: +1.0 / 0.0 / -1.0  •  Finestra: " + oscilloscopeCycles + " cicli F0",
                             color = TealCyan,
-                            style = MaterialTheme.typography.labelSmall
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.weight(1f)
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf(1, 2, 4, 8).forEach { c ->
-                            val selected = oscilloscopeCycles == c
-                            Surface(
-                                onClick = { onCyclesChange(c) },
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (selected) WarmAmber else Color(0xFF1E2936)
-                            ) {
-                                Text(
-                                    text = c.toString() + "c",
-                                    color = if (selected) Color.Black else Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(1, 2, 4, 8).forEach { c ->
+                                val selected = oscilloscopeCycles == c
+                                Surface(
+                                    onClick = { onCyclesChange(c) },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (selected) WarmAmber else Color(0xFF1E2936)
+                                ) {
+                                    Text(
+                                        text = c.toString() + "c",
+                                        color = if (selected) Color.Black else Color.White,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -2146,7 +2152,7 @@ fun BioacousticEvaluationCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "1. TEMPERATURA TIMBRICA: CALDO VS. FREDDO",
+                        text = "1. TEMPERATURA TIMBRICA\nFREDDO VS. CALDO",
                         style = MaterialTheme.typography.labelLarge,
                         color = WarmAmber,
                         fontWeight = FontWeight.Bold
@@ -2166,6 +2172,8 @@ fun BioacousticEvaluationCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = WarmAmber,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
@@ -3319,7 +3327,6 @@ private fun ModalsBreakdownCard(
             ) {
                 Text("● F0 Fondamentale", style = MaterialTheme.typography.labelSmall, color = goldColor)
                 Text("● F1 Armonico Primario", style = MaterialTheme.typography.labelSmall, color = cyanColor)
-                Text("● Bande = Target Tipici", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             // Prospetto sintetico degli armonici (tabella compatta)

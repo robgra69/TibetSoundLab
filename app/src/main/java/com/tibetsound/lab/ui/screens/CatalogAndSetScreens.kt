@@ -866,20 +866,21 @@ private fun FiveAxisRadarChart(
                     )
                 }
 
-                // Raggi degli assi + numeri di riferimento (1..5)
-                val numberPaint = android.graphics.Paint().apply {
+                // Raggi degli assi + nomi delle caratteristiche misurate
+                val axisPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#FFD54F")
-                    textSize = 12.dp.toPx()
-                    textAlign = android.graphics.Paint.Align.CENTER
+                    textSize = 10.5.dp.toPx()
                     isFakeBoldText = true
                 }
-                val textYOffset = (numberPaint.descent() + numberPaint.ascent()) / 2f
+                val textYOffset = (axisPaint.descent() + axisPaint.ascent()) / 2f
 
                 for (i in 0 until axes) {
                     val angle = (-PI / 2.0) + (2.0 * PI * i / axes)
-                    val px = cx + (maxR * cos(angle)).toFloat()
-                    val py = cy + (maxR * sin(angle)).toFloat()
+                    val cosA = cos(angle).toFloat()
+                    val sinA = sin(angle).toFloat()
+                    val px = cx + maxR * cosA
+                    val py = cy + maxR * sinA
                     drawLine(
                         color = Color.White.copy(alpha = 0.20f),
                         start = Offset(cx, cy),
@@ -887,24 +888,18 @@ private fun FiveAxisRadarChart(
                         strokeWidth = 1.dp.toPx()
                     )
 
-                    val lx = cx + (labelR * cos(angle)).toFloat()
-                    val ly = cy + (labelR * sin(angle)).toFloat()
-                    drawCircle(
-                        color = Color(0xFF17212E),
-                        radius = 10.dp.toPx(),
-                        center = Offset(lx, ly)
-                    )
-                    drawCircle(
-                        color = GoldAccent.copy(alpha = 0.65f),
-                        radius = 10.dp.toPx(),
-                        center = Offset(lx, ly),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
+                    val lx = cx + (labelR + 4.dp.toPx()) * cosA
+                    val ly = cy + (labelR + 2.dp.toPx()) * sinA
+                    axisPaint.textAlign = when {
+                        cosA > 0.25f -> android.graphics.Paint.Align.LEFT
+                        cosA < -0.25f -> android.graphics.Paint.Align.RIGHT
+                        else -> android.graphics.Paint.Align.CENTER
+                    }
                     drawContext.canvas.nativeCanvas.drawText(
-                        "${i + 1}",
+                        axisLabels[i],
                         lx,
                         ly - textYOffset,
-                        numberPaint
+                        axisPaint
                     )
                 }
 
@@ -924,24 +919,6 @@ private fun FiveAxisRadarChart(
                     drawPath(path = poly, color = col.copy(alpha = 0.22f))
                     drawPath(path = poly, color = col, style = Stroke(width = 2.2.dp.toPx()))
                 }
-            }
-        }
-
-        // Etichette assi su una sola riga
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-        ) {
-            axisLabels.forEachIndexed { idx, lbl ->
-                Text(
-                    text = "${idx + 1}.$lbl",
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    color = Color(0xFFB0BEC5)
-                )
             }
         }
 
@@ -1373,6 +1350,22 @@ fun CompatibilityAndSetScreen(
                     }
                 }
 
+                Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).forEach { n ->
+                        FilterChip(
+                            selected = targetSetCount == n,
+                            onClick = { targetSetCount = n },
+                            label = { Text("$n") }
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1387,27 +1380,11 @@ fun CompatibilityAndSetScreen(
                     FilterChip(
                         selected = manualSetMode,
                         onClick = { manualSetMode = true },
-                        label = { Text("Selezione Manuale (fino a 12)", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Selezione Manuale", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
 
                 if (!manualSetMode) {
-                    Text("Numero campane nel set:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).forEach { n ->
-                            FilterChip(
-                                selected = targetSetCount == n,
-                                onClick = { targetSetCount = n },
-                                label = { Text("$n") }
-                            )
-                        }
-                    }
-
                     Text("Tipologia di Set (12 Archetipi Terapeutici / Acustici):", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     Box(modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
@@ -1714,7 +1691,14 @@ fun CompatibilityAndSetScreen(
                             Icon(Icons.Default.AutoAwesome, contentDescription = null)
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("Genera Set ($targetSetCount campane • ${selectedArchetype.shortLabel})", fontWeight = FontWeight.Bold)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Genera Set", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "($targetSetCount campane • ${selectedArchetype.shortLabel})",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
                     }
                 } else {
                     Row(
@@ -4000,7 +3984,7 @@ private fun HarmonicSetConstellationView(
                     }
                     codePaint.textAlign = align
                     freqPaint.textAlign = align
-                    val shortCode = b.catalogCode.take(10)
+                    val shortCode = b.name.take(14)
                     drawContext.canvas.nativeCanvas.drawText(shortCode, lx, ly - 2f, codePaint)
                     drawContext.canvas.nativeCanvas.drawText(hzTxt, lx, ly + 10.dp.toPx(), freqPaint)
                 }
@@ -4047,7 +4031,9 @@ private fun ThreeLevelSelectorRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = subtitle,
