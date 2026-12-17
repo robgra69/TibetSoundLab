@@ -1,6 +1,7 @@
 package com.tibetsound.lab.ui.screens
 
 import com.tibetsound.lab.ui.components.LuxCard
+import com.tibetsound.lab.ui.theme.TechnicalNumericStyle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
