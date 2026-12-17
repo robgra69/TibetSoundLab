@@ -522,6 +522,14 @@ fun AnalyzerScreen(
             }
         }
 
+        RealTimeChartsDashboard(
+            telemetry = effectiveTelemetry,
+            isFrozen = isFinalFrozen,
+            analysisForComments = if (!isRecording) latestAnalysis else null,
+            oscilloscopeCycles = oscilloscopeCycles,
+            onCyclesChange = onCyclesChange
+        )
+
         var livePeakPowerScore by remember(isRecording, latestAnalysis) {
             mutableFloatStateOf(
                 if (!isRecording && latestAnalysis != null) {
@@ -551,16 +559,8 @@ fun AnalyzerScreen(
             liveDbText = if (isRecording) {
                 String.format(Locale.US, "%.1f dB RMS", liveRmsDb)
             } else {
-                String.format(Locale.US, "Picco congelato: %.0f/100", livePeakPowerScore)
+                String.format(Locale.US, "Picco congelato: %.1f dB RMS", 30f + (livePeakPowerScore / 100f) * 70f)
             }
-        )
-
-        RealTimeChartsDashboard(
-            telemetry = effectiveTelemetry,
-            isFrozen = isFinalFrozen,
-            analysisForComments = if (!isRecording) latestAnalysis else null,
-            oscilloscopeCycles = oscilloscopeCycles,
-            onCyclesChange = onCyclesChange
         )
     }
 }

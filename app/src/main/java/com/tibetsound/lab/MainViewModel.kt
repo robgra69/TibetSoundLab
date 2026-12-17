@@ -1345,6 +1345,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
         val hasPhoto = bowl.photoPaths.any { File(it).exists() }
+        // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana con foto
+        if (previewBowlForPhotoOption?.id != bowl.id) {
+            _includeCertificatePhoto.value = true
+        }
         val attachPhoto = hasPhoto && _includeCertificatePhoto.value
         previewBowlForPhotoOption = bowl
         _previewPhotoAvailable.value = hasPhoto
