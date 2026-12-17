@@ -70,18 +70,18 @@ private enum class SpectrumFrequencyRange(
         axisTicks = listOf("40 Hz", "95 Hz", "220 Hz", "510 Hz", "1200 Hz")
     ),
     DEEP_35_600(
-        shortLabel = "35 – 600 Hz",
+        shortLabel = "30 – 600 Hz",
         fullLabel = "30 – 600 Hz (Gravi / Hum)",
         minHz = 30.0,
         maxHz = 600.0,
         axisTicks = listOf("30 Hz", "65 Hz", "140 Hz", "290 Hz", "600 Hz")
     ),
     EXTENDED_40_2500(
-        shortLabel = "40 – 2500 Hz",
-        fullLabel = "40 – 2500 Hz (Esteso)",
-        minHz = 40.0,
+        shortLabel = "30 – 2500 Hz",
+        fullLabel = "30 – 2500 Hz (Esteso)",
+        minHz = 30.0,
         maxHz = 2500.0,
-        axisTicks = listOf("40 Hz", "110 Hz", "315 Hz", "890 Hz", "2.5 kHz")
+        axisTicks = listOf("30 Hz", "90 Hz", "275 Hz", "830 Hz", "2.5 kHz")
     ),
     FULL_35_6500(
         shortLabel = "30 – 6500 Hz",
@@ -762,27 +762,26 @@ fun RealTimeChartsDashboard(
                         maxLines = 1,
                         softWrap = false
                     )
+                    Text(
+                        text = "Ampiezza: +1.0 / 0.0 / -1.0",
+                        color = TealCyan,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Ampiezza: +1.0 / 0.0 / -1.0",
-                                color = TealCyan,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            Text(
-                                text = "Finestra: " + oscilloscopeCycles + " cicli F0",
-                                color = TealCyan.copy(alpha = 0.85f),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        Text(
+                            text = "Finestra: " + oscilloscopeCycles + " cicli F0",
+                            color = TealCyan.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f)
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(1, 2, 4, 8).forEach { c ->
                                 val selected = oscilloscopeCycles == c
@@ -804,8 +803,17 @@ fun RealTimeChartsDashboard(
                     }
                 }
 
+                val displayWaveform = remember(telemetry.stabilizedWaveform, oscilloscopeCycles) {
+                    val wf = telemetry.stabilizedWaveform
+                    if (wf.size <= 4) wf
+                    else {
+                        val frac = (oscilloscopeCycles.coerceIn(1, 8) / 8f)
+                        val count = (wf.size * frac).toInt().coerceIn(4, wf.size)
+                        wf.take(count)
+                    }
+                }
                 OscilloscopeCanvas(
-                    waveform = telemetry.stabilizedWaveform,
+                    waveform = displayWaveform,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(130.dp)

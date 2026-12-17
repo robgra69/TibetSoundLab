@@ -760,7 +760,7 @@ class AudioAnalyzerEngine {
             if (mag[b] > maxMag) maxMag = mag[b]
         }
 
-        val logMin = ln(35.0)
+        val logMin = ln(30.0)
         val logMax = ln(6500.0)
         val out = FloatArray(numPoints)
 
