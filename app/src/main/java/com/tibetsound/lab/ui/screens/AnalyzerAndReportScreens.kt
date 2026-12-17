@@ -3129,50 +3129,56 @@ private fun ModalsBreakdownCard(
     val cyanColor = Color(0xFF5CE1E6)
     val sageColor = Color(0xFF81C784)
     val mutedGrid = Color(0xFF2A3642)
-    val f0 = partials.firstOrNull { it.index == 0 } ?: partials.firstOrNull()
-    val f1 = partials.firstOrNull { it.index == 1 } ?: partials.getOrNull(1)
+    val f0 = partials.firstOrNull { it.index == 1 } ?: partials.firstOrNull()
+    val f1 = partials.firstOrNull { it.index == 2 } ?: partials.getOrNull(1)
     val sortedPartials = partials.sortedBy { it.ratioToFundamental }
 
     LuxCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Analisi degli Armonici e Rapporti Modali",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Text(
+                    text = "Analisi degli Armonici e Rapporti Modali",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = "Diagramma di Coerenza (Fn / F0) e Prospetto Sintetico",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
-                }
-                if (modalConsonanceIndex > 0.0) {
-                    Surface(
-                        color = goldColor.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, goldColor.copy(alpha = 0.45f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                    if (modalConsonanceIndex > 0.0) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = goldColor.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, goldColor.copy(alpha = 0.45f))
                         ) {
-                            Text(
-                                text = "CONSONANZA",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = 9.sp,
-                                color = goldColor
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.0f/100", modalConsonanceIndex),
-                                style = MaterialTheme.typography.labelLarge.merge(TechnicalNumericStyle),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "CONSONANZA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 9.sp,
+                                    color = goldColor
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.0f/100", modalConsonanceIndex),
+                                    style = MaterialTheme.typography.labelLarge.merge(TechnicalNumericStyle),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
                 }
@@ -3343,7 +3349,7 @@ private fun ModalsBreakdownCard(
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Text("P" + p.index, modifier = Modifier.weight(0.9f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
                             Text(String.format(Locale.US, "%.1f", p.frequencyHz), modifier = Modifier.weight(1.1f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
-                            Text(String.format(Locale.US, "%.2fx", p.ratioToFundamental), modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle), color = if (p.index == 1) cyanColor else MaterialTheme.colorScheme.onSurface)
+                            Text(String.format(Locale.US, "%.2fx", p.ratioToFundamental), modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle), color = if (p.index == 2) cyanColor else MaterialTheme.colorScheme.onSurface)
                             Text(if (use432Hz) p.noteName432 else p.noteName440, modifier = Modifier.weight(1.0f), style = MaterialTheme.typography.bodySmall)
                             Text(String.format(Locale.US, "%+.0f", p.relativeDb), modifier = Modifier.weight(0.7f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
                         }
