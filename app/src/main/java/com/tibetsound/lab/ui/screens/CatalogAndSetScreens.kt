@@ -3090,7 +3090,7 @@ private fun GroupFloorLayoutDiagram(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(310.dp),
+                .height(356.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -3162,7 +3162,7 @@ private fun GroupFloorLayoutDiagram(
                 val centerTxtPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#ECEFF1")
-                    textSize = 7.4.dp.toPx()
+                    textSize = 9.8.dp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                     isFakeBoldText = true
                 }
@@ -3188,7 +3188,7 @@ private fun GroupFloorLayoutDiagram(
                 val opPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#FFD54F")
-                    textSize = 7.4.dp.toPx()
+                    textSize = 9.4.dp.toPx()
                     textAlign = android.graphics.Paint.Align.LEFT
                     isFakeBoldText = true
                 }
@@ -3213,20 +3213,20 @@ private fun GroupFloorLayoutDiagram(
                 val numPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#141B22")
-                    textSize = 8.5.dp.toPx()
+                    textSize = 10.5.dp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                     isFakeBoldText = true
                 }
                 val lblPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.WHITE
-                    textSize = 7.3.dp.toPx()
+                    textSize = 9.4.dp.toPx()
                     isFakeBoldText = true
                 }
                 val subLblPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.parseColor("#80DEEA")
-                    textSize = 6.5.dp.toPx()
+                    textSize = 8.6.dp.toPx()
                 }
                 val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 

@@ -3668,18 +3668,18 @@ object PdfCertificateGenerator {
 
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorObsidian
-            textSize = 6.8f
+            textSize = 7.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
         val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 5.4f
+            textSize = 6.8f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val subTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(128, 222, 234)
-            textSize = 4.9f
+            textSize = 6.1f
         }
         val numYOff = (numPaint.descent() + numPaint.ascent()) / 2f
 

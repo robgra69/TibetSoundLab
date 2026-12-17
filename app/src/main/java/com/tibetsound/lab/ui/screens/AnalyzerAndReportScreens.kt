@@ -3239,42 +3239,99 @@ fun PowerSpeedometerCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Intestazione
+            // Riga intestazione: Titolo a sinistra + Box "PICCO MAX RAGGIUNTO" a destra (ZERO sovrapposizioni sull'arco!)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Default.Speed,
-                    contentDescription = null,
-                    tint = WarmAmber,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "TACHIMETRO POTENZA ACUSTICA",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = null,
+                        tint = WarmAmber,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "TACHIMETRO POTENZA ACUSTICA",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF261D0E),
+                    border = BorderStroke(1.1.dp, BronzeGold)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "PICCO MAX RAGGIUNTO",
+                                fontSize = 6.8.sp,
+                                lineHeight = 8.0.sp,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = "IN POTENZA SONORA",
+                                fontSize = 6.6.sp,
+                                lineHeight = 8.0.sp,
+                                color = Color(0xFFE0D2B4),
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = "★ ${String.format(Locale.US, "%.1f", peakDb)} dB RMS",
+                                fontSize = 10.2.sp,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        if (!isLive) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Picco congelato",
+                                tint = Color(0xFFD8D2C5),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
             }
 
-            // Quadrante tachimetro con box "PICCO MAX RAGGIUNTO" in alto a destra e lucchetto
+            // Quadrante tachimetro pulito (senza box sovrapposti!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(176.dp)
+                    .height(172.dp)
             ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 6.dp)
+                        .padding(horizontal = 4.dp)
                 ) {
                     val strokeW = 10.dp.toPx()
                     val cx = size.width / 2f
-                    val cy = size.height - 20.dp.toPx()
-                    val radius = minOf(size.width * 0.41f, size.height * 0.80f)
+                    val cy = size.height - 16.dp.toPx()
+                    val radius = minOf(size.width * 0.43f, size.height * 0.84f)
                     val arcTopLeft = Offset(cx - radius, cy - radius)
                     val arcSize = Size(radius * 2f, radius * 2f)
 
@@ -3320,8 +3377,8 @@ fun PowerSpeedometerCard(
                     // Tacche radiali (ogni 2 dB, maggiori ogni 10 dB)
                     val labelPaint = android.graphics.Paint().apply {
                         isAntiAlias = true
-                        color = android.graphics.Color.parseColor("#D8D2C5")
-                        textSize = 10.dp.toPx()
+                        color = android.graphics.Color.parseColor("#E6E0D4")
+                        textSize = 10.5.dp.toPx()
                         textAlign = android.graphics.Paint.Align.CENTER
                     }
                     for (db in 30..100 step 2) {
@@ -3345,7 +3402,7 @@ fun PowerSpeedometerCard(
                             strokeWidth = if (isMajor) 1.8.dp.toPx() else 0.9.dp.toPx()
                         )
                         if (isMajor) {
-                            val rLbl = rIn - 15.dp.toPx()
+                            val rLbl = rIn - 16.dp.toPx()
                             val txt = if (db == 60 || db == 70) "$db" else "$db dB"
                             drawContext.canvas.nativeCanvas.drawText(
                                 txt,
@@ -3400,58 +3457,6 @@ fun PowerSpeedometerCard(
                     drawCircle(color = Color(0xFF4A3D28), radius = 10.dp.toPx(), center = Offset(cx, cy))
                     drawCircle(color = Color(0xFFD4AF37), radius = 8.dp.toPx(), center = Offset(cx, cy))
                     drawCircle(color = Color(0xFF261E12), radius = 3.2.dp.toPx(), center = Offset(cx, cy))
-                }
-
-                // Box "PICCO MAX RAGGIUNTO IN POTENZA SONORA" in alto a destra
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 6.dp, end = 2.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFF261D0E),
-                        border = BorderStroke(1.1.dp, BronzeGold)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "PICCO MAX RAGGIUNTO",
-                                fontSize = 7.2.sp,
-                                lineHeight = 8.5.sp,
-                                color = WarmAmber,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "IN POTENZA SONORA",
-                                fontSize = 7.0.sp,
-                                lineHeight = 8.5.sp,
-                                color = Color(0xFFE0D2B4),
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                text = "★ ${String.format(Locale.US, "%.1f", peakDb)} dB RMS",
-                                fontSize = 10.5.sp,
-                                color = WarmAmber,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
-                    if (!isLive) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Picco congelato",
-                            tint = Color(0xFFB0BEC5),
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(16.dp)
-                        )
-                    }
                 }
             }
 
@@ -3540,7 +3545,7 @@ fun PowerSpeedometerCard(
                         )
                         Text(
                             text = rangeLbl,
-                            fontSize = 8.2.sp,
+                            fontSize = 8.4.sp,
                             color = if (isActive) col else Color(0xFFC8C2B4),
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
@@ -3548,7 +3553,7 @@ fun PowerSpeedometerCard(
                         )
                         Text(
                             text = descLbl,
-                            fontSize = 7.4.sp,
+                            fontSize = 7.6.sp,
                             color = if (isActive) col else Color(0xFF9EA6AE),
                             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                             maxLines = 1,
