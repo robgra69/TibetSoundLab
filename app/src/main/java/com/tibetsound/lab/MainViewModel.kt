@@ -1325,6 +1325,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+
+    private fun resolveExistingPhotoPaths(bowl: SingingBowlEntity): List<String> {
+        val appContext = getApplication<Application>()
+        val photosDir = File(appContext.filesDir, "photos")
+        val cachePhotosDir = File(appContext.cacheDir, "photos")
+        return bowl.photoPaths
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .mapNotNull { rawPath ->
+                val direct = File(rawPath)
+                if (direct.exists() && direct.length() > 0L) return@mapNotNull direct.absolutePath
+                val nameOnly = File(rawPath).name
+                if (nameOnly.isNotBlank()) {
+                    val inPhotos = File(photosDir, nameOnly)
+                    if (inPhotos.exists() && inPhotos.length() > 0L) return@mapNotNull inPhotos.absolutePath
+                    val inCachePhotos = File(cachePhotosDir, nameOnly)
+                    if (inCachePhotos.exists() && inCachePhotos.length() > 0L) return@mapNotNull inCachePhotos.absolutePath
+                    val inFilesRoot = File(appContext.filesDir, nameOnly)
+                    if (inFilesRoot.exists() && inFilesRoot.length() > 0L) return@mapNotNull inFilesRoot.absolutePath
+                }
+                null
+            }
+    }
+
     private fun resolveBowlWithLiveScores(bowl: SingingBowlEntity): SingingBowlEntity {
         val selected = _selectedBowlForReport.value
         if (selected != null && selected.id == bowl.id) {
@@ -1344,7 +1369,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
-        val hasPhoto = bowl.photoPaths.any { File(it).exists() }
+        val validPhotoPaths = resolveExistingPhotoPaths(bowl)
+        val hasPhoto = validPhotoPaths.isNotEmpty()
         // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana
         if (previewBowlForPhotoOption?.id != bowl.id) {
             _includeCertificatePhoto.value = true
@@ -1358,7 +1384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val suffix = if (hasPhoto && !attachPhoto) "_senzafoto" else ""
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + suffix + ".pdf")
-                val effectiveBowl = resolveBowlWithLiveScores(bowl)
+                val effectiveBowl = resolveBowlWithLiveScores(bowl).copy(photoPaths = validPhotoPaths)
                 PdfCertificateGenerator.generateCertificate(
                     bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
@@ -1519,12 +1545,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
-                val effectiveBowl = resolveBowlWithLiveScores(bowl)
+                val validPhotoPaths = resolveExistingPhotoPaths(bowl)
+                val effectiveBowl = resolveBowlWithLiveScores(bowl).copy(photoPaths = validPhotoPaths)
                 PdfCertificateGenerator.generateCertificate(
                     bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
                     template = template,
-                    includePhoto = _includeCertificatePhoto.value
+                    includePhoto = validPhotoPaths.isNotEmpty() && _includeCertificatePhoto.value
                 )
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato " + template.label + " " + bowl.catalogCode)

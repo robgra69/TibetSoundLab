@@ -141,21 +141,28 @@ object PdfCertificateGenerator {
     /** Decodifica una foto ridimensionata (max [maxDim] px) applicando la rotazione EXIF. */
     private fun decodePhotoForPdf(path: String, maxDim: Int = 1200): Bitmap? {
         return try {
-            val file = File(path)
-            if (!file.exists() || file.length() == 0L) return null
+            var file = File(path)
+            if (!file.exists() || file.length() == 0L) {
+                val fallback = File("/data/data/com.tibetsound.lab/files/photos", file.name)
+                if (fallback.exists() && fallback.length() > 0L) {
+                    file = fallback
+                } else {
+                    return null
+                }
+            }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
             while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
                 sample *= 2
             }
             val decoded = BitmapFactory.decodeFile(
-                path,
+                file.absolutePath,
                 BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
             val rotation = try {
-                when (ExifInterface(path).getAttributeInt(
+                when (ExifInterface(file.absolutePath).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
                 )) {
