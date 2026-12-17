@@ -3129,9 +3129,11 @@ private fun ModalsBreakdownCard(
     val cyanColor = Color(0xFF5CE1E6)
     val sageColor = Color(0xFF81C784)
     val mutedGrid = Color(0xFF2A3642)
-    val f0 = partials.firstOrNull { it.index == 1 } ?: partials.firstOrNull()
-    val f1 = partials.firstOrNull { it.index == 2 } ?: partials.getOrNull(1)
     val sortedPartials = partials.sortedBy { it.ratioToFundamental }
+    val f0 = sortedPartials.firstOrNull()
+    // Primo armonico primario effettivo (il modo subito dopo F0 con rapporto > 1.25x, es. P3 in ciano)
+    val f1 = sortedPartials.firstOrNull { it.ratioToFundamental in 1.25..4.5 }
+        ?: sortedPartials.getOrNull(1)
 
     LuxCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3349,7 +3351,7 @@ private fun ModalsBreakdownCard(
                         Row(modifier = Modifier.fillMaxWidth()) {
                             Text("P" + p.index, modifier = Modifier.weight(0.9f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
                             Text(String.format(Locale.US, "%.1f", p.frequencyHz), modifier = Modifier.weight(1.1f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
-                            Text(String.format(Locale.US, "%.2fx", p.ratioToFundamental), modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle), color = if (p.index == 2) cyanColor else MaterialTheme.colorScheme.onSurface)
+                            Text(String.format(Locale.US, "%.2fx", p.ratioToFundamental), modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle), color = if (f1 != null && p.index == f1.index) cyanColor else MaterialTheme.colorScheme.onSurface)
                             Text(if (use432Hz) p.noteName432 else p.noteName440, modifier = Modifier.weight(1.0f), style = MaterialTheme.typography.bodySmall)
                             Text(String.format(Locale.US, "%+.0f", p.relativeDb), modifier = Modifier.weight(0.7f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
                         }
