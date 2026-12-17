@@ -3278,10 +3278,10 @@ private fun ModalsBreakdownCard(
                 sortedPartials.take(8).forEachIndexed { idx, p ->
                     val px = xForRatio(p.ratioToFundamental)
                     val py = yForDb(p.relativeDb.coerceIn(minDb, maxDb))
-                    val strokeColor = when (idx) {
-                        0 -> goldColor
-                        1 -> cyanColor
-                        2 -> sageColor
+                    val strokeColor = when {
+                        f0 != null && p.index == f0.index -> goldColor
+                        f1 != null && p.index == f1.index -> cyanColor
+                        idx == 2 -> sageColor
                         else -> goldColor.copy(alpha = 0.78f)
                     }
                     val halfW = (plotW * 0.045f).coerceIn(10f, 22f)
