@@ -195,11 +195,11 @@ object QualityScorer {
         val flatness = acoustic.spectralFlatness.coerceIn(0.0, 1.0)
         val t20 = maxOf(acoustic.sustainT20Sec, 0.5)
 
-        val hnrFloor = if (isRimming) 10.0 else 12.0
+        val hnrFloor = if (isRimming) 8.0 else 10.0
         val hnrCeil = when (strictness) {
-            EvaluationStrictness.STANDARD -> if (isRimming) 23.0 else 26.0
-            EvaluationStrictness.PROFESSIONAL -> if (isRimming) 27.0 else 31.0
-            EvaluationStrictness.MASTER -> if (isRimming) 31.0 else 35.0
+            EvaluationStrictness.STANDARD -> if (isRimming) 20.0 else 24.0
+            EvaluationStrictness.PROFESSIONAL -> if (isRimming) 25.0 else 29.0
+            EvaluationStrictness.MASTER -> if (isRimming) 30.0 else 34.0
         }
         val hnrNorm = ((hnr - hnrFloor) / (hnrCeil - hnrFloor)).coerceIn(0.0, 1.0) * 100.0
         val focusScore = ((1.0 - (flatness / 0.20).coerceIn(0.0, 1.0)) * 100.0).coerceIn(15.0, 100.0)

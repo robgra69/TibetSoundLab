@@ -1927,7 +1927,11 @@ fun AcousticReportScreen(
                 HorizontalDivider()
                 MetricRow("Frequenza Base (Hum F0)", String.format(Locale.US, "%.2f", analysis.fundamentalHz) + " Hz")
                 if (analysis.secondaryHz > 0.0) {
+                    val f1f0Ratio = if (analysis.fundamentalHz > 0.0) analysis.secondaryHz / analysis.fundamentalHz else 0.0
                     MetricRow("Frequenza Secondaria (Prime F1)", String.format(Locale.US, "%.2f", analysis.secondaryHz) + " Hz")
+                    if (f1f0Ratio > 0.0) {
+                        MetricRow("Rapporto Modale (F1 / F0)", String.format(Locale.US, "%.2f", f1f0Ratio) + "x")
+                    }
                 }
                 if (analysis.tertiaryHz > 0.0) {
                     MetricRow("Terza Frequenza (Tierce F2)", String.format(Locale.US, "%.2f", analysis.tertiaryHz) + " Hz")
@@ -3114,6 +3118,11 @@ private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
     LuxCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Analisi degli Armonici e Rapporti Modali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                text = "Riferimenti indicativi: F1/F0 ~2.6x–2.9x (campane antiche martellate), scarto intonativo <= ±10 cents (centrato), Sustain Selettivo > 1.0x (tenuta grave prolungata).",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             HorizontalDivider()
             partials.forEach { p ->
                 Column(
