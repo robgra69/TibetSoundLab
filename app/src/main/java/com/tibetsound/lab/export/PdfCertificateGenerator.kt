@@ -4600,9 +4600,9 @@ object PdfCertificateGenerator {
         c1.drawRect(0f, 0f, pageW.toFloat(), 66f, pHeader)
         c1.drawRect(0f, 64f, pageW.toFloat(), 66.5f, pGold)
         c1.drawText("TIBETSOUND LAB • REPORT TECNICO-ACUSTICO COMPLETO", margin, 26f, pTitle)
-        c1.drawText("Campana: ${bowl.name}  |  Codice: ${bowl.code}  |  Diametro: ${fmt0(bowl.diameterMm)} mm  |  Peso: ${fmt0(bowl.weightGrams)} g", margin, 42f, pSub)
+        c1.drawText("Campana: ${bowl.name}  |  Codice: ${bowl.catalogCode}  |  Diametro: ${fmt0(bowl.diameterMm)} mm  |  Peso: ${fmt0(bowl.weightGrams)} g", margin, 42f, pSub)
         val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.ITALY).format(Date())
-        c1.drawText("Data referto: $dateStr  |  Taratura: ${report.strictnessLevel.label}  |  Punteggio Globale: ${report.totalScore}/100 (${report.qualityTierItalian})", margin, 54f, pSub)
+        c1.drawText("Data referto: $dateStr  |  Taratura: ${report.strictnessLevel.label}  |  Punteggio Globale: ${report.totalScore}/100 (${report.qualityTier})", margin, 54f, pSub)
 
         var y = 78f
 
@@ -4694,7 +4694,7 @@ object PdfCertificateGenerator {
             by += 14f
         }
         c1.drawLine(rCardL + 10f, by, margin + contentW - 10f, by, pCardBorder)
-        c1.drawText("Uso ideale: ${bio.recommendedApplications.joinToString(", ").ifBlank { "Meditazione & Armonizzazione" }}", rCardL + 10f, by + 13f, pLabel)
+        c1.drawText("Uso ideale: ${bio.recommendedUse.ifBlank { "Meditazione & Armonizzazione" }}", rCardL + 10f, by + 13f, pLabel)
         c1.drawText(bio.warmthDescription.take(62), rCardL + 10f, by + 25f, pBody)
 
         y += midCardH + 10f
@@ -4854,10 +4854,10 @@ object PdfCertificateGenerator {
         drawCard(c2, margin, y2, margin + contentW, y2 + cCardH)
         c2.drawText("8. COMMENTO TECNICO PROFESSIONALE & VALUTAZIONE GLOBALE", margin + 10f, y2 + 14f, pSecTitle)
         c2.drawLine(margin + 10f, y2 + 18f, margin + contentW - 10f, y2 + 18f, pCardBorder)
-        c2.drawText("Verdetto complessivo: ${report.totalScore}/100 — ${report.qualityTierItalian}", margin + 10f, y2 + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c2.drawText("Verdetto complessivo: ${report.totalScore}/100 — ${report.qualityTier}", margin + 10f, y2 + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ColorGold; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         })
-        val diagLines = wrapText(report.fullDiagnosisItalian, pBody, contentW - 20f)
+        val diagLines = wrapText(report.fullDiagnosisItalian, contentW - 20f, pBody)
         var dy = y2 + 50f
         diagLines.take(10).forEach { ln ->
             c2.drawText(ln, margin + 10f, dy, pBody)
