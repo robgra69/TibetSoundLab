@@ -1308,7 +1308,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewSavedSetPdf(setEntity: SavedHarmonicSetEntity) {
         previewBowlForPhotoOption = null
-        _previewPhotoAvailable.value = false
+        _previewPhotoAvailable.value = true
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
@@ -1345,13 +1345,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
         val hasPhoto = bowl.photoPaths.any { File(it).exists() }
-        // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana con foto
+        // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana
         if (previewBowlForPhotoOption?.id != bowl.id) {
             _includeCertificatePhoto.value = true
         }
         val attachPhoto = hasPhoto && _includeCertificatePhoto.value
         previewBowlForPhotoOption = bowl
-        _previewPhotoAvailable.value = hasPhoto
+        // Mostra SEMPRE lo switch "Allega la foto della campana" nel dialog di anteprima certificato
+        _previewPhotoAvailable.value = true
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
