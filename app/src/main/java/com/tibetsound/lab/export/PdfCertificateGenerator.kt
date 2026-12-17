@@ -141,28 +141,21 @@ object PdfCertificateGenerator {
     /** Decodifica una foto ridimensionata (max [maxDim] px) applicando la rotazione EXIF. */
     private fun decodePhotoForPdf(path: String, maxDim: Int = 1200): Bitmap? {
         return try {
-            var file = File(path)
-            if (!file.exists() || file.length() == 0L) {
-                val fallback = File("/data/data/com.tibetsound.lab/files/photos", file.name)
-                if (fallback.exists() && fallback.length() > 0L) {
-                    file = fallback
-                } else {
-                    return null
-                }
-            }
+            val file = File(path)
+            if (!file.exists() || file.length() == 0L) return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            BitmapFactory.decodeFile(path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
             while (bounds.outWidth / (sample * 2) >= maxDim || bounds.outHeight / (sample * 2) >= maxDim) {
                 sample *= 2
             }
             val decoded = BitmapFactory.decodeFile(
-                file.absolutePath,
+                path,
                 BitmapFactory.Options().apply { inSampleSize = sample }
             ) ?: return null
             val rotation = try {
-                when (ExifInterface(file.absolutePath).getAttributeInt(
+                when (ExifInterface(path).getAttributeInt(
                     ExifInterface.TAG_ORIENTATION,
                     ExifInterface.ORIENTATION_NORMAL
                 )) {
@@ -2507,7 +2500,7 @@ object PdfCertificateGenerator {
         } else "Sovratono non rilevato"
         val f1Partial = primary?.partials?.getOrNull(1)
         val f1RelDbStr = f1Partial?.let { String.format(Locale.US, "%+.1f dB", it.relativeDb) } ?: "--"
-        val f1T20Str = f1Partial?.decayRt60Sec?.let { "${fmt1(it / 2.85)} s" }
+        val f1T20Str = f1Partial?.decayRt60Sec?.let { "${fmt1(it / 3.0)} s" }
             ?: (primary?.let { "${fmt1(it.sustainT20Sec * 0.78)} s" } ?: "--")
 
         val periodStr = if (beatHz > 0.05) "${fmt2(1.0 / beatHz)} s" else "--"

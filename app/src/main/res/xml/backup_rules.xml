@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup automatico Google (Android 11 e precedenti): archivio campane, foto e audio sì; esportazioni temporanee no. -->
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="file" path="photos/" />
+    <include domain="file" path="audio/" />
+    <include domain="file" path="db_backup/" />
+    <exclude domain="file" path="exports/" />
+</full-backup-content>

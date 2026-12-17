@@ -510,6 +510,24 @@ class AudioAnalyzerEngine {
         val warnings = ArrayList<String>()
         val durationSec = signal.size.toDouble() / SAMPLE_RATE
 
+        var clippedSamples = 0
+        for (v in signal) if (abs(v) >= 0.995f) clippedSamples++
+        if (clippedSamples.toDouble() / signal.size > 0.001) {
+            warnings.add(
+                "Segnale saturato (clipping su " + String.format(Locale.US, "%.2f", 100.0 * clippedSamples / signal.size) +
+                    "% dei campioni): distorsione, T20/HNR/purezza non affidabili. Allontana il microfono o riduci la forza del colpo."
+            )
+        }
+
+        // Rimuove l'eventuale offset continuo del microfono: altrimenti falsa RMS, curva di decadimento e dinamica.
+        @Suppress("NAME_SHADOWING")
+        val signal = run {
+            var sum = 0.0
+            for (v in signal) sum += v
+            val mean = (sum / signal.size).toFloat()
+            if (abs(mean) < 1e-5f) signal else FloatArray(signal.size) { signal[it] - mean }
+        }
+
         val hop = 1024
         val frameRms = ArrayList<Double>()
         var idx = 0
@@ -595,8 +613,15 @@ class AudioAnalyzerEngine {
         val decayDbCurve = frameRms.drop(decayAnchorFrame).map { r ->
             (20.0 * log10(maxOf(r / decayAnchorRms, 1e-5))).toFloat().coerceIn(-70f, 0f)
         }
-        val schroederCurve = computeSchroederCurve(decayDbCurve, decayAnchorAbsDb)
-        val iso = computeIsoDecayMetrics(schroederCurve, frameStepSec, decayAnchorAbsDb)
+        val schroederRes = computeSchroederDetailed(decayDbCurve, decayAnchorAbsDb)
+        val schroederCurve = schroederRes.curve
+        if (schroederRes.tailExtrapolated) {
+            warnings.add(
+                "Registrazione interrotta prima del termine del decadimento: la coda è stata estrapolata. " +
+                    "Per una misura diretta di T20/RT60 prolunga l'acquisizione."
+            )
+        }
+        val iso = computeIsoDecayMetrics(schroederCurve, frameStepSec, decayAnchorAbsDb, -schroederRes.noiseRelDb)
             ?: throw AudioAnalysisException(
                 "Decadimento non misurabile: dopo il picco il segnale registrato è troppo breve."
             )
@@ -629,7 +654,7 @@ class AudioAnalyzerEngine {
             warnings.add("Consonanza modale non calcolabile (un solo modo rilevato): valore neutro.")
             DEFAULT_CONSONANCE
         }
-        val (bandBalance, depthIndex, centroidHz, flatness, hnrDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
+        val (bandBalance, depthIndex, centroidHz, flatness, hnrDb, hfNonTonalRelDb) = computeSpectralMetrics(magSpectrum, binHz, partials)
         val bloomRatio = if (f1Hz > 0 && f0Hz > 0) {
             val m0 = magAtFreq(magSpectrum, binHz, f0Hz)
             val m1 = magAtFreq(magSpectrum, binHz, f1Hz)
@@ -642,7 +667,11 @@ class AudioAnalyzerEngine {
             abs(1200.0 * ln(p.ratioToFundamental / nearestModal) / ln(2.0))
         }.average().let { if (it.isNaN()) 0.0 else it }
 
-        val buzzDetected = hnrDb < 14.0 && flatness > 0.18
+        // Rumore metallico / rattle: (1) vecchio criterio di spettro piatto con HNR basso; (2) energia non tonale in alta banda
+        // chiaramente superiore a quella spiegabile dal rumore di fondo misurato (banda 1,5-6,5 kHz = circa -6,4 dB del rumore a larga banda).
+        val expectedHfNoiseRelDb = schroederRes.noiseRelDb - 6.4
+        val buzzDetected = (hnrDb < 14.0 && flatness > 0.18) ||
+            (hfNonTonalRelDb > -40.0 && hfNonTonalRelDb - expectedHfNoiseRelDb > 12.0)
         val morphology = classifyMorphology(f0Hz, f1Hz, rt60Sec, beatDepthPct)
 
         val finalSpectrumPts = buildHighResLogSpectrumFromMag(
@@ -900,7 +929,8 @@ class AudioAnalyzerEngine {
                     }
                 }
                 val localNoise = if (localCount > 0) localSum / localCount else 1e-9
-                if (v > localNoise * 3.2 && v > 1e-4) {
+                // 5x la media locale (~14 dB): per rumore gaussiano la probabilità di falso picco per bin scende da ~3e-4 a ~3e-9.
+                if (v > localNoise * 5.0 && v > 1e-4) {
                     val y0 = ln(maxOf(mag[i - 1], 1e-12))
                     val y1 = ln(maxOf(v, 1e-12))
                     val y2 = ln(maxOf(mag[i + 1], 1e-12))
@@ -1141,8 +1171,8 @@ class AudioAnalyzerEngine {
         for (r in rmsList) {
             envDb.add((20.0 * log10(maxOf(r / peak, 1e-5))).toFloat().coerceIn(-70f, 0f))
         }
-        val sch = computeSchroederCurve(envDb, peakAbsDb)
-        val metrics = computeIsoDecayMetrics(sch, step.toDouble() / SAMPLE_RATE, peakAbsDb) ?: return null
+        val schRes = computeSchroederDetailed(envDb, peakAbsDb)
+        val metrics = computeIsoDecayMetrics(schRes.curve, step.toDouble() / SAMPLE_RATE, peakAbsDb, -schRes.noiseRelDb) ?: return null
         if (!metrics.t20Measured) return null
         return metrics.rt60Sec.coerceIn(1.0, 360.0)
     }
@@ -1168,7 +1198,12 @@ class AudioAnalyzerEngine {
         refF0: Double
     ): Pair<Double, List<Float>>? {
         if (refF0 <= 0.0 || signal.size - startSample < 8192) return null
-        val winSize = 16384
+        // Finestra più lunga per le campane gravi: la risoluzione deve restare molto più fine di 1 cent.
+        val winSize = when {
+            refF0 < 90.0 -> 65536
+            refF0 < 180.0 -> 32768
+            else -> 16384
+        }
         val effectiveStart = if (signal.size - startSample >= winSize) startSample else maxOf(0, signal.size - winSize)
         val available = signal.size - effectiveStart
         if (available < 8192) return null
@@ -1182,14 +1217,16 @@ class AudioAnalyzerEngine {
             val win = signal.copyOfRange(pos, pos + actualWin)
             val mag = computeCompensatedMagnitudeSpectrum(win, SAMPLE_RATE)
             val binHz = SAMPLE_RATE.toDouble() / actualWin
-            val f = findPeakNear(mag, binHz, refF0, toleranceRatio = 0.04)
+            val tonal = tonalCentroidWithSnr(mag, binHz, refF0, toleranceRatio = maxOf(0.025, 3.0 * binHz / refF0))
+            // Solo finestre in cui il tono è almeno 20 dB sopra il rumore: nel rumore la frequenza "salta" a caso.
+            val f = if (tonal != null && tonal.second >= 20.0) tonal.first else 0.0
             if (f > 0.0) {
                 val c = (1200.0 * ln(f / refF0) / ln(2.0)).toFloat().coerceIn(-25f, 25f)
                 centsList.add(c)
             }
             pos += step
         }
-        if (centsList.size < 2) return null
+        if (centsList.size < 4) return null
         val mean = centsList.average()
         val stdDev = sqrt(centsList.map { (it - mean).pow(2) }.average()).coerceIn(0.15, 25.0)
         return stdDev to centsList
@@ -1431,13 +1468,38 @@ class AudioAnalyzerEngine {
         return null
     }
 
-    private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> {
-        if (decayDb.size < 2) return decayDb
+    /** Curva di Schroeder + livello di rumore stimato (relativo al picco di ancoraggio). */
+    private class SchroederResult(
+        val curve: List<Float>,
+        /** Livello di rumore in dB relativi all'ancoraggio (negativo). */
+        val noiseRelDb: Double,
+        /** true se la coda registrata è un plateau di rumore (stima diretta), false se usata la calibrazione. */
+        val noiseMeasured: Boolean,
+        /** true se la registrazione termina durante il decadimento e la coda è stata estrapolata. */
+        val tailExtrapolated: Boolean = false
+    )
 
-        val tailCount = maxOf(3, (decayDb.size * 0.12).toInt())
-        val tailEstRelDb = decayDb.takeLast(tailCount).average()
+    private fun computeSchroederCurve(decayDb: List<Float>, peakAbsDb: Double = -12.0): List<Float> =
+        computeSchroederDetailed(decayDb, peakAbsDb).curve
+
+    private fun computeSchroederDetailed(decayDb: List<Float>, peakAbsDb: Double = -12.0): SchroederResult {
+        if (decayDb.size < 2) return SchroederResult(decayDb, -60.0, false)
+
+        val tailCount = maxOf(4, (decayDb.size * 0.12).toInt())
+        val tail = decayDb.takeLast(tailCount)
+        val tailEstRelDb = tail.average()
+        val half = tail.size / 2
+        val tailDrop = tail.take(half).average() - tail.takeLast(half).average()
+        val tailStd = sqrt(tail.map { (it - tailEstRelDb).pow(2) }.average())
+        // Coda piatta (nessuna discesa residua, poca dispersione): è il rumore di fondo reale della registrazione.
+        // La stima diretta ha la precedenza sulla calibrazione, che può essere vecchia o fatta in un altro ambiente.
+        val tailIsNoisePlateau = tail.size >= 8 && tailDrop < 1.5 && tailStd < 2.5
         val calibRelDb = (calibratedNoiseFloorDb - peakAbsDb).coerceIn(-75.0, -12.0)
-        val noiseFloorRelDb = minOf(tailEstRelDb, calibRelDb + 3.0).coerceIn(-72.0, -14.0)
+        val noiseFloorRelDb = if (tailIsNoisePlateau) {
+            tailEstRelDb.coerceIn(-72.0, -10.0)
+        } else {
+            minOf(tailEstRelDb, calibRelDb + 3.0).coerceIn(-72.0, -14.0)
+        }
         val noiseEnergy = 10.0.pow(noiseFloorRelDb / 10.0)
 
         val cleanEnergy = DoubleArray(decayDb.size) { i ->
@@ -1445,16 +1507,39 @@ class AudioAnalyzerEngine {
             maxOf(0.0, rawE - noiseEnergy)
         }
 
+        // Registrazione interrotta mentre il suono sta ancora decadendo: l'integrazione all'indietro ignorerebbe
+        // l'energia che sarebbe seguita e accorcerebbe T20/RT60. Si aggiunge la coda geometrica estrapolata
+        // dalla pendenza finale (correzione di coda prevista dall'integrazione di Schroeder).
+        var tailEnergy = 0.0
+        var tailExtrapolated = false
+        if (!tailIsNoisePlateau && decayDb.size >= 40) {
+            val n = maxOf(20, decayDb.size / 4)
+            val seg = decayDb.takeLast(n)
+            val xm = (n - 1) / 2.0
+            val ym = seg.average()
+            var num = 0.0
+            var den = 0.0
+            for (k in 0 until n) { num += (k - xm) * (seg[k] - ym); den += (k - xm) * (k - xm) }
+            val slopeDbPerFrame = if (den > 0.0) num / den else 0.0
+            val lastClean = cleanEnergy.last()
+            if (slopeDbPerFrame < -0.0005 && lastClean > 0.0 && ym > -45.0) {
+                val r = 10.0.pow(slopeDbPerFrame / 10.0).coerceAtMost(0.99995)
+                tailEnergy = lastClean * r / (1.0 - r)
+                tailExtrapolated = true
+            }
+        }
+
         val reverseCum = DoubleArray(cleanEnergy.size)
-        var acc = 0.0
+        var acc = tailEnergy
         for (i in cleanEnergy.indices.reversed()) {
             acc += cleanEnergy[i]
             reverseCum[i] = acc
         }
         val total = maxOf(reverseCum[0], 1e-12)
-        return reverseCum.map { e ->
+        val curve = reverseCum.map { e ->
             (10.0 * log10(maxOf(e / total, 1e-7))).toFloat().coerceIn(-70f, 0f)
         }
+        return SchroederResult(curve, noiseFloorRelDb, tailIsNoisePlateau, tailExtrapolated)
     }
 
     private class IsoDecayMetrics(
@@ -1474,13 +1559,22 @@ class AudioAnalyzerEngine {
     private fun computeIsoDecayMetrics(
         schroederDb: List<Float>,
         stepSec: Double,
-        peakAbsDb: Double = -12.0
+        peakAbsDb: Double = -12.0,
+        measuredSnrDb: Double? = null
     ): IsoDecayMetrics? {
         if (schroederDb.size < 6 || stepSec <= 0.0) return null
         val warnings = ArrayList<String>()
 
-        val dynamicSnrDb = (peakAbsDb - calibratedNoiseFloorDb).coerceIn(14.0, 65.0)
+        // Dinamica utile: S/N misurato sulla registrazione, se disponibile; altrimenti dalla calibrazione ambientale.
+        val dynamicSnrDb = (measuredSnrDb ?: (peakAbsDb - calibratedNoiseFloorDb)).coerceIn(10.0, 70.0)
         val safeLowerDb = maxOf(-35f, -(dynamicSnrDb - 6.0).toFloat())
+        if (dynamicSnrDb < 31.0) {
+            warnings.add(
+                "Dinamica insufficiente (S/N circa " + String.format(Locale.US, "%.0f", dynamicSnrDb) +
+                    " dB): decadimento misurato su un intervallo ridotto, RT60 indicativo. " +
+                    "Ripeti in ambiente più silenzioso o con microfono più vicino."
+            )
+        }
 
         fun linearRegressionSlopeDbPerSec(fromDb: Float, toDb: Float): Double? {
             val effectiveTo = maxOf(toDb, safeLowerDb)
@@ -1536,7 +1630,8 @@ class AudioAnalyzerEngine {
             (t20Sec * 1.48).coerceIn(1.8, 195.0)
         }
 
-        val rt60Sec = (t20Sec * 2.85).coerceIn(2.5, 360.0)
+        // ISO 3382: RT60 = 3 x (tempo per -20 dB); 2 x (tempo per -30 dB).
+        val rt60Sec = (t20Sec * 3.0).coerceIn(2.5, 360.0)
         return IsoDecayMetrics(t20Sec, t30Sec, rt60Sec, edtSec, t20Measured, warnings)
     }
 
@@ -1559,7 +1654,7 @@ class AudioAnalyzerEngine {
         mag: DoubleArray,
         binHz: Double,
         partials: List<HarmonicPartial>
-    ): Quintuple<SpectralBandBalance, Double, Double, Double, Double> {
+    ): SpectralMetrics {
         var subE = 0.0
         var midE = 0.0
         var highE = 0.0
@@ -1580,7 +1675,31 @@ class AudioAnalyzerEngine {
             }
         }
 
+        // Anche i picchi non classificati come parziali (modo gemello del battimento, modi minori) sono energia tonale,
+        // non rumore: si individuano come massimi locali oltre 10 volte la mediana locale (finestre da 512 bin).
+        val blockSize = 512
+        val blockMedian = DoubleArray(mag.size / blockSize + 1)
+        for (bk in blockMedian.indices) {
+            val from = bk * blockSize
+            val to = minOf(mag.size, from + blockSize)
+            if (to - from < 16) { blockMedian[bk] = Double.MAX_VALUE; continue }
+            val arr = DoubleArray(to - from) { mag[from + it] * mag[from + it] }
+            arr.sort()
+            blockMedian[bk] = maxOf(arr[arr.size / 2], 1e-18)
+        }
+        for (i in 4 until mag.size - 4) {
+            val f = i * binHz
+            if (f !in 35.0..6500.0) continue
+            val e = mag[i] * mag[i]
+            if (e > 10.0 * blockMedian[i / blockSize] &&
+                e >= mag[i - 1] * mag[i - 1] && e >= mag[i + 1] * mag[i + 1]
+            ) {
+                for (b in (i - 3)..(i + 3)) isHarmonicBin[b] = true
+            }
+        }
+
         var harmonicE = 0.0
+        var hfNonTonalE = 0.0
 
         for (i in 1 until mag.size) {
             val f = i * binHz
@@ -1593,6 +1712,8 @@ class AudioAnalyzerEngine {
             }
             if (isHarmonicBin[i]) {
                 harmonicE += e
+            } else if (f >= 1500.0) {
+                hfNonTonalE += e
             }
             weightedFreq += f * mag[i]
             totalMag += mag[i]
@@ -1619,12 +1740,14 @@ class AudioAnalyzerEngine {
         val rawHnrDb = 10.0 * log10(maxOf(harmonicE / noiseE, 1e-6))
         val hnrDb = (rawHnrDb + 10.0).coerceIn(6.0, 44.0)
 
-        return Quintuple(
+        val hfNonTonalRelDb = 10.0 * log10(maxOf(hfNonTonalE, 1e-18) / maxOf(harmonicE, 1e-18))
+        return SpectralMetrics(
             SpectralBandBalance(subPct, midPct, highPct),
             depthIndex,
             centroid,
             flatness,
-            hnrDb
+            hnrDb,
+            hfNonTonalRelDb
         )
     }
 
@@ -1648,6 +1771,57 @@ class AudioAnalyzerEngine {
             if (mag[i] > best) best = mag[i]
         }
         return best
+    }
+
+    /**
+     * Frequenza baricentrica del picco attorno a [targetFreq]: media pesata sull'energia dei bin entro 20 dB dal massimo.
+     * A differenza del picco singolo non "salta" tra i due modi di una campana con battimento (modo sdoppiato),
+     * quindi la stabilità intonativa non viene scambiata per instabilità.
+     */
+    private fun findPeakCentroidNear(mag: DoubleArray, binHz: Double, targetFreq: Double, toleranceRatio: Double): Double =
+        tonalCentroidWithSnr(mag, binHz, targetFreq, toleranceRatio)?.first ?: 0.0
+
+    /**
+     * Baricentro energetico del picco entro la tolleranza, con il suo rapporto segnale/rumore locale (dB).
+     * Il rumore è la mediana dell'energia in 0,6–1,6 x f0 (esclusi ±6 bin attorno al picco), riportata alla media.
+     */
+    private fun tonalCentroidWithSnr(
+        mag: DoubleArray,
+        binHz: Double,
+        targetFreq: Double,
+        toleranceRatio: Double
+    ): Pair<Double, Double>? {
+        val lowBin = maxOf(2, ((targetFreq * (1.0 - toleranceRatio)) / binHz).toInt())
+        val highBin = minOf(mag.size - 3, ((targetFreq * (1.0 + toleranceRatio)) / binHz).toInt())
+        if (highBin <= lowBin) return null
+        var peak = 0.0
+        var peakBin = lowBin
+        for (i in lowBin..highBin) if (mag[i] > peak) { peak = mag[i]; peakBin = i }
+        if (peak <= 0.0) return null
+
+        val nLo = maxOf(2, (targetFreq * 0.6 / binHz).toInt())
+        val nHi = minOf(mag.size - 3, (targetFreq * 1.6 / binHz).toInt())
+        val noiseSamples = ArrayList<Double>()
+        for (k in nLo..nHi) {
+            if (abs(k - peakBin) > 6) noiseSamples.add(mag[k] * mag[k])
+        }
+        if (noiseSamples.size < 16) return null
+        noiseSamples.sort()
+        val noiseMeanE = maxOf(noiseSamples[noiseSamples.size / 2] / 0.693, 1e-18)
+        val snrDb = 10.0 * log10((peak * peak) / noiseMeanE)
+
+        val thr = maxOf(peak * peak * 0.01, noiseMeanE * 10.0)
+        var sumE = 0.0
+        var sumFE = 0.0
+        for (i in lowBin..highBin) {
+            val e = mag[i] * mag[i]
+            if (e >= thr) {
+                sumE += e
+                sumFE += (i * binHz) * e
+            }
+        }
+        if (sumE <= 0.0) return null
+        return (sumFE / sumE) to snrDb
     }
 
     private fun findPeakNear(mag: DoubleArray, binHz: Double, targetFreq: Double, toleranceRatio: Double): Double {
@@ -1701,5 +1875,13 @@ class AudioAnalyzerEngine {
     }
 
     private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
+    private data class SpectralMetrics(
+        val bandBalance: SpectralBandBalance,
+        val depthIndex: Double,
+        val centroidHz: Double,
+        val flatness: Double,
+        val hnrDb: Double,
+        /** Energia non tonale 1,5–6,5 kHz rispetto all'energia tonale, in dB (più alto = più "fruscio/rattle"). */
+        val hfNonTonalRelDb: Double
+    )
 }

@@ -204,15 +204,74 @@ object CsvJsonExporter {
         return prettyJson.decodeFromString<List<SavedHarmonicSetEntity>>(trimmed)
     }
 
+    /** Esito di un backup ZIP: quanti file multimediali inclusi e quanti citati ma non trovati. */
+    data class BackupResult(
+        val file: File,
+        val bowls: Int,
+        val savedSets: Int,
+        val photos: Int,
+        val audio: Int,
+        val missingFiles: Int
+    )
+
     fun exportFullBackupZip(
         bowls: List<SingingBowlEntity>,
         outputZipFile: File,
         savedSets: List<SavedHarmonicSetEntity> = emptyList()
-    ): File {
+    ): File = exportFullBackupZipDetailed(bowls, outputZipFile, savedSets).file
+
+    /**
+     * Crea il backup completo in modo sicuro: scrive su un file temporaneo, lo rilegge per verificarlo
+     * (ZIP valido, JSON presenti) e solo allora sostituisce il file finale. Include un manifest con i conteggi.
+     */
+    fun exportFullBackupZipDetailed(
+        bowls: List<SingingBowlEntity>,
+        outputZipFile: File,
+        savedSets: List<SavedHarmonicSetEntity> = emptyList()
+    ): BackupResult {
         val jsonContent = prettyJson.encodeToString(bowls)
         val setsJsonContent = prettyJson.encodeToString(savedSets)
+        val tmpFile = File(outputZipFile.parentFile, outputZipFile.name + ".tmp")
+        if (tmpFile.exists()) tmpFile.delete()
 
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(outputZipFile))).use { zipOut ->
+        var photos = 0
+        var audio = 0
+        var missing = 0
+        val addedPaths = mutableSetOf<String>()
+        val mediaEntries = ArrayList<Pair<String, File>>()
+        for (bowl in bowls) {
+            val assets = buildList {
+                addAll(bowl.photoPaths)
+                bowl.percussionWavPath?.let { add(it) }
+                bowl.rimmingWavPath?.let { add(it) }
+            }
+            for (path in assets) {
+                val file = File(path)
+                if (!file.exists()) { missing++; continue }
+                if (addedPaths.add(file.absolutePath)) {
+                    val isAudio = file.extension.equals("wav", ignoreCase = true)
+                    if (isAudio) audio++ else photos++
+                    mediaEntries.add((if (isAudio) "audio" else "photos") + "/" + file.name to file)
+                }
+            }
+        }
+
+        val manifest = "{\n" +
+            "  \"format\": \"TibetSoundLabBackup\",\n" +
+            "  \"formatVersion\": 2,\n" +
+            "  \"createdAt\": " + System.currentTimeMillis() + ",\n" +
+            "  \"bowls\": " + bowls.size + ",\n" +
+            "  \"savedSets\": " + savedSets.size + ",\n" +
+            "  \"photos\": " + photos + ",\n" +
+            "  \"audio\": " + audio + ",\n" +
+            "  \"missingFiles\": " + missing + "\n" +
+            "}"
+
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpFile))).use { zipOut ->
+            zipOut.putNextEntry(ZipEntry("backup_manifest.json"))
+            zipOut.write(manifest.toByteArray(Charsets.UTF_8))
+            zipOut.closeEntry()
+
             zipOut.putNextEntry(ZipEntry("catalog_backup.json"))
             zipOut.write(jsonContent.toByteArray(Charsets.UTF_8))
             zipOut.closeEntry()
@@ -221,27 +280,26 @@ object CsvJsonExporter {
             zipOut.write(setsJsonContent.toByteArray(Charsets.UTF_8))
             zipOut.closeEntry()
 
-            val addedPaths = mutableSetOf<String>()
-            for (bowl in bowls) {
-                val assets = buildList {
-                    addAll(bowl.photoPaths)
-                    bowl.percussionWavPath?.let { add(it) }
-                    bowl.rimmingWavPath?.let { add(it) }
-                }
-                for (path in assets) {
-                    val file = File(path)
-                    if (file.exists() && addedPaths.add(file.absolutePath)) {
-                        val folder = if (file.extension.equals("wav", ignoreCase = true)) "audio" else "photos"
-                        zipOut.putNextEntry(ZipEntry("$folder/${file.name}"))
-                        FileInputStream(file).use { input ->
-                            input.copyTo(zipOut)
-                        }
-                        zipOut.closeEntry()
-                    }
-                }
+            for ((entryName, file) in mediaEntries) {
+                zipOut.putNextEntry(ZipEntry(entryName))
+                FileInputStream(file).use { input -> input.copyTo(zipOut) }
+                zipOut.closeEntry()
             }
         }
-        return outputZipFile
+
+        // Verifica: lo ZIP deve riaprirsi e contenere manifest, catalogo, set e tutti i file multimediali.
+        val expectedEntries = 3 + mediaEntries.size
+        val actualEntries = java.util.zip.ZipFile(tmpFile).use { it.size() }
+        if (actualEntries != expectedEntries) {
+            tmpFile.delete()
+            throw java.io.IOException("Backup non valido: attese $expectedEntries voci, trovate $actualEntries.")
+        }
+        if (outputZipFile.exists()) outputZipFile.delete()
+        if (!tmpFile.renameTo(outputZipFile)) {
+            tmpFile.copyTo(outputZipFile, overwrite = true)
+            tmpFile.delete()
+        }
+        return BackupResult(outputZipFile, bowls.size, savedSets.size, photos, audio, missing)
     }
 
     private fun escapeCsv(value: String): String {

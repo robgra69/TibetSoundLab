@@ -134,6 +134,17 @@ object QualityScorer {
     private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
     private fun fmt0(v: Double): String = String.format(Locale.US, "%.0f", v)
 
+    /** Segnala nel testo del verdetto le condizioni di misura che rendono i valori solo indicativi. */
+    private fun reliabilityNote(acoustic: AcousticAnalysisResult): String? {
+        val w = acoustic.analysisWarnings
+        val reasons = buildList {
+            if (w.any { it.startsWith("Segnale saturato") }) add("segnale saturato")
+            if (w.any { it.startsWith("Dinamica insufficiente") }) add("rumore di fondo elevato")
+            if (w.any { it.startsWith("Registrazione interrotta") }) add("registrazione più breve del decadimento")
+        }
+        return if (reasons.isEmpty()) null else "Misura indicativa: " + reasons.joinToString(", ") + "."
+    }
+
     private fun computeDurationCurveScore(normalizedRt60Sec: Double): Double {
         return when {
             normalizedRt60Sec <= 0.0 -> 10.0
@@ -306,7 +317,7 @@ object QualityScorer {
         }
 
         val warmthDesc = when {
-            warmthScore >= 78 ->
+            warmthScore >= 78 && !acoustic.hasMetallicBuzzOrCrack ->
                 "Timbro caldo e vellutato: risonanza morbida e avvolgente, priva di asprezze metalliche. Gli armonici acuti sfumano lasciando vibrare il cuore profondo."
             warmthScore >= 60 ->
                 "Timbro armonioso e ben bilanciato, con fusione naturale tra il calore della fondamentale e la luminosità dei sovratoni."
@@ -357,6 +368,7 @@ object QualityScorer {
                         "Strumento dalla risposta modale ben definita e intonazione controllata."
                 }
             )
+            reliabilityNote(acoustic)?.let { append(" ").append(it) }
         }
 
         val edtToRt60 = acoustic.schroederEdtSec / maxOf(acoustic.sustainRt60Sec, 1.0)
@@ -516,7 +528,7 @@ object QualityScorer {
         val sizeSustainFactor = ((diamNorm * 0.65) + (massNorm * 0.35)).coerceIn(0.75, 1.30)
 
         val measuredT20 = maxOf(acoustic.sustainT20Sec, 0.5)
-        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 2.85)
+        val estimatedTotalSec = maxOf(acoustic.sustainRt60Sec, measuredT20 * 3.0)
         val effectiveSessionSec = (sessionDurationSec ?: maxOf(acoustic.durationSec, measuredT20, 20.0))
             .coerceAtLeast(1.0)
 

@@ -1,5 +1,6 @@
 package com.tibetsound.lab.ui.screens
 
+import com.tibetsound.lab.ui.components.LuxCard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -194,7 +195,7 @@ fun AnalyzerScreen(
             }
         }
 
-        ElevatedCard(
+        LuxCard(
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1562,7 +1563,7 @@ fun AcousticReportScreen(
                 }
             }
         }
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        LuxCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = "Livello di Accuratezza Valutazione",
@@ -1865,7 +1866,7 @@ fun AcousticReportScreen(
         }
 
         if (qualityReport.aspectEvaluations.isNotEmpty()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            LuxCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Valutazione Diversificata per Singolo Parametro", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     HorizontalDivider()
@@ -1917,7 +1918,7 @@ fun AcousticReportScreen(
             )
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        LuxCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Misure Strumentali Analitiche", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 HorizontalDivider()
@@ -1953,7 +1954,7 @@ fun AcousticReportScreen(
             onCyclesChange = onCyclesChange
         )
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        LuxCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Commento Tecnico Professionale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text(qualityReport.fullDiagnosisItalian, style = MaterialTheme.typography.bodyMedium)
@@ -3033,7 +3034,7 @@ fun ParametricGuideScreen() {
 
 @Composable
 private fun GuideSectionCard(title: String, items: List<Pair<String, String>>) {
-    ElevatedCard(
+    LuxCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -3069,7 +3070,7 @@ private fun AspectScoreItem(aspect: AspectEvaluation) {
 
 @Composable
 private fun SpectralEnergyDistributionCard(bandBalance: SpectralBandBalance) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    LuxCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Bilanciamento Energetico e Profondità Spettrale", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             HorizontalDivider()
@@ -3107,7 +3108,7 @@ private fun EnergyBandBar(label: String, percent: Double, barColor: Color) {
 
 @Composable
 private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    LuxCard(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Analisi degli Armonici e Rapporti Modali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             HorizontalDivider()
@@ -3172,7 +3173,7 @@ private fun TuningComparisonCard(
     isCloser: Boolean,
     modifier: Modifier = Modifier
 ) {
-    ElevatedCard(
+    LuxCard(
         modifier = modifier,
         colors = CardDefaults.elevatedCardColors(
             containerColor = if (isCloser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface

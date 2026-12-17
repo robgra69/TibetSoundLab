@@ -1,5 +1,6 @@
 package com.tibetsound.lab.ui.screens
 
+import com.tibetsound.lab.ui.components.LuxCard
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -85,7 +86,7 @@ fun EmptyPlaceholderScreen(
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        ElevatedCard(
+        LuxCard(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -436,7 +437,7 @@ fun CatalogScreen(
 
         if (filteredBowls.isEmpty()) {
             item {
-                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                LuxCard(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -646,7 +647,7 @@ private fun CatalogBowlCard(
         }
     }
 
-    ElevatedCard(
+    LuxCard(
         onClick = onOpenReport,
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
@@ -1134,7 +1135,7 @@ fun CompatibilityAndSetScreen(
         }
 
         if (bowls.isEmpty()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            LuxCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Archivia almeno 1 campana in Catalogo per visualizzare il grafico radar (almeno 2 per confronti e set).",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1145,7 +1146,7 @@ fun CompatibilityAndSetScreen(
         }
 
         // SEZIONE 1: CONFRONTO 1-3 CAMPANE CON GRAFICO RADAR
-        ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        LuxCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "1. Confronto Visivo Radar (seleziona 1–3 campane)",
@@ -1265,7 +1266,7 @@ fun CompatibilityAndSetScreen(
         }
 
         // SEZIONE 2: COMPOSITORE SET ARMONICO (FINO A 9 CAMPANE)
-        ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        LuxCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = "2. Compositore e Valutatore Set (fino a 12 campane)",
@@ -3515,7 +3516,7 @@ private fun SavedSetsArchiveView(
         )
 
         if (filteredSets.isEmpty()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            LuxCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -3536,7 +3537,7 @@ private fun SavedSetsArchiveView(
             }
         } else {
             filteredSets.forEach { setItem ->
-                ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                LuxCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)

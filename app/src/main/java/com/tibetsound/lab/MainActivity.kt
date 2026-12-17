@@ -17,6 +17,26 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tibetsound.lab.ui.theme.TibetPalette
+import com.tibetsound.lab.ui.theme.TibetSoundTheme
 import androidx.core.content.FileProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -40,7 +60,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,25 +104,6 @@ private val GoldLight = Color(0xFFF3D58D)
 private val TextLight = Color(0xFFECEFF1)
 private val TextMuted = Color(0xFFB0BEC5)
 
-private val TibetSoundDarkColorScheme = darkColorScheme(
-    primary = GoldPrimary,
-    onPrimary = Color(0xFF1A1405),
-    primaryContainer = Color(0xFF241D0E),
-    onPrimaryContainer = GoldLight,
-    secondary = Color(0xFF5CE1E6),
-    onSecondary = Color(0xFF042225),
-    secondaryContainer = Color(0xFF0F2D33),
-    onSecondaryContainer = Color(0xFFA7F0F3),
-    background = DarkBg,
-    onBackground = TextLight,
-    surface = DarkBg,
-    onSurface = TextLight,
-    surfaceVariant = SurfaceDark,
-    onSurfaceVariant = TextMuted,
-    outline = Color(0xFF37474F),
-    outlineVariant = Color(0xFF263238)
-)
-
 private enum class AppTab(
     val title: String,
     val icon: ImageVector
@@ -118,18 +118,66 @@ private enum class AppTab(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
-            MaterialTheme(
-                colorScheme = TibetSoundDarkColorScheme
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background
+            TibetSoundTheme {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(TibetPalette.AppBackground)
                 ) {
                     TibetSoundRootApp()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AppHeader(currentTab: AppTab) {
+    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(TibetPalette.GoldLight, TibetPalette.Gold, TibetPalette.GoldDeep)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = Color(0xFF1A1405),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Tibet Sound Lab",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TibetPalette.GoldLight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = currentTab.title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TibetPalette.TextMuted,
+                    letterSpacing = 2.sp
+                )
+            }
+        }
+        HorizontalDivider(color = TibetPalette.Hairline)
     }
 }
 
@@ -454,13 +502,17 @@ private fun TibetSoundRootApp(
     }
 
     Scaffold(
-        containerColor = DarkBg,
+        containerColor = Color.Transparent,
         contentColor = TextLight,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = { AppHeader(currentTab) },
         bottomBar = {
+            Column {
+            HorizontalDivider(color = TibetPalette.Hairline)
             NavigationBar(
-                containerColor = SurfaceDark,
-                contentColor = TextLight
+                containerColor = Color(0xFF0F161D),
+                contentColor = TextLight,
+                tonalElevation = 0.dp
             ) {
                 AppTab.entries.forEach { tab ->
                     NavigationBarItem(
@@ -481,12 +533,13 @@ private fun TibetSoundRootApp(
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = GoldLight,
                             selectedTextColor = GoldLight,
-                            indicatorColor = Color(0xFF2B230D),
+                            indicatorColor = Color(0x33E8C166),
                             unselectedIconColor = TextMuted,
                             unselectedTextColor = TextMuted
                         )
                     )
                 }
+            }
             }
         }
     ) { innerPadding ->

@@ -3,5 +3,4 @@
     <files-path name="exports" path="exports/" />
     <files-path name="audio" path="audio/" />
     <files-path name="photos" path="photos/" />
-    <cache-path name="cache" path="." />
 </paths>

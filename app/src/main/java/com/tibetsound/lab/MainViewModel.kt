@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.tibetsound.lab.data.local.BowlAgeCategory
 import com.tibetsound.lab.data.local.BowlTypology
 import com.tibetsound.lab.data.local.BowlUsageCategory
@@ -346,6 +347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 analyzer.setNoiseFloorDb(db)
                 val dbTxt = String.format(Locale.US, "%.1f", db)
                 _statusMessage.value = "Rumore ambientale calibrato: " + dbTxt + " dBFS"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore calibrazione ambientale: " + e.message
             } finally {
@@ -367,7 +370,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val autoStopEnabled = isManual && _autoStopOnMinThreshold.value
             val thresholdDb = _minSilenceThresholdDb.value
             val holdSec = _minSilenceHoldSec.value
-            val duration = if (isManual) 3600 else _testDurationSec.value
+            // 0 = modalità manuale: il motore applica MAX_MANUAL_DURATION_SEC come limite di memoria (3600 s = ~635 MB di buffer)
+            val duration = if (isManual) 0 else _testDurationSec.value
             val strictness = _evaluationStrictness.value
             val startTimeMs = System.currentTimeMillis()
 
@@ -433,8 +437,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "Rilevazione " + mode.label + " completata in " + elapsedTxt + "s (" + strictness.shortLabel + "). Microfono spento."
                 }
                 onCompleted()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: OutOfMemoryError) {
+                _statusMessage.value = "Memoria insufficiente per questa registrazione: riduci la durata o chiudi altre app."
             } catch (e: Exception) {
-                _statusMessage.value = "Acquisizione interrotta: " + e.message
+                _statusMessage.value = "Acquisizione interrotta: " + (e.message ?: e.javaClass.simpleName)
             } finally {
                 autoStopWatchJob?.cancel()
                 autoStopWatchJob = null
@@ -680,6 +688,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     "Campana " + typology.label + " (" + ageCategory.label + ") salvata (" + code + ")"
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore archiviazione campana: " + e.message
             }
@@ -777,62 +787,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _latestAnalysis.value = primaryAnalysis
                 _latestQualityReport.value = updatedReport
                 _statusMessage.value = "Rianalisi DSP (" + strictness.shortLabel + ") completata per " + bowl.name
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore rianalisi: " + e.message
             }
         }
     }
 
+    /**
+     * Ripristina un backup: ZIP completo (catalogo + set + foto + audio) oppure JSON del solo catalogo.
+     * - lettura in streaming (nessun caricamento dell'intero ZIP in memoria);
+     * - copia di sicurezza del database prima di toccare i dati;
+     * - scrittura in un'unica transazione: o si ripristina tutto o non cambia nulla.
+     */
     fun importCatalogFromJsonUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val ctx = getApplication<Application>()
-                val rawBytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (rawBytes == null || rawBytes.isEmpty()) {
-                    _statusMessage.value = "File di backup vuoto o non leggibile."
-                    return@launch
-                }
-
-                val isZip = rawBytes.size >= 2 && rawBytes[0] == 0x50.toByte() && rawBytes[1] == 0x4B.toByte()
                 val audioDir = File(ctx.filesDir, "audio").apply { mkdirs() }
                 val photosDir = File(ctx.filesDir, "photos").apply { mkdirs() }
                 val restoredAudioByName = mutableMapOf<String, String>()
                 val restoredPhotosByName = mutableMapOf<String, String>()
                 var jsonContent: String? = null
                 var savedSetsJsonContent: String? = null
+                var manifestJson: String? = null
 
-                if (isZip) {
-                    ZipInputStream(rawBytes.inputStream()).use { zis ->
-                        var entry = zis.nextEntry
-                        while (entry != null) {
-                            if (!entry.isDirectory) {
-                                val entryName = entry.name
-                                val baseName = File(entryName).name
-                                when {
-                                    baseName.equals("saved_sets_backup.json", ignoreCase = true) -> {
-                                        savedSetsJsonContent = zis.readBytes().toString(Charsets.UTF_8)
-                                    }
-                                    entryName.endsWith(".json", ignoreCase = true) -> {
-                                        jsonContent = zis.readBytes().toString(Charsets.UTF_8)
-                                    }
-                                    entryName.startsWith("audio/", ignoreCase = true) && baseName.isNotBlank() -> {
-                                        val dest = File(audioDir, baseName)
-                                        FileOutputStream(dest).use { out -> zis.copyTo(out) }
-                                        restoredAudioByName[baseName] = dest.absolutePath
-                                    }
-                                    entryName.startsWith("photos/", ignoreCase = true) && baseName.isNotBlank() -> {
-                                        val dest = File(photosDir, baseName)
-                                        FileOutputStream(dest).use { out -> zis.copyTo(out) }
-                                        restoredPhotosByName[baseName] = dest.absolutePath
+                val input = ctx.contentResolver.openInputStream(uri)
+                if (input == null) {
+                    _statusMessage.value = "File di backup non leggibile."
+                    return@launch
+                }
+                var isZip = false
+                input.buffered().use { bis ->
+                    bis.mark(4)
+                    val b0 = bis.read()
+                    val b1 = bis.read()
+                    bis.reset()
+                    if (b0 < 0) {
+                        _statusMessage.value = "File di backup vuoto."
+                        return@launch
+                    }
+                    isZip = b0 == 0x50 && b1 == 0x4B
+                    if (isZip) {
+                        ZipInputStream(bis).use { zis ->
+                            var entry = zis.nextEntry
+                            while (entry != null) {
+                                if (!entry.isDirectory) {
+                                    val entryName = entry.name
+                                    // Solo il nome del file: nessun percorso dal backup (protezione zip-slip).
+                                    val baseName = File(entryName).name
+                                    when {
+                                        baseName.equals("backup_manifest.json", ignoreCase = true) ->
+                                            manifestJson = zis.readBytes().toString(Charsets.UTF_8)
+                                        baseName.equals("saved_sets_backup.json", ignoreCase = true) ->
+                                            savedSetsJsonContent = zis.readBytes().toString(Charsets.UTF_8)
+                                        baseName.equals("catalog_backup.json", ignoreCase = true) ->
+                                            jsonContent = zis.readBytes().toString(Charsets.UTF_8)
+                                        entryName.endsWith(".json", ignoreCase = true) && jsonContent == null ->
+                                            jsonContent = zis.readBytes().toString(Charsets.UTF_8)
+                                        entryName.startsWith("audio/", ignoreCase = true) && baseName.isNotBlank() -> {
+                                            val dest = File(audioDir, baseName)
+                                            FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                            restoredAudioByName[baseName] = dest.absolutePath
+                                        }
+                                        entryName.startsWith("photos/", ignoreCase = true) && baseName.isNotBlank() -> {
+                                            val dest = File(photosDir, baseName)
+                                            FileOutputStream(dest).use { out -> zis.copyTo(out) }
+                                            restoredPhotosByName[baseName] = dest.absolutePath
+                                        }
                                     }
                                 }
+                                zis.closeEntry()
+                                entry = zis.nextEntry
                             }
-                            zis.closeEntry()
-                            entry = zis.nextEntry
                         }
+                    } else {
+                        jsonContent = bis.readBytes().toString(Charsets.UTF_8)
                     }
-                } else {
-                    jsonContent = rawBytes.toString(Charsets.UTF_8)
                 }
 
                 if (jsonContent.isNullOrBlank()) {
@@ -845,39 +877,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _statusMessage.value = "Nessuna campana trovata nel backup selezionato."
                     return@launch
                 }
+                val importedSets = if (!savedSetsJsonContent.isNullOrBlank()) {
+                    runCatching { CsvJsonExporter.parseSavedSetsBackupJson(savedSetsJsonContent!!) }.getOrDefault(emptyList())
+                } else emptyList()
 
-                val existingMap = dao.getAllBowlsSnapshot().associateBy { it.catalogCode }
-                var restoredCount = 0
+                // Rete di sicurezza: copia del database prima di modificarlo.
+                TibetSoundApp.backupDatabaseFile(ctx, tag = "pre_import", keep = 3)
 
-                for (item in importedBowls) {
-                    val existing = existingMap[item.catalogCode]
-                    val mappedPhotos = item.photoPaths.mapNotNull { orig ->
-                        val fn = File(orig).name
-                        restoredPhotosByName[fn] ?: orig.takeIf { File(it).exists() }
-                    }.distinct()
-                    val mappedPerc = item.percussionWavPath?.let { orig ->
-                        val fn = File(orig).name
-                        restoredAudioByName[fn] ?: orig.takeIf { File(it).exists() }
-                    }
-                    val mappedRim = item.rimmingWavPath?.let { orig ->
-                        val fn = File(orig).name
-                        restoredAudioByName[fn] ?: orig.takeIf { File(it).exists() }
-                    }
-
-                    val sanitized = item.copy(
-                        id = existing?.id ?: 0L,
-                        photoPaths = mappedPhotos,
-                        percussionWavPath = mappedPerc,
-                        rimmingWavPath = mappedRim
-                    )
-                    dao.insertOrUpdate(sanitized)
-                    restoredCount++
+                fun mapPhoto(orig: String): String? {
+                    val fn = File(orig).name
+                    return restoredPhotosByName[fn]
+                        ?: File(photosDir, fn).takeIf { it.exists() }?.absolutePath
+                        ?: orig.takeIf { File(it).exists() }
                 }
+                fun mapAudio(orig: String?): String? {
+                    if (orig.isNullOrBlank()) return null
+                    val fn = File(orig).name
+                    return restoredAudioByName[fn]
+                        ?: File(audioDir, fn).takeIf { it.exists() }?.absolutePath
+                        ?: orig.takeIf { File(it).exists() }
+                }
+
+                val database = (ctx as TibetSoundApp).database
+                var restoredCount = 0
                 var restoredSetsCount = 0
-                if (!savedSetsJsonContent.isNullOrBlank()) {
-                    val importedSets = runCatching {
-                        CsvJsonExporter.parseSavedSetsBackupJson(savedSetsJsonContent!!)
-                    }.getOrDefault(emptyList())
+                var missingMedia = 0
+
+                database.withTransaction {
+                    val existingMap = dao.getAllBowlsSnapshot().associateBy { it.catalogCode }
+                    for (item in importedBowls) {
+                        val existing = existingMap[item.catalogCode]
+                        val mappedPhotos = item.photoPaths.mapNotNull { mapPhoto(it) }.distinct()
+                        val mappedPerc = mapAudio(item.percussionWavPath)
+                        val mappedRim = mapAudio(item.rimmingWavPath)
+                        missingMedia += (item.photoPaths.size - mappedPhotos.size) +
+                            (if (item.percussionWavPath != null && mappedPerc == null) 1 else 0) +
+                            (if (item.rimmingWavPath != null && mappedRim == null) 1 else 0)
+                        val sanitized = item.copy(
+                            id = existing?.id ?: 0L,
+                            photoPaths = mappedPhotos,
+                            percussionWavPath = mappedPerc,
+                            rimmingWavPath = mappedRim,
+                            // anche il percorso WAV dentro l'analisi deve puntare al file ripristinato
+                            percussionAnalysis = item.percussionAnalysis?.let { a ->
+                                if (mappedPerc != null) a.copy(wavFilePath = mappedPerc) else a
+                            },
+                            rimmingAnalysis = item.rimmingAnalysis?.let { a ->
+                                if (mappedRim != null) a.copy(wavFilePath = mappedRim) else a
+                            }
+                        )
+                        dao.insertOrUpdate(sanitized)
+                        restoredCount++
+                    }
+
                     if (importedSets.isNotEmpty()) {
                         val updatedCatalogByCode = dao.getAllBowlsSnapshot()
                             .associateBy { it.catalogCode.trim().uppercase(Locale.US) }
@@ -899,13 +951,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                _statusMessage.value = if (isZip) {
-                    "Ripristinate $restoredCount campane e $restoredSetsCount set dal backup ZIP (${restoredAudioByName.size} audio, ${restoredPhotosByName.size} foto)."
-                } else {
-                    "Importate $restoredCount campane dal backup JSON."
+                // Verifica di coerenza con il manifest (se presente nel backup).
+                var manifestNote = ""
+                manifestJson?.let { raw ->
+                    runCatching {
+                        val m = org.json.JSONObject(raw)
+                        val expBowls = m.optInt("bowls", restoredCount)
+                        val expSets = m.optInt("savedSets", restoredSetsCount)
+                        if (expBowls != restoredCount || expSets != restoredSetsCount) {
+                            manifestNote = " Attenzione: il manifest indicava " + expBowls + " campane e " + expSets + " set."
+                        }
+                    }
                 }
+
+                _statusMessage.value = if (isZip) {
+                    "Ripristinate $restoredCount campane e $restoredSetsCount set dal backup ZIP (" +
+                        restoredAudioByName.size + " audio, " + restoredPhotosByName.size + " foto)." +
+                        (if (missingMedia > 0) " $missingMedia file multimediali non presenti nel backup." else "") + manifestNote
+                } else {
+                    "Importate $restoredCount campane dal backup JSON." +
+                        (if (missingMedia > 0) " Foto e audio non inclusi: per ripristinarli usa il backup ZIP completo." else "")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _statusMessage.value = "Errore importazione backup: " + e.message
+                _statusMessage.value = "Errore importazione backup (nessun dato modificato): " + (e.message ?: e.javaClass.simpleName)
             }
         }
     }
@@ -1113,6 +1183,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 withContext(Dispatchers.Main) { onSuccess() }
                 _statusMessage.value = "Scheda campana \"${updatedEntity.name}\" (${updatedEntity.catalogCode}) aggiornata."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore aggiornamento scheda campana: " + e.message
             }
@@ -1133,6 +1205,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _selectedBowlForReport.value = updated
                 }
                 _statusMessage.value = "Nome campana aggiornato: " + trimmed + " (" + bowl.catalogCode + ")"
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore aggiornamento nome campana: " + e.message
             }
@@ -1150,6 +1224,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _editingBowlId.value = null
                 }
                 _statusMessage.value = "Campana ${bowl.name} (${bowl.catalogCode}) eliminata definitivamente dall'archivio."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore eliminazione campana: " + e.message
             }
@@ -1267,6 +1343,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     "Set \"$finalName\" salvato nell'archivio set ($setCode)."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore salvataggio set in archivio: " + e.message
             }
@@ -1281,6 +1359,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _loadedSavedSet.value = null
                 }
                 _statusMessage.value = "Set \"${setEntity.name}\" (${setEntity.setCode}) eliminato."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore eliminazione set: " + e.message
             }
@@ -1308,7 +1388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewSavedSetPdf(setEntity: SavedHarmonicSetEntity) {
         previewBowlForPhotoOption = null
-        _previewPhotoAvailable.value = true
+        _previewPhotoAvailable.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
@@ -1319,35 +1399,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF del set è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF set salvato: " + e.message
             }
         }
-    }
-
-
-    private fun resolveExistingPhotoPaths(bowl: SingingBowlEntity): List<String> {
-        val appContext = getApplication<Application>()
-        val photosDir = File(appContext.filesDir, "photos")
-        val cachePhotosDir = File(appContext.cacheDir, "photos")
-        return bowl.photoPaths
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .mapNotNull { rawPath ->
-                val direct = File(rawPath)
-                if (direct.exists() && direct.length() > 0L) return@mapNotNull direct.absolutePath
-                val nameOnly = File(rawPath).name
-                if (nameOnly.isNotBlank()) {
-                    val inPhotos = File(photosDir, nameOnly)
-                    if (inPhotos.exists() && inPhotos.length() > 0L) return@mapNotNull inPhotos.absolutePath
-                    val inCachePhotos = File(cachePhotosDir, nameOnly)
-                    if (inCachePhotos.exists() && inCachePhotos.length() > 0L) return@mapNotNull inCachePhotos.absolutePath
-                    val inFilesRoot = File(appContext.filesDir, nameOnly)
-                    if (inFilesRoot.exists() && inFilesRoot.length() > 0L) return@mapNotNull inFilesRoot.absolutePath
-                }
-                null
-            }
     }
 
     private fun resolveBowlWithLiveScores(bowl: SingingBowlEntity): SingingBowlEntity {
@@ -1369,22 +1426,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun previewCertificatePdf(bowl: SingingBowlEntity) {
         val template = _selectedCertificateTemplate.value
-        val validPhotoPaths = resolveExistingPhotoPaths(bowl)
-        val hasPhoto = validPhotoPaths.isNotEmpty()
-        // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana
+        val hasPhoto = bowl.photoPaths.any { File(it).exists() }
+        // Ripristina sempre l'opzione foto su attiva quando si apre una nuova campana con foto
         if (previewBowlForPhotoOption?.id != bowl.id) {
             _includeCertificatePhoto.value = true
         }
         val attachPhoto = hasPhoto && _includeCertificatePhoto.value
         previewBowlForPhotoOption = bowl
-        // Mostra SEMPRE lo switch "Allega la foto della campana" nel dialog di anteprima certificato
-        _previewPhotoAvailable.value = true
+        _previewPhotoAvailable.value = hasPhoto
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val suffix = if (hasPhoto && !attachPhoto) "_senzafoto" else ""
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + suffix + ".pdf")
-                val effectiveBowl = resolveBowlWithLiveScores(bowl).copy(photoPaths = validPhotoPaths)
+                val effectiveBowl = resolveBowlWithLiveScores(bowl)
                 PdfCertificateGenerator.generateCertificate(
                     bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
@@ -1396,6 +1451,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF generato è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF: " + e.message
             }
@@ -1474,6 +1531,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF di anteprima è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione certificato: " + e.message
             }
@@ -1498,6 +1557,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF del catalogo è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione catalogo PDF: " + e.message
             }
@@ -1517,6 +1578,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     _statusMessage.value = "Il file PDF del set armonico è vuoto."
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore generazione PDF set: " + e.message
             }
@@ -1545,17 +1608,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val pdfFile = File(exportDir, "Certificato_" + bowl.catalogCode + "_" + template.name.lowercase() + ".pdf")
-                val validPhotoPaths = resolveExistingPhotoPaths(bowl)
-                val effectiveBowl = resolveBowlWithLiveScores(bowl).copy(photoPaths = validPhotoPaths)
+                val effectiveBowl = resolveBowlWithLiveScores(bowl)
                 PdfCertificateGenerator.generateCertificate(
                     bowl = effectiveBowl,
                     outputPdfFile = pdfFile,
                     template = template,
-                    includePhoto = validPhotoPaths.isNotEmpty() && _includeCertificatePhoto.value
+                    includePhoto = _includeCertificatePhoto.value
                 )
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato " + template.label + " " + bowl.catalogCode)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore condivisione certificato: " + e.message
             }
@@ -1571,6 +1635,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(pdfFile, "application/pdf", "Certificato Set Armonico (" + setDesign.targetCount + " campane)")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore condivisione PDF set: " + e.message
             }
@@ -1587,6 +1653,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(csvFile, "text/csv", "Esportazione Catalogo CSV Esteso")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione CSV: " + e.message
             }
@@ -1602,6 +1670,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(csvFile, "text/csv", "Matrice Compatibilità Multi-Campana CSV")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione matrice CSV: " + e.message
             }
@@ -1617,6 +1687,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     launchShareIntent(jsonFile, "application/json", "Progetto Set Armonico (" + setDesign.targetCount + " campane)")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore esportazione JSON set: " + e.message
             }
@@ -1630,10 +1702,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val sets = savedSetDao.getAllSavedSetsSnapshot()
                 val exportDir = File(getApplication<Application>().filesDir, "exports").apply { mkdirs() }
                 val zipFile = File(exportDir, "TibetSound_BackupCompleto.zip")
-                CsvJsonExporter.exportFullBackupZip(bowls, zipFile, sets)
+                val result = CsvJsonExporter.exportFullBackupZipDetailed(bowls, zipFile, sets)
+                if (result.missingFiles > 0) {
+                    _statusMessage.value = "Backup creato, ma " + result.missingFiles +
+                        " file (foto/audio) citati nel catalogo non sono più presenti sul dispositivo."
+                }
                 withContext(Dispatchers.Main) {
                     launchShareIntent(zipFile, "application/zip", "Backup Completo (Campane + Set + Audio + Foto)")
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore creazione backup ZIP: " + e.message
             }
@@ -1659,7 +1737,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             ctx.startActivity(chooser)
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
             _statusMessage.value = "Impossibile aprire la condivisione: " + e.message
         }
     }
@@ -1695,6 +1775,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     start()
                 }
                 mediaPlayer = mp
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 stopAudioPlayback()
                 _statusMessage.value = "Impossibile riprodurre l'audio: " + e.message
@@ -1808,6 +1890,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _statusMessage.value = "Errore riproduzione sequenza set: " + e.message
             } finally {

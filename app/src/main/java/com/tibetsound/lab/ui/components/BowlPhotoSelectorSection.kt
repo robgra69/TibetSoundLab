@@ -174,7 +174,8 @@ fun BowlPhotoSelectorSection(
     val maxPhotos = 2
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    // Percorso come stringa + rememberSaveable: sopravvive alla chiusura del processo mentre l'app Fotocamera è in primo piano.
+    var pendingCameraPath by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     val limitedPhotos = photoPaths.distinct().take(maxPhotos)
     val canAddMore = limitedPhotos.size < maxPhotos
 
@@ -204,8 +205,8 @@ fun BowlPhotoSelectorSection(
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success: Boolean ->
-        val targetFile = pendingCameraFile
-        pendingCameraFile = null
+        val targetFile = pendingCameraPath?.let { File(it) }
+        pendingCameraPath = null
         if (success) {
             val validPath = ensureValidCapturedPhoto(targetFile)
             if (validPath != null) {
@@ -231,10 +232,10 @@ fun BowlPhotoSelectorSection(
                 context.packageName + ".fileprovider",
                 photoFile
             )
-            pendingCameraFile = photoFile
+            pendingCameraPath = photoFile.absolutePath
             takePictureLauncher.launch(uri)
         } catch (e: Exception) {
-            pendingCameraFile = null
+            pendingCameraPath = null
             onError("Impossibile avviare la fotocamera: " + e.message)
         }
     }

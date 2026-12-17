@@ -52,7 +52,7 @@ interface SavedSetDao {
 @Database(
     entities = [SingingBowlEntity::class, SavedHarmonicSetEntity::class],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(BowlTypeConverters::class)
 abstract class AppDatabase : RoomDatabase() {

@@ -299,7 +299,7 @@ fun PdfPreviewDialog(
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Mostra la foto della campana nel certificato (se presente)",
+                                            text = "Riquadro foto con didascalia nel certificato",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
