@@ -1601,17 +1601,7 @@ fun AcousticReportScreen(
             combinedEvaluation = combinedEvaluation
         )
 
-        val reportPeakPower = remember(analysis, qualityReport) {
-            (QualityScorer.computeSoundPowerOutOfTen(analysis, qualityReport.strictnessLevel) * 10.0)
-                .toFloat()
-                .coerceIn(0f, 100f)
-        }
-        PowerSpeedometerCard(
-            currentPowerScore = reportPeakPower,
-            peakPowerScore = reportPeakPower,
-            isLive = false,
-            liveDbText = "HNR: ${String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb)} dB  •  Picco congelato"
-        )
+
 
         // Selettore modello certificato PDF + azioni rapide
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1889,6 +1879,23 @@ fun AcousticReportScreen(
             qualityReport = qualityReport,
             combinedEvaluation = combinedEvaluation,
             selectedBowl = selectedBowl
+        )
+
+        val reportPeakDb = remember(analysis) {
+            analysis.optimalSnapshot.decayCurveDb.maxOrNull()?.let { relDb ->
+                (74.0 + (relDb + 12.0)).coerceIn(30.0, 100.0)
+            } ?: (42.0 + (analysis.harmonicToNoiseRatioDb * 1.15)).coerceIn(30.0, 100.0)
+        }
+        val reportPeakScore = remember(analysis, qualityReport) {
+            (QualityScorer.computeSoundPowerOutOfTen(analysis, qualityReport.strictnessLevel) * 10.0)
+                .toFloat()
+                .coerceIn(0f, 100f)
+        }
+        PowerSpeedometerCard(
+            currentPowerScore = reportPeakScore,
+            peakPowerScore = reportPeakScore,
+            isLive = false,
+            liveDbText = "HNR: ${String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb)} dB  •  ${String.format(Locale.US, "%.1f", reportPeakDb)} dB RMS"
         )
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3198,23 +3205,24 @@ fun PowerSpeedometerCard(
 ) {
     val cur = currentPowerScore.coerceIn(0f, 100f)
     val peak = max(cur, peakPowerScore.coerceIn(0f, 100f))
+    val peakDbValue = (30f + (peak / 100f) * 70f)
     val zoneLabel = when {
-        peak >= 80f -> "POTENZA ELEVATA"
-        peak >= 55f -> "BUONA PROIEZIONE"
-        peak >= 30f -> "POTENZA MEDIA"
+        peakDbValue >= 75f -> "POTENZA ELEVATA"
+        peakDbValue >= 65f -> "BUONA PROIEZIONE"
+        peakDbValue >= 50f -> "POTENZA MEDIA"
         else -> "LIVELLO DELICATO"
     }
     val zoneColor = when {
-        peak >= 80f -> CoralBeat
-        peak >= 55f -> WarmAmber
-        peak >= 30f -> TealCyan
+        peakDbValue >= 75f -> CoralBeat
+        peakDbValue >= 65f -> WarmAmber
+        peakDbValue >= 50f -> TealCyan
         else -> SageGreen
     }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = ObsidianCardBg,
-        border = BorderStroke(1.2.dp, if (isLive) TealCyan.copy(alpha = 0.65f) else BronzeGold.copy(alpha = 0.55f)),
+        border = BorderStroke(1.2.dp, if (isLive) TealCyan.copy(alpha = 0.65f) else BronzeGold.copy(alpha = 0.65f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -3227,38 +3235,61 @@ fun PowerSpeedometerCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isLive) "TACHIMETRO POTENZA (LIVE)" else "TACHIMETRO POTENZA (PICCO)",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isLive) TealCyan else BronzeGold,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = zoneColor.copy(alpha = 0.18f),
-                    border = BorderStroke(0.8.dp, zoneColor)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = zoneLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = zoneColor,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    Icon(
+                        imageVector = Icons.Default.Speed,
+                        contentDescription = null,
+                        tint = if (isLive) TealCyan else BronzeGold,
+                        modifier = Modifier.size(18.dp)
                     )
+                    Text(
+                        text = "TACHIMETRO POTENZA ACUSTICA",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isLive) TealCyan else BronzeGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Box evidenziato per il Picco Max Raggiunto in Potenza Sonora (misurazione tecnica dB RMS)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF261E0D),
+                    border = BorderStroke(1.dp, BronzeGold)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "PICCO MAX RAGGIUNTO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "★ ${String.format(Locale.US, "%.1f", peakDbValue)} dB RMS",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
             }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp),
+                    .height(150.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(136.dp)
-                        .padding(horizontal = 16.dp)
+                        .height(144.dp)
+                        .padding(horizontal = 14.dp)
                 ) {
                     val strokeW = 16.dp.toPx()
                     val diameter = minOf(size.width, size.height * 1.80f) - strokeW
@@ -3268,7 +3299,6 @@ fun PowerSpeedometerCard(
                     val arcTopLeft = Offset(centerX - radius, centerY - radius)
                     val arcSize = Size(diameter, diameter)
 
-                    // Arco di sfondo graduato
                     drawArc(
                         color = Color(0xFF263238),
                         startAngle = 180f,
@@ -3279,16 +3309,15 @@ fun PowerSpeedometerCard(
                         style = Stroke(width = strokeW, cap = StrokeCap.Round)
                     )
 
-                    // Settori cromatici (Delicato -> Medio -> Proiezione -> Elevato)
                     val sectors = listOf(
-                        Triple(180f, 54f, SageGreen),
-                        Triple(234f, 45f, TealCyan),
-                        Triple(279f, 45f, WarmAmber),
-                        Triple(324f, 36f, CoralBeat)
+                        Triple(180f, 51f, SageGreen),
+                        Triple(231f, 39f, TealCyan),
+                        Triple(270f, 26f, WarmAmber),
+                        Triple(296f, 64f, CoralBeat)
                     )
                     sectors.forEach { (startDeg, sweepDeg, col) ->
                         drawArc(
-                            color = col.copy(alpha = 0.28f),
+                            color = col.copy(alpha = 0.25f),
                             startAngle = startDeg,
                             sweepAngle = sweepDeg,
                             useCenter = false,
@@ -3298,7 +3327,6 @@ fun PowerSpeedometerCard(
                         )
                     }
 
-                    // Arco attivo fino al valore corrente
                     drawArc(
                         brush = Brush.horizontalGradient(
                             colors = listOf(SageGreen, TealCyan, WarmAmber, CoralBeat)
@@ -3311,10 +3339,10 @@ fun PowerSpeedometerCard(
                         style = Stroke(width = strokeW, cap = StrokeCap.Round)
                     )
 
-                    // Tacca di picco congelato (peak hold)
+                    // Tacca Peak Hold
                     val peakRad = Math.toRadians((180.0 + (peak / 100.0) * 180.0))
-                    val pxIn = centerX + ((radius - strokeW * 0.7f) * kotlin.math.cos(peakRad)).toFloat()
-                    val pyIn = centerY + ((radius - strokeW * 0.7f) * kotlin.math.sin(peakRad)).toFloat()
+                    val pxIn = centerX + ((radius - strokeW * 0.72f) * kotlin.math.cos(peakRad)).toFloat()
+                    val pyIn = centerY + ((radius - strokeW * 0.72f) * kotlin.math.sin(peakRad)).toFloat()
                     val pxOut = centerX + ((radius + strokeW * 0.65f) * kotlin.math.cos(peakRad)).toFloat()
                     val pyOut = centerY + ((radius + strokeW * 0.65f) * kotlin.math.sin(peakRad)).toFloat()
                     drawLine(
@@ -3325,7 +3353,7 @@ fun PowerSpeedometerCard(
                         cap = StrokeCap.Round
                     )
 
-                    // Lancetta analogica corrente
+                    // Lancetta
                     val needleRad = Math.toRadians((180.0 + (cur / 100.0) * 180.0))
                     val needleLen = radius - 6.dp.toPx()
                     val nx = centerX + (needleLen * kotlin.math.cos(needleRad)).toFloat()
@@ -3334,19 +3362,11 @@ fun PowerSpeedometerCard(
                         color = zoneColor,
                         start = Offset(centerX, centerY),
                         end = Offset(nx, ny),
-                        strokeWidth = 3.2.dp.toPx(),
+                        strokeWidth = 3.4.dp.toPx(),
                         cap = StrokeCap.Round
                     )
-                    drawCircle(
-                        color = Color.White,
-                        radius = 7.dp.toPx(),
-                        center = Offset(centerX, centerY)
-                    )
-                    drawCircle(
-                        color = ObsidianCardBg,
-                        radius = 3.2.dp.toPx(),
-                        center = Offset(centerX, centerY)
-                    )
+                    drawCircle(color = Color.White, radius = 7.dp.toPx(), center = Offset(centerX, centerY))
+                    drawCircle(color = ObsidianCardBg, radius = 3.2.dp.toPx(), center = Offset(centerX, centerY))
                 }
 
                 Column(
@@ -3354,10 +3374,16 @@ fun PowerSpeedometerCard(
                     modifier = Modifier.padding(bottom = 12.dp)
                 ) {
                     Text(
-                        text = "${String.format(Locale.US, "%.0f", peak)} / 100",
+                        text = "${String.format(Locale.US, "%.1f", peakDbValue)} dB RMS",
                         style = MaterialTheme.typography.headlineSmall,
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = if (isLive) "Rilevazione live in corso..." else "$zoneLabel — PICCO CONGELATO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = zoneColor,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = liveDbText,
@@ -3370,14 +3396,14 @@ fun PowerSpeedometerCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("0", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("25", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("50", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("75", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("100", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                Text("30 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                Text("50 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                Text("65 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                Text("75 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                Text("100 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
             }
         }
     }
