@@ -71,10 +71,10 @@ private enum class SpectrumFrequencyRange(
     ),
     DEEP_35_600(
         shortLabel = "35 – 600 Hz",
-        fullLabel = "35 – 600 Hz (Gravi / Hum)",
-        minHz = 35.0,
+        fullLabel = "30 – 600 Hz (Gravi / Hum)",
+        minHz = 30.0,
         maxHz = 600.0,
-        axisTicks = listOf("35 Hz", "72 Hz", "145 Hz", "295 Hz", "600 Hz")
+        axisTicks = listOf("30 Hz", "65 Hz", "140 Hz", "290 Hz", "600 Hz")
     ),
     EXTENDED_40_2500(
         shortLabel = "40 – 2500 Hz",
@@ -84,11 +84,11 @@ private enum class SpectrumFrequencyRange(
         axisTicks = listOf("40 Hz", "110 Hz", "315 Hz", "890 Hz", "2.5 kHz")
     ),
     FULL_35_6500(
-        shortLabel = "35 – 6500 Hz",
-        fullLabel = "35 – 6500 Hz (Spettro Completo)",
-        minHz = 35.0,
+        shortLabel = "30 – 6500 Hz",
+        fullLabel = "30 – 6500 Hz (Spettro Completo)",
+        minHz = 30.0,
         maxHz = 6500.0,
-        axisTicks = listOf("35 Hz", "150 Hz", "600 Hz", "2.5 kHz", "6.5 kHz")
+        axisTicks = listOf("30 Hz", "140 Hz", "550 Hz", "2.5 kHz", "6.5 kHz")
     )
 }
 
@@ -767,12 +767,22 @@ fun RealTimeChartsDashboard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Ampiezza: +1.0 / 0.0 / -1.0  •  Finestra: " + oscilloscopeCycles + " cicli F0",
-                            color = TealCyan,
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ampiezza: +1.0 / 0.0 / -1.0",
+                                color = TealCyan,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Text(
+                                text = "Finestra: " + oscilloscopeCycles + " cicli F0",
+                                color = TealCyan.copy(alpha = 0.85f),
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             listOf(1, 2, 4, 8).forEach { c ->
                                 val selected = oscilloscopeCycles == c
@@ -1211,9 +1221,9 @@ private fun SpectrumWithPeaksCanvas(
 
         if (spectrumPoints.size < 2) return@Canvas
 
-        val srcLogMin = ln(35.0)
+        val srcLogMin = ln(30.0)
         val srcLogMax = ln(6500.0)
-        val viewLogMin = ln(minHz.coerceAtLeast(35.0))
+        val viewLogMin = ln(minHz.coerceAtLeast(30.0))
         val viewLogMax = ln(maxHz.coerceAtMost(6500.0))
         val sampleCount = 280
 
@@ -1434,7 +1444,7 @@ private fun SonogramCanvas(
             }
         }
 
-        val logMin = ln(35.0)
+        val logMin = ln(30.0)
         val logMax = ln(6500.0)
         val markers = listOf(
             f0Hz to WarmAmber,
@@ -1442,7 +1452,7 @@ private fun SonogramCanvas(
             f2Hz to SageGreen
         )
         for ((freq, col) in markers) {
-            if (freq in 35.0..6500.0) {
+            if (freq in 30.0..6500.0) {
                 val normX = ((ln(freq) - logMin) / (logMax - logMin)).toFloat().coerceIn(0f, 1f)
                 val x = normX * w
                 drawLine(col.copy(alpha = 0.45f), Offset(x, 0f), Offset(x, h), 1.dp.toPx())
@@ -2223,11 +2233,14 @@ fun BioacousticEvaluationCard(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("FREDDO • METALLICO (0)", style = MaterialTheme.typography.labelSmall, color = TealCyan)
-                        Text("EQUILIBRATO (50)", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                        Text("CALDO • VELLUTATO (100)", style = MaterialTheme.typography.labelSmall, color = WarmAmber)
+                        Text("Freddo metallico", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = TealCyan, maxLines = 1, softWrap = false)
+                        Text("-", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = LabelMuted)
+                        Text("Equilibrato", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = LabelMuted, maxLines = 1, softWrap = false)
+                        Text("-", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = LabelMuted)
+                        Text("Caldo vellutato", style = MaterialTheme.typography.labelSmall, fontSize = 10.sp, color = WarmAmber, maxLines = 1, softWrap = false)
                     }
 
                     // 4 indicatori chiave (2x2 griglia compatta)
