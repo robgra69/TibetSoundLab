@@ -1950,7 +1950,12 @@ fun AcousticReportScreen(
         SpectralEnergyDistributionCard(bandBalance = analysis.bandBalance)
 
         if (analysis.partials.isNotEmpty()) {
-            ModalsBreakdownCard(partials = analysis.partials)
+            val use432 = abs(analysis.centsDeviation432) <= abs(analysis.centsDeviation440)
+            ModalsBreakdownCard(
+                partials = analysis.partials,
+                modalConsonanceIndex = analysis.modalConsonanceIndex,
+                use432Hz = use432
+            )
         }
 
         Text("Istantanea Finale del Punto Ottimale", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -3115,12 +3120,253 @@ private fun EnergyBandBar(label: String, percent: Double, barColor: Color) {
 }
 
 @Composable
-private fun ModalsBreakdownCard(partials: List<HarmonicPartial>) {
+private fun ModalsBreakdownCard(
+    partials: List<HarmonicPartial>,
+    modalConsonanceIndex: Double = 0.0,
+    use432Hz: Boolean = true
+) {
+    val goldColor = Color(0xFFE8C166)
+    val cyanColor = Color(0xFF5CE1E6)
+    val sageColor = Color(0xFF81C784)
+    val mutedGrid = Color(0xFF2A3642)
+    val f0 = partials.firstOrNull { it.index == 0 } ?: partials.firstOrNull()
+    val f1 = partials.firstOrNull { it.index == 1 } ?: partials.getOrNull(1)
+    val sortedPartials = partials.sortedBy { it.ratioToFundamental }
+
     LuxCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Analisi degli Armonici e Rapporti Modali", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Analisi degli Armonici e Rapporti Modali",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Diagramma di Coerenza (Fn / F0) e Prospetto Sintetico",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (modalConsonanceIndex > 0.0) {
+                    Surface(
+                        color = goldColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, goldColor.copy(alpha = 0.45f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "CONSONANZA",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.sp,
+                                color = goldColor
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.0f/100", modalConsonanceIndex),
+                                style = MaterialTheme.typography.labelLarge.merge(TechnicalNumericStyle),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Grafico: Diagramma di Coerenza dei Rapporti Modali (Fn / F0 vs dB)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(175.dp)
+                    .background(Color(0xFF0D1217), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+            ) {
+                val padLeft = 36f
+                val padRight = 14f
+                val padTop = 14f
+                val padBottom = 24f
+                val plotW = (size.width - padLeft - padRight).coerceAtLeast(10f)
+                val plotH = (size.height - padTop - padBottom).coerceAtLeast(10f)
+                val maxRatio = maxOf(5.5, (sortedPartials.maxOfOrNull { it.ratioToFundamental } ?: 5.0) + 0.45)
+                val minRatio = 0.75
+                val minDb = -40.0
+                val maxDb = 0.0
+
+                fun xForRatio(r: Double): Float {
+                    return padLeft + (((r - minRatio) / (maxRatio - minRatio)).coerceIn(0.0, 1.0) * plotW).toFloat()
+                }
+
+                fun yForDb(db: Double): Float {
+                    return padTop + (((maxDb - db) / (maxDb - minDb)).coerceIn(0.0, 1.0) * plotH).toFloat()
+                }
+
+                // Fasce target tradizionali (F0 ~1.0x, F1 ~2.60-2.90x, F2 ~4.0x, F3 ~5.0x)
+                val targetBands = listOf(
+                    Triple(0.92, 1.08, goldColor.copy(alpha = 0.14f)),
+                    Triple(2.60, 2.90, cyanColor.copy(alpha = 0.14f)),
+                    Triple(3.85, 4.15, goldColor.copy(alpha = 0.09f)),
+                    Triple(4.85, 5.15, cyanColor.copy(alpha = 0.09f))
+                )
+                targetBands.forEach { (rStart, rEnd, color) ->
+                    if (rStart < maxRatio) {
+                        val x1 = xForRatio(rStart)
+                        val x2 = xForRatio(minOf(rEnd, maxRatio))
+                        drawRect(
+                            color = color,
+                            topLeft = Offset(x1, padTop),
+                            size = Size((x2 - x1).coerceAtLeast(2f), plotH)
+                        )
+                    }
+                }
+
+                // Griglia orizzontale dB
+                val dbSteps = listOf(0.0, -10.0, -20.0, -30.0, -40.0)
+                val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.rgb(160, 178, 194)
+                    textSize = 20f
+                }
+                dbSteps.forEach { db ->
+                    val y = yForDb(db)
+                    drawLine(
+                        color = mutedGrid,
+                        start = Offset(padLeft, y),
+                        end = Offset(padLeft + plotW, y),
+                        strokeWidth = 1f
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        String.format(Locale.US, "%.0f", db),
+                        2f,
+                        y + 6f,
+                        labelPaint
+                    )
+                }
+
+                // Assi e tacche rapporti
+                val ratioTicks = listOf(1.0, 2.0, 2.75, 3.0, 4.0, 5.0, 6.0).filter { it <= maxRatio }
+                ratioTicks.forEach { r ->
+                    val x = xForRatio(r)
+                    drawLine(
+                        color = mutedGrid.copy(alpha = 0.6f),
+                        start = Offset(x, padTop),
+                        end = Offset(x, padTop + plotH),
+                        strokeWidth = 0.8f
+                    )
+                    val txt = if (r == 2.75) "2.75x" else String.format(Locale.US, "%.0fx", r)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        txt,
+                        x - 16f,
+                        padTop + plotH + 18f,
+                        labelPaint
+                    )
+                }
+
+                // Picchi risonanti dei parziali (curva stilizzata)
+                val baseY = padTop + plotH
+                sortedPartials.take(8).forEachIndexed { idx, p ->
+                    val px = xForRatio(p.ratioToFundamental)
+                    val py = yForDb(p.relativeDb.coerceIn(minDb, maxDb))
+                    val strokeColor = when (idx) {
+                        0 -> goldColor
+                        1 -> cyanColor
+                        2 -> sageColor
+                        else -> goldColor.copy(alpha = 0.78f)
+                    }
+                    val halfW = (plotW * 0.045f).coerceIn(10f, 22f)
+                    val peakPath = Path().apply {
+                        moveTo(px - halfW, baseY)
+                        quadraticTo(px - halfW * 0.25f, baseY - (baseY - py) * 0.22f, px, py)
+                        quadraticTo(px + halfW * 0.25f, baseY - (baseY - py) * 0.22f, px + halfW, baseY)
+                    }
+                    drawPath(
+                        path = peakPath,
+                        color = strokeColor,
+                        style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawCircle(color = strokeColor, radius = 4.2f, center = Offset(px, py))
+                    val tagPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.WHITE
+                        textSize = 18f
+                        isFakeBoldText = true
+                    }
+                    drawContext.canvas.nativeCanvas.drawText(
+                        "P" + p.index,
+                        px - 10f,
+                        (py - 8f).coerceAtLeast(padTop + 10f),
+                        tagPaint
+                    )
+                }
+            }
+
+            // Legenda compatta del grafico
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("● F0 Fondamentale", style = MaterialTheme.typography.labelSmall, color = goldColor)
+                Text("● F1 Armonico Primario", style = MaterialTheme.typography.labelSmall, color = cyanColor)
+                Text("● Bande = Target Tipici", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            // Prospetto sintetico degli armonici (tabella compatta)
+            if (sortedPartials.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Prospetto Sintetico degli Armonici",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text("Modo", modifier = Modifier.weight(0.9f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Freq (Hz)", modifier = Modifier.weight(1.1f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Rapp.", modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (use432Hz) "Nota 432" else "Nota 440", modifier = Modifier.weight(1.0f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("dB", modifier = Modifier.weight(0.7f), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    sortedPartials.take(6).forEach { p ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Text("P" + p.index, modifier = Modifier.weight(0.9f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
+                            Text(String.format(Locale.US, "%.1f", p.frequencyHz), modifier = Modifier.weight(1.1f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
+                            Text(String.format(Locale.US, "%.2fx", p.ratioToFundamental), modifier = Modifier.weight(0.8f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle), color = if (p.index == 1) cyanColor else MaterialTheme.colorScheme.onSurface)
+                            Text(if (use432Hz) p.noteName432 else p.noteName440, modifier = Modifier.weight(1.0f), style = MaterialTheme.typography.bodySmall)
+                            Text(String.format(Locale.US, "%+.0f", p.relativeDb), modifier = Modifier.weight(0.7f), style = MaterialTheme.typography.bodySmall.merge(TechnicalNumericStyle))
+                        }
+                    }
+                }
+            }
+
+            if (f0 != null && f1 != null) {
+                val r1 = f1.ratioToFundamental
+                val diagnosis = when {
+                    r1 in 2.60..2.90 -> "Rapporto F1/F0 pari a " + String.format(Locale.US, "%.2fx", r1) + ", coerente con il range tipico delle campane antiche martellate (2.60x–2.90x)."
+                    r1 in 2.40..3.10 -> "Rapporto F1/F0 pari a " + String.format(Locale.US, "%.2fx", r1) + ", con buona coerenza modale rispetto alla fondamentale."
+                    else -> "Rapporto F1/F0 pari a " + String.format(Locale.US, "%.2fx", r1) + ", profilo modale marcato rispetto allo standard tradizionale."
+                }
+                Text(
+                    text = diagnosis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Text(
-                text = "Riferimenti indicativi: F1/F0 ~2.6x–2.9x (campane antiche martellate), scarto intonativo <= ±10 cents (centrato), Sustain Selettivo > 1.0x (tenuta grave prolungata).",
+                text = "Riferimenti indicativi: F1/F0 ~2.6x–2.9x (campane antiche martellate), scarto intonativo <= ±10 cents (centrato), Sustain Selettivo > 1.0x.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
