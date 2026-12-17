@@ -3197,31 +3197,21 @@ private fun TuningComparisonCard(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isCloser) BronzeGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (isCloser) FontWeight.Bold else FontWeight.Medium
-                )
-                if (isCloser) {
-                    Text(
-                        text = "PIÙ VICINO",
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = BronzeGold
-                    )
-                }
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isCloser) BronzeGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (isCloser) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+            )
             Text(
                 text = note,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (isCloser) Color.White else MaterialTheme.colorScheme.onSurface
+                color = if (isCloser) Color.White else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = buildString {
@@ -3230,7 +3220,9 @@ private fun TuningComparisonCard(
                     if (isSelected) append(" • Attivo")
                 },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (isCloser) WarmAmber else accentColor
+                color = if (isCloser) WarmAmber else accentColor,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
