@@ -1901,19 +1901,22 @@ fun AcousticReportScreen(
             liveDbText = "HNR: ${String.format(Locale.US, "%.1f", analysis.harmonicToNoiseRatioDb)} dB  •  ${String.format(Locale.US, "%.1f", reportPeakDb)} dB RMS"
         )
 
+        val is432Closer = abs(analysis.centsDeviation432) <= abs(analysis.centsDeviation440)
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TuningComparisonCard(
                 title = "Diapason 432 Hz",
                 note = analysis.noteName432,
                 cents = analysis.centsDeviation432,
-                isCloser = analysis.preferredReference == TuningReference.HZ_432,
+                isCloser = is432Closer,
+                isSelected = analysis.preferredReference == TuningReference.HZ_432,
                 modifier = Modifier.weight(1f)
             )
             TuningComparisonCard(
                 title = "Standard 440 Hz",
                 note = analysis.noteName440,
                 cents = analysis.centsDeviation440,
-                isCloser = analysis.preferredReference == TuningReference.HZ_440,
+                isCloser = !is432Closer,
+                isSelected = analysis.preferredReference == TuningReference.HZ_440,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -3171,20 +3174,54 @@ private fun TuningComparisonCard(
     note: String,
     cents: Double,
     isCloser: Boolean,
+    isSelected: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val accentColor = if (isCloser) BronzeGold else TealCyan.copy(alpha = 0.7f)
     LuxCard(
         modifier = modifier,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = if (isCloser) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+            containerColor = if (isCloser) Color(0xFF241D0E) else MaterialTheme.colorScheme.surface
         )
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.labelMedium)
-            Text(note, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isCloser) BronzeGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (isCloser) FontWeight.Bold else FontWeight.Medium
+                )
+                if (isCloser) {
+                    Text(
+                        text = "PIÙ VICINO",
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BronzeGold
+                    )
+                }
+            }
             Text(
-                text = String.format(Locale.US, "%+.1f", cents) + " cents" + if (isCloser) " (Selezionato)" else "",
-                style = MaterialTheme.typography.bodySmall
+                text = note,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isCloser) Color.White else MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = buildString {
+                    append(String.format(Locale.US, "%+.1f", cents))
+                    append(" cents")
+                    if (isSelected) append(" • Attivo")
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isCloser) WarmAmber else accentColor
             )
         }
     }
