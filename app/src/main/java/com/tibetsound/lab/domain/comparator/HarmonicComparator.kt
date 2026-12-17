@@ -646,7 +646,7 @@ object HarmonicComparator {
 
         return CompatibilityMatrixReport(
             bowlIds = sorted.map { it.id },
-            bowlCodes = sorted.map { it.catalogCode },
+            bowlCodes = sorted.map { it.name },
             bowlNames = sorted.map { it.name },
             frequenciesHz = sorted.map { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: 220.0 },
             matrixScores = matrix.map { it.toList() },
@@ -815,7 +815,7 @@ object HarmonicComparator {
                 placement
             }
             BowlSetRoleInfo(
-                bowlCode = b.catalogCode,
+                bowlCode = b.name,
                 bowlName = b.name,
                 frequencyHz = f0,
                 noteName = note,
@@ -842,7 +842,7 @@ object HarmonicComparator {
         fun formatList(list: List<SingingBowlEntity>): String =
             list.joinToString(", ") { b ->
                 val f = (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: 0.0
-                "${b.catalogCode} (${String.format(Locale.US, "%.0f", f)} Hz)"
+                "${b.name} (${String.format(Locale.US, "%.0f", f)} Hz)"
             }
 
         val steps = listOf(
@@ -873,7 +873,7 @@ object HarmonicComparator {
             SetExecutionPhaseStep(
                 phaseTitle = "FASE 4 • Silenzio Integrativo & Rientro",
                 timeRange = "${String.format(Locale.US, "%02d:00", t3End)} – ${String.format(Locale.US, "%02d:00", totalMin)} (${totalMin - t3End} min)",
-                bowlsInvolved = "Silenzio + Chiusura ${highBowls.lastOrNull()?.catalogCode ?: sortedBowls.last().catalogCode}",
+                bowlsInvolved = "Silenzio + Chiusura ${highBowls.lastOrNull()?.name ?: sortedBowls.last().name}",
                 excitationMode = "Silenzio assoluto + 1 tocco cristallino finale",
                 executionInstructions = "Mantenere 3–4 minuti di silenzio completo dopo l'ultima coda RT60; concludere con un singolo tocco leggero sulla campana più luminosa per favorire il rientro.",
                 acousticGoal = "Integrazione neuro-acustica dei benefici e risveglio vigile ed equilibrato."
@@ -1261,7 +1261,7 @@ object HarmonicComparator {
 
         val sequence = sorted.mapIndexed { idx, b ->
             val f = (b.percussionAnalysis ?: b.rimmingAnalysis)?.fundamentalHz ?: 0.0
-            "${idx + 1}. ${b.catalogCode} (${b.name}) — ${String.format("%.1f", f)} Hz"
+            "${idx + 1}. ${b.name} — ${String.format("%.1f", f)} Hz"
         }
 
         val verdictLbl = deriveCompatibilityVerdict(overallScore)

@@ -942,7 +942,7 @@ private fun FiveAxisRadarChart(
                             .background(col)
                     )
                     Text(
-                        text = "${bowl.catalogCode} (${bowl.name})",
+                        text = bowl.name,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -1192,7 +1192,7 @@ fun CompatibilityAndSetScreen(
                             FilterChip(
                                 selected = true,
                                 onClick = { radarSelectedIds = radarSelectedIds - b.id },
-                                label = { Text("${b.catalogCode} ($hz) ✕", style = MaterialTheme.typography.labelSmall) }
+                                label = { Text("${b.name} ($hz) ✕", style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
@@ -1215,7 +1215,7 @@ fun CompatibilityAndSetScreen(
                     ) {
                         Icon(Icons.Default.CompareArrows, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Analizza Compatibilità Coppia (${radarBowls[0].catalogCode} ↔ ${radarBowls[1].catalogCode})")
+                        Text("Analizza Compatibilità Coppia (${radarBowls[0].name} ↔ ${radarBowls[1].name})")
                     }
 
                     pairResult?.let {
@@ -1503,7 +1503,7 @@ fun CompatibilityAndSetScreen(
                                 FilterChip(
                                     selected = true,
                                     onClick = { pinnedBowlIds = pinnedBowlIds - b.id },
-                                    label = { Text("🔒 ${b.catalogCode} ✕", style = MaterialTheme.typography.labelSmall) }
+                                    label = { Text("🔒 ${b.name} ✕", style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
                         }
@@ -1538,7 +1538,7 @@ fun CompatibilityAndSetScreen(
                                             nextExcl.toSet()
                                         )
                                     },
-                                    label = { Text("🚫 ${b.catalogCode} ✕", style = MaterialTheme.typography.labelSmall) }
+                                    label = { Text("🚫 ${b.name} ✕", style = MaterialTheme.typography.labelSmall) }
                                 )
                             }
                             TextButton(
@@ -1792,7 +1792,7 @@ fun CompatibilityAndSetScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "${idx + 1}. ${b.catalogCode} • ${b.name}",
+                                                text = "${idx + 1}. ${b.name}",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -2096,7 +2096,7 @@ fun CompatibilityAndSetScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${idx + 1}. ${b.catalogCode} • ${b.name} — $f0Str",
+                                text = "${idx + 1}. ${b.name} — $f0Str",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = if (isThisBowlPlaying) FontWeight.Bold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f)
@@ -2321,7 +2321,7 @@ private fun PersistentMultiSelectBowlDropdown(
                 },
                 text = {
                     Text(
-                        text = "$f0Lbl • ${b.catalogCode} — ${b.name}",
+                        text = "$f0Lbl • ${b.name}",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         color = when {
@@ -4181,7 +4181,7 @@ private fun ArchiveBowlMultiPickerDialog(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${bowl.catalogCode} • ${bowl.name}",
+                                        text = bowl.name,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
