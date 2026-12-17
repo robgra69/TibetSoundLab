@@ -11,6 +11,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.StrokeCap
+import com.tibetsound.lab.ui.theme.TechnicalNumericStyle
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -3997,7 +4000,7 @@ private fun HarmonicSetConstellationView(
                     }
                     codePaint.textAlign = align
                     freqPaint.textAlign = align
-                    val shortCode = b.code.take(10)
+                    val shortCode = b.catalogCode.take(10)
                     drawContext.canvas.nativeCanvas.drawText(shortCode, lx, ly - 2f, codePaint)
                     drawContext.canvas.nativeCanvas.drawText(hzTxt, lx, ly + 10.dp.toPx(), freqPaint)
                 }
