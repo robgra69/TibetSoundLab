@@ -3361,7 +3361,10 @@ object PdfCertificateGenerator {
             Color.rgb(212, 175, 55),
             Color.rgb(79, 195, 247),
             Color.rgb(255, 183, 77),
-            Color.rgb(161, 136, 127)
+            Color.rgb(161, 136, 127),
+            Color.rgb(229, 115, 115),
+            Color.rgb(144, 202, 249),
+            Color.rgb(174, 213, 129)
         )
 
         fun zoneOrder(z: BodyPlacementZone): Int = when (z) {
@@ -3657,7 +3660,10 @@ object PdfCertificateGenerator {
             Color.rgb(212, 175, 55),
             Color.rgb(79, 195, 247),
             Color.rgb(255, 183, 77),
-            Color.rgb(161, 136, 127)
+            Color.rgb(161, 136, 127),
+            Color.rgb(229, 115, 115),
+            Color.rgb(144, 202, 249),
+            Color.rgb(174, 213, 129)
         )
 
         val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

@@ -1078,7 +1078,7 @@ fun CompatibilityAndSetScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Confronta fino a 3 campane sul grafico radar, progetta set fino a 9 campane su 6 livelli bioacustici e salva i protocolli nell'archivio dedicato.",
+                    text = "Confronta fino a 3 campane sul grafico radar, progetta set fino a 12 campane su 6 livelli bioacustici e salva i protocolli nell'archivio dedicato.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFB0BEC5)
                 )
@@ -1268,7 +1268,7 @@ fun CompatibilityAndSetScreen(
         ElevatedCard(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "2. Compositore e Valutatore Set (fino a 9 campane)",
+                    text = "2. Compositore e Valutatore Set (fino a 12 campane)",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -1383,7 +1383,7 @@ fun CompatibilityAndSetScreen(
                     FilterChip(
                         selected = manualSetMode,
                         onClick = { manualSetMode = true },
-                        label = { Text("Selezione Manuale (fino a 9)", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Selezione Manuale (fino a 12)", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
 
@@ -1395,7 +1395,7 @@ fun CompatibilityAndSetScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(2, 3, 4, 5, 6, 7, 8, 9).forEach { n ->
+                        listOf(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12).forEach { n ->
                             FilterChip(
                                 selected = targetSetCount == n,
                                 onClick = { targetSetCount = n },
@@ -1719,7 +1719,7 @@ fun CompatibilityAndSetScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Campane scelte dall'archivio (${manualSetSelectedIds.size}/9):",
+                            text = "Campane scelte dall'archivio (${manualSetSelectedIds.size}/12):",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1748,7 +1748,7 @@ fun CompatibilityAndSetScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Scegli campane dalla tendina (${manualSetSelectedIds.size}/9) — ord. per F0",
+                                    text = "Scegli campane dalla tendina (${manualSetSelectedIds.size}/12) — ord. per F0",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1
@@ -1758,16 +1758,16 @@ fun CompatibilityAndSetScreen(
                         }
                         PersistentMultiSelectBowlDropdown(
                             expanded = manualSetDropdownExpanded,
-                            title = "Seleziona fino a 9 campane (ord. F0 crescente):",
+                            title = "Seleziona fino a 12 campane (ord. F0 crescente):",
                             bowlsSortedByFreq = bowlsSortedByFreq,
                             selectedIds = manualSetSelectedIds,
-                            maxSelection = 9,
+                            maxSelection = 12,
                             searchQuery = manualSearchQuery,
                             onSearchQueryChange = { manualSearchQuery = it },
                             onToggleBowl = { id ->
                                 manualSetSelectedIds = if (id in manualSetSelectedIds) {
                                     manualSetSelectedIds - id
-                                } else if (manualSetSelectedIds.size < 9) {
+                                } else if (manualSetSelectedIds.size < 12) {
                                     manualSetSelectedIds + id
                                 } else {
                                     manualSetSelectedIds
@@ -2232,7 +2232,7 @@ fun CompatibilityAndSetScreen(
         ArchiveBowlMultiPickerDialog(
             bowls = bowls,
             initialSelectedIds = manualSetSelectedIds,
-            maxSelection = 9,
+            maxSelection = 12,
             onDismiss = { showArchivePickerForSet = false },
             onConfirm = { newIds ->
                 manualSetSelectedIds = newIds
@@ -2539,7 +2539,10 @@ private fun BodyAndSpacePlacementDiagram(
         GoldAccent,
         Color(0xFF4FC3F7),
         Color(0xFFFFB74D),
-        Color(0xFFA1887F)
+        Color(0xFFA1887F),
+        Color(0xFFE57373),
+        Color(0xFF90CAF9),
+        Color(0xFFAED581)
     )
 
     // Divisione bilanciata e ordinata verticalmente (testa -> piedi) tra colonna sinistra e destra
@@ -3061,7 +3064,10 @@ private fun GroupFloorLayoutDiagram(
         GoldAccent,
         Color(0xFF4FC3F7),
         Color(0xFFFFB74D),
-        Color(0xFFA1887F)
+        Color(0xFFA1887F),
+        Color(0xFFE57373),
+        Color(0xFF90CAF9),
+        Color(0xFFAED581)
     )
 
     Column(
@@ -3686,7 +3692,10 @@ private fun HarmonicSetConstellationView(
         GoldAccent,
         Color(0xFF4FC3F7),
         Color(0xFFFFB74D),
-        Color(0xFFA1887F)
+        Color(0xFFA1887F),
+        Color(0xFFE57373),
+        Color(0xFF90CAF9),
+        Color(0xFFAED581)
     )
 
     Column(

@@ -24,9 +24,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.tibetsound.lab.data.local.SingingBowlEntity
 import com.tibetsound.lab.domain.scoring.AspectEvaluation
 import com.tibetsound.lab.domain.scoring.CombinedModeEvaluation
@@ -3205,205 +3207,355 @@ fun PowerSpeedometerCard(
 ) {
     val cur = currentPowerScore.coerceIn(0f, 100f)
     val peak = max(cur, peakPowerScore.coerceIn(0f, 100f))
-    val peakDbValue = (30f + (peak / 100f) * 70f)
-    val zoneLabel = when {
-        peakDbValue >= 75f -> "POTENZA ELEVATA"
-        peakDbValue >= 65f -> "BUONA PROIEZIONE"
-        peakDbValue >= 50f -> "POTENZA MEDIA"
+    val curDb = 30f + (cur / 100f) * 70f
+    val peakDb = 30f + (peak / 100f) * 70f
+    val zoneIdx = when {
+        peakDb >= 75f -> 3
+        peakDb >= 65f -> 2
+        peakDb >= 50f -> 1
+        else -> 0
+    }
+    val zoneLabel = when (zoneIdx) {
+        3 -> "POTENZA ELEVATA"
+        2 -> "BUONA PROIEZIONE"
+        1 -> "POTENZA MEDIA"
         else -> "LIVELLO DELICATO"
     }
-    val zoneColor = when {
-        peakDbValue >= 75f -> CoralBeat
-        peakDbValue >= 65f -> WarmAmber
-        peakDbValue >= 50f -> TealCyan
-        else -> SageGreen
+    val zoneColor = when (zoneIdx) {
+        3 -> Color(0xFFEF5350)
+        2 -> Color(0xFFE5A93B)
+        1 -> Color(0xFF4DD0E1)
+        else -> Color(0xFF66BB6A)
     }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = ObsidianCardBg,
-        border = BorderStroke(1.2.dp, if (isLive) TealCyan.copy(alpha = 0.65f) else BronzeGold.copy(alpha = 0.65f)),
+        color = Color(0xFF141310),
+        border = BorderStroke(1.2.dp, BronzeGold.copy(alpha = 0.55f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Intestazione
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Speed,
-                        contentDescription = null,
-                        tint = if (isLive) TealCyan else BronzeGold,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "TACHIMETRO POTENZA ACUSTICA",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isLive) TealCyan else BronzeGold,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Box evidenziato per il Picco Max Raggiunto in Potenza Sonora (misurazione tecnica dB RMS)
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF261E0D),
-                    border = BorderStroke(1.dp, BronzeGold)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "PICCO MAX RAGGIUNTO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = WarmAmber,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "★ ${String.format(Locale.US, "%.1f", peakDbValue)} dB RMS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Default.Speed,
+                    contentDescription = null,
+                    tint = WarmAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "TACHIMETRO POTENZA ACUSTICA",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
+            // Quadrante tachimetro con box "PICCO MAX RAGGIUNTO" in alto a destra e lucchetto
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp),
-                contentAlignment = Alignment.BottomCenter
+                    .height(176.dp)
             ) {
                 Canvas(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(144.dp)
-                        .padding(horizontal = 14.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp)
                 ) {
-                    val strokeW = 16.dp.toPx()
-                    val diameter = minOf(size.width, size.height * 1.80f) - strokeW
-                    val radius = diameter / 2f
-                    val centerX = size.width / 2f
-                    val centerY = size.height - 10.dp.toPx()
-                    val arcTopLeft = Offset(centerX - radius, centerY - radius)
-                    val arcSize = Size(diameter, diameter)
+                    val strokeW = 10.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height - 20.dp.toPx()
+                    val radius = minOf(size.width * 0.41f, size.height * 0.80f)
+                    val arcTopLeft = Offset(cx - radius, cy - radius)
+                    val arcSize = Size(radius * 2f, radius * 2f)
 
+                    // Glow morbido interno sotto l'arco
                     drawArc(
-                        color = Color(0xFF263238),
+                        color = zoneColor.copy(alpha = 0.14f),
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(cx - radius * 0.96f, cy - radius * 0.96f),
+                        size = Size(radius * 1.92f, radius * 1.92f)
+                    )
+                    // Semicerchio interno scuro per effetto quadrante
+                    drawArc(
+                        color = Color(0xFF1A1713),
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(cx - radius * 0.68f, cy - radius * 0.68f),
+                        size = Size(radius * 1.36f, radius * 1.36f)
+                    )
+
+                    // Arco graduato principale con gradiente Verde -> Ciano -> Ambra -> Rosso
+                    drawArc(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF66BB6A),
+                                Color(0xFF4DD0E1),
+                                Color(0xFFE5A93B),
+                                Color(0xFFEF5350)
+                            ),
+                            startX = cx - radius,
+                            endX = cx + radius
+                        ),
                         startAngle = 180f,
                         sweepAngle = 180f,
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
+                        style = Stroke(width = strokeW * 0.62f, cap = StrokeCap.Round)
                     )
 
-                    val sectors = listOf(
-                        Triple(180f, 51f, SageGreen),
-                        Triple(231f, 39f, TealCyan),
-                        Triple(270f, 26f, WarmAmber),
-                        Triple(296f, 64f, CoralBeat)
-                    )
-                    sectors.forEach { (startDeg, sweepDeg, col) ->
-                        drawArc(
-                            color = col.copy(alpha = 0.25f),
-                            startAngle = startDeg,
-                            sweepAngle = sweepDeg,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokeW)
+                    // Tacche radiali (ogni 2 dB, maggiori ogni 10 dB)
+                    val labelPaint = android.graphics.Paint().apply {
+                        isAntiAlias = true
+                        color = android.graphics.Color.parseColor("#D8D2C5")
+                        textSize = 10.dp.toPx()
+                        textAlign = android.graphics.Paint.Align.CENTER
+                    }
+                    for (db in 30..100 step 2) {
+                        val norm = (db - 30) / 70.0
+                        val angRad = Math.toRadians(180.0 + norm * 180.0)
+                        val isMajor = (db % 10 == 0)
+                        val rOut = radius - strokeW * 0.42f
+                        val rIn = rOut - (if (isMajor) 12.dp.toPx() else 6.5.dp.toPx())
+                        val cosA = kotlin.math.cos(angRad).toFloat()
+                        val sinA = kotlin.math.sin(angRad).toFloat()
+                        val tickColor = when {
+                            db >= 75 -> Color(0xFFEF5350)
+                            db >= 65 -> Color(0xFFE5A93B)
+                            db >= 50 -> Color(0xFF4DD0E1)
+                            else -> Color(0xFF66BB6A)
+                        }
+                        drawLine(
+                            color = tickColor.copy(alpha = if (isMajor) 0.95f else 0.55f),
+                            start = Offset(cx + rIn * cosA, cy + rIn * sinA),
+                            end = Offset(cx + rOut * cosA, cy + rOut * sinA),
+                            strokeWidth = if (isMajor) 1.8.dp.toPx() else 0.9.dp.toPx()
                         )
+                        if (isMajor) {
+                            val rLbl = rIn - 15.dp.toPx()
+                            val txt = if (db == 60 || db == 70) "$db" else "$db dB"
+                            drawContext.canvas.nativeCanvas.drawText(
+                                txt,
+                                cx + rLbl * cosA,
+                                cy + rLbl * sinA + 3.5.dp.toPx(),
+                                labelPaint
+                            )
+                        }
                     }
 
-                    drawArc(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(SageGreen, TealCyan, WarmAmber, CoralBeat)
-                        ),
-                        startAngle = 180f,
-                        sweepAngle = (cur / 100f) * 180f,
-                        useCenter = false,
-                        topLeft = arcTopLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round)
-                    )
-
-                    // Tacca Peak Hold
-                    val peakRad = Math.toRadians((180.0 + (peak / 100.0) * 180.0))
-                    val pxIn = centerX + ((radius - strokeW * 0.72f) * kotlin.math.cos(peakRad)).toFloat()
-                    val pyIn = centerY + ((radius - strokeW * 0.72f) * kotlin.math.sin(peakRad)).toFloat()
-                    val pxOut = centerX + ((radius + strokeW * 0.65f) * kotlin.math.cos(peakRad)).toFloat()
-                    val pyOut = centerY + ((radius + strokeW * 0.65f) * kotlin.math.sin(peakRad)).toFloat()
+                    // Tacca peak-hold luminosa sull'arco
+                    val peakNorm = ((peakDb - 30f) / 70f).coerceIn(0f, 1f)
+                    val peakRad = Math.toRadians(180.0 + peakNorm * 180.0)
+                    val pCos = kotlin.math.cos(peakRad).toFloat()
+                    val pSin = kotlin.math.sin(peakRad).toFloat()
                     drawLine(
-                        color = Color.White,
-                        start = Offset(pxIn, pyIn),
-                        end = Offset(pxOut, pyOut),
-                        strokeWidth = 3.dp.toPx(),
+                        color = WarmAmber,
+                        start = Offset(cx + (radius - 16.dp.toPx()) * pCos, cy + (radius - 16.dp.toPx()) * pSin),
+                        end = Offset(cx + (radius + 4.dp.toPx()) * pCos, cy + (radius + 4.dp.toPx()) * pSin),
+                        strokeWidth = 2.8.dp.toPx(),
                         cap = StrokeCap.Round
                     )
 
-                    // Lancetta
-                    val needleRad = Math.toRadians((180.0 + (cur / 100.0) * 180.0))
-                    val needleLen = radius - 6.dp.toPx()
-                    val nx = centerX + (needleLen * kotlin.math.cos(needleRad)).toFloat()
-                    val ny = centerY + (needleLen * kotlin.math.sin(needleRad)).toFloat()
+                    // Lancetta rastremata con glow dorato
+                    val needleNorm = if (isLive) ((curDb - 30f) / 70f).coerceIn(0f, 1f) else peakNorm
+                    val nRad = Math.toRadians(180.0 + needleNorm * 180.0)
+                    val nCos = kotlin.math.cos(nRad).toFloat()
+                    val nSin = kotlin.math.sin(nRad).toFloat()
+                    val nLen = radius - 14.dp.toPx()
+                    val nx = cx + nLen * nCos
+                    val ny = cy + nLen * nSin
+                    val perpX = -nSin * 4.5.dp.toPx()
+                    val perpY = nCos * 4.5.dp.toPx()
+
                     drawLine(
-                        color = zoneColor,
-                        start = Offset(centerX, centerY),
+                        color = WarmAmber.copy(alpha = 0.28f),
+                        start = Offset(cx, cy),
                         end = Offset(nx, ny),
-                        strokeWidth = 3.4.dp.toPx(),
+                        strokeWidth = 9.dp.toPx(),
                         cap = StrokeCap.Round
                     )
-                    drawCircle(color = Color.White, radius = 7.dp.toPx(), center = Offset(centerX, centerY))
-                    drawCircle(color = ObsidianCardBg, radius = 3.2.dp.toPx(), center = Offset(centerX, centerY))
+                    val needlePath = Path().apply {
+                        moveTo(cx + perpX, cy + perpY)
+                        lineTo(nx, ny)
+                        lineTo(cx - perpX, cy - perpY)
+                        close()
+                    }
+                    drawPath(path = needlePath, color = Color(0xFFFFD98A))
+                    drawPath(path = needlePath, color = Color.White.copy(alpha = 0.65f), style = Stroke(width = 0.8.dp.toPx()))
+
+                    // Perno centrale metallico
+                    drawCircle(color = Color(0xFF4A3D28), radius = 10.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(color = Color(0xFFD4AF37), radius = 8.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(color = Color(0xFF261E12), radius = 3.2.dp.toPx(), center = Offset(cx, cy))
                 }
 
+                // Box "PICCO MAX RAGGIUNTO IN POTENZA SONORA" in alto a destra
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 2.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF261D0E),
+                        border = BorderStroke(1.1.dp, BronzeGold)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "PICCO MAX RAGGIUNTO",
+                                fontSize = 7.2.sp,
+                                lineHeight = 8.5.sp,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "IN POTENZA SONORA",
+                                fontSize = 7.0.sp,
+                                lineHeight = 8.5.sp,
+                                color = Color(0xFFE0D2B4),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(1.dp))
+                            Text(
+                                text = "★ ${String.format(Locale.US, "%.1f", peakDb)} dB RMS",
+                                fontSize = 10.5.sp,
+                                color = WarmAmber,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    if (!isLive) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Picco congelato",
+                            tint = Color(0xFFB0BEC5),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // Grande lettura centrale dB RMS
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = String.format(Locale.US, "%.1f", if (isLive) curDb else peakDb),
+                    fontSize = 36.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Spacer(Modifier.width(5.dp))
+                Column(modifier = Modifier.padding(bottom = 5.dp)) {
                     Text(
-                        text = "${String.format(Locale.US, "%.1f", peakDbValue)} dB RMS",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold
+                        text = "dB",
+                        fontSize = 13.sp,
+                        color = WarmAmber,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 13.sp
                     )
                     Text(
-                        text = if (isLive) "Rilevazione live in corso..." else "$zoneLabel — PICCO CONGELATO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = zoneColor,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = liveDbText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LabelMuted
+                        text = "RMS",
+                        fontSize = 9.sp,
+                        color = Color(0xFFD4C4A0),
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 9.sp
                     )
                 }
             }
 
+            // Pill stato potenza
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF282014),
+                border = BorderStroke(0.9.dp, BronzeGold.copy(alpha = 0.7f))
+            ) {
+                Text(
+                    text = if (isLive) "RILEVAZIONE LIVE IN CORSO" else "$zoneLabel — PICCO CONGELATO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = WarmAmber,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+
+            Text(
+                text = if (isLive) {
+                    "Misurazione istantanea: ${String.format(Locale.US, "%.1f", curDb)} dB RMS • Picco: ${String.format(Locale.US, "%.1f", peakDb)} dB"
+                } else {
+                    "Picco massimo registrato durante la fase di test\n($liveDbText)"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFC8C2B4),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+
+            // Barra a 4 segmenti (30-50 / 50-65 / 65-75 / 75-100 dB)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text("30 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("50 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("65 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("75 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
-                Text("100 dB", style = MaterialTheme.typography.labelSmall, color = LabelMuted)
+                val segs = listOf(
+                    Triple("30-50 dB", "(Delicato)", Color(0xFF66BB6A)),
+                    Triple("50-65 dB", "(Medio)", Color(0xFF4DD0E1)),
+                    Triple("65-75 dB", "(Buona Proiezione)", Color(0xFFE5A93B)),
+                    Triple("75-100 dB", "(ELEVATA)", Color(0xFFEF5350))
+                )
+                segs.forEachIndexed { idx, (rangeLbl, descLbl, col) ->
+                    val isActive = idx == zoneIdx
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (isActive) col else col.copy(alpha = 0.25f))
+                        )
+                        Text(
+                            text = rangeLbl,
+                            fontSize = 8.2.sp,
+                            color = if (isActive) col else Color(0xFFC8C2B4),
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = descLbl,
+                            fontSize = 7.4.sp,
+                            color = if (isActive) col else Color(0xFF9EA6AE),
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
     }
