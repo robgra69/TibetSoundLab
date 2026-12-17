@@ -110,8 +110,8 @@ private enum class AppTab(
 ) {
     ANALYZER("Analisi", Icons.Default.GraphicEq),
     REPORT("Report", Icons.Default.Summarize),
-    CATALOG("Catalogo", Icons.Default.LibraryMusic),
     SETS("Set", Icons.Default.AutoAwesome),
+    CATALOG("Catalogo", Icons.Default.LibraryMusic),
     GUIDE("Guida", Icons.Default.MenuBook)
 }
 

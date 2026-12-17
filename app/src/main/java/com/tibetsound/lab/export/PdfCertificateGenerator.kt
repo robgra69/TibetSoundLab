@@ -38,10 +38,10 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class CertificateTemplate(val label: String, val shortLabel: String) {
-    TECHNICAL_CLASSIC("Tecnico Classico", "Classico"),
-    PARCHMENT_ARCHIVAL("Pergamena Archivio", "Pergamena"),
+    TECHNICAL_CLASSIC("Tecnico", "Tecnico"),
     BIOACOUSTIC_REPORT("Bioacustico & Radar", "Bioacustico"),
-    OFFICIAL_CERTIFICATE("Certificato", "Certificato")
+    PARCHMENT_ARCHIVAL("Classico", "Classico"),
+    OFFICIAL_CERTIFICATE("Pergamena", "Pergamena")
 }
 
 object PdfCertificateGenerator {
