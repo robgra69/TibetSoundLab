@@ -40,7 +40,8 @@ import kotlin.math.sin
 enum class CertificateTemplate(val label: String, val shortLabel: String) {
     TECHNICAL_CLASSIC("Tecnico", "Tecnico"),
     BIOACOUSTIC_REPORT("Bioacustico & Radar", "Bioacustico"),
-    OFFICIAL_CERTIFICATE("Pergamena", "Pergamena")
+    OFFICIAL_CERTIFICATE("Pergamena", "Pergamena"),
+    COMPLETE_REPORT("Report Completo", "Completo")
 }
 
 object PdfCertificateGenerator {
@@ -77,6 +78,7 @@ object PdfCertificateGenerator {
             CertificateTemplate.TECHNICAL_CLASSIC -> generateTechnicalClassicCertificate(bowl, outputPdfFile, includePhoto)
             CertificateTemplate.BIOACOUSTIC_REPORT -> generateBioacousticRadarCertificate(bowl, outputPdfFile, includePhoto)
             CertificateTemplate.OFFICIAL_CERTIFICATE -> generateOfficialCertificate(bowl, outputPdfFile, includePhoto)
+            CertificateTemplate.COMPLETE_REPORT -> generateCompleteTechnicalReport(bowl, outputPdfFile, includePhoto)
         }
     }
 
@@ -4544,4 +4546,332 @@ object PdfCertificateGenerator {
         }
         return lines
     }
+
+    /**
+     * Genera il Report Tecnico-Acustico Completo (2 pagine A4) con tutti i dati della campana,
+     * grafici spettrali/temporali, valutazione bioacustica, armonici/rapporti modali e giudizio globale.
+     */
+    private fun generateCompleteTechnicalReport(
+        bowl: SingingBowlEntity,
+        outputPdfFile: File,
+        includePhoto: Boolean = true
+    ): File {
+        val doc = PdfDocument()
+        val pageW = 595
+        val pageH = 842
+        val margin = 28f
+        val contentW = pageW - margin * 2f
+
+        val primary = bowl.percussionAnalysis ?: bowl.rimmingAnalysis
+        val report = bowl.qualityReport
+        val bio = resolveBioacoustic(bowl, primary)
+        val f0 = primary?.fundamentalHz ?: 0.0
+        val f1 = primary?.secondaryHz ?: 0.0
+        val f2 = primary?.tertiaryHz ?: 0.0
+        val f1f0 = if (f0 > 0.0 && f1 > 0.0) f1 / f0 else 0.0
+        val is432Closer = if (primary != null) abs(primary.centsDeviation432) <= abs(primary.centsDeviation440) else true
+
+        val pBg = Paint().apply { color = Color.rgb(248, 250, 252) }
+        val pHeader = Paint().apply { color = ColorObsidian }
+        val pGold = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorGold; style = Paint.Style.FILL }
+        val pGoldStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorGold; style = Paint.Style.STROKE; strokeWidth = 1.2f }
+        val pCyanStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTeal; style = Paint.Style.STROKE; strokeWidth = 1.2f }
+        val pCard = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.FILL }
+        val pCardBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorBorder; style = Paint.Style.STROKE; strokeWidth = 0.8f }
+        val pTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 15f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(180, 198, 212); textSize = 8.5f }
+        val pSecTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorObsidian; textSize = 9.8f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val pLabel = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 7.8f }
+        val pVal = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextDark; textSize = 8.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
+        val pBody = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextDark; textSize = 7.8f }
+
+        fun drawCard(c: Canvas, l: Float, t: Float, r: Float, b: Float) {
+            c.drawRoundRect(RectF(l, t, r, b), 6f, 6f, pCard)
+            c.drawRoundRect(RectF(l, t, r, b), 6f, 6f, pCardBorder)
+        }
+
+        // ==================== PAGINA 1 ====================
+        val page1Info = PdfDocument.PageInfo.Builder(pageW, pageH, 1).create()
+        val page1 = doc.startPage(page1Info)
+        val c1 = page1.canvas
+        c1.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), pBg)
+
+        // Header
+        c1.drawRect(0f, 0f, pageW.toFloat(), 66f, pHeader)
+        c1.drawRect(0f, 64f, pageW.toFloat(), 66.5f, pGold)
+        c1.drawText("TIBETSOUND LAB • REPORT TECNICO-ACUSTICO COMPLETO", margin, 26f, pTitle)
+        c1.drawText("Campana: ${bowl.name}  |  Codice: ${bowl.code}  |  Diametro: ${fmt0(bowl.diameterMm)} mm  |  Peso: ${fmt0(bowl.weightGrams)} g", margin, 42f, pSub)
+        val dateStr = SimpleDateFormat("dd/MM/yyyy", Locale.ITALY).format(Date())
+        c1.drawText("Data referto: $dateStr  |  Taratura: ${report.strictnessLevel.label}  |  Punteggio Globale: ${report.totalScore}/100 (${report.qualityTierItalian})", margin, 54f, pSub)
+
+        var y = 78f
+
+        // Sezione 1: Identificazione & Diapason 432/440 Hz
+        val topCardH = 74f
+        drawCard(c1, margin, y, margin + contentW, y + topCardH)
+        c1.drawText("1. RILEVAZIONE FREQUENZE & CONFRONTO DIAPASON (432 Hz vs 440 Hz)", margin + 10f, y + 14f, pSecTitle)
+        c1.drawLine(margin + 10f, y + 18f, margin + contentW - 10f, y + 18f, pCardBorder)
+
+        val colW = (contentW - 30f) / 3f
+        val baseX = margin + 10f
+        // F0 / F1 / F2
+        c1.drawText("Frequenza Base (Hum F0): ${if (f0 > 0) fmt2(f0) + " Hz" else "--"}", baseX, y + 32f, pVal)
+        c1.drawText("Prime (F1): ${if (f1 > 0) fmt2(f1) + " Hz" else "--"}", baseX, y + 45f, pBody)
+        c1.drawText("Tierce (F2): ${if (f2 > 0) fmt2(f2) + " Hz" else "--"}", baseX, y + 58f, pBody)
+        c1.drawText("Rapporto F1 / F0: ${if (f1f0 > 0) fmt2(f1f0) + "x" else "--"}", baseX, y + 69f, pLabel)
+
+        // Box 432 Hz
+        val b1L = baseX + colW + 5f
+        val b1R = b1L + colW - 4f
+        c1.drawRoundRect(RectF(b1L, y + 24f, b1R, y + 66f), 4f, 4f, Paint().apply {
+            color = if (is432Closer) ColorLightGoldBg else ColorZebraRow
+        })
+        if (is432Closer) c1.drawRoundRect(RectF(b1L, y + 24f, b1R, y + 66f), 4f, 4f, pGoldStroke)
+        c1.drawText("Diapason 432 Hz" + if (is432Closer) " (piu vicino)" else "", b1L + 6f, y + 36f, pLabel)
+        c1.drawText(primary?.noteName432 ?: "--", b1L + 6f, y + 51f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark; textSize = 13f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        c1.drawText("${primary?.let { String.format(Locale.US, "%+.1f cents", it.centsDeviation432) } ?: "--"}", b1L + 6f, y + 62f, pLabel)
+
+        // Box 440 Hz
+        val b2L = b1R + 8f
+        val b2R = margin + contentW - 10f
+        c1.drawRoundRect(RectF(b2L, y + 24f, b2R, y + 66f), 4f, 4f, Paint().apply {
+            color = if (!is432Closer) ColorSoftTealBg else ColorZebraRow
+        })
+        if (!is432Closer) c1.drawRoundRect(RectF(b2L, y + 24f, b2R, y + 66f), 4f, 4f, pCyanStroke)
+        c1.drawText("Standard 440 Hz" + if (!is432Closer) " (piu vicino)" else "", b2L + 6f, y + 36f, pLabel)
+        c1.drawText(primary?.noteName440 ?: "--", b2L + 6f, y + 51f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorTextDark; textSize = 13f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        c1.drawText("${primary?.let { String.format(Locale.US, "%+.1f cents", it.centsDeviation440) } ?: "--"}", b2L + 6f, y + 62f, pLabel)
+
+        y += topCardH + 10f
+
+        // Sezione 2: Punteggi Caratteristiche Principali + Bioacustica
+        val halfW = (contentW - 10f) / 2f
+        val midCardH = 148f
+        drawCard(c1, margin, y, margin + halfW, y + midCardH)
+        c1.drawText("2. VALUTAZIONE CARATTERISTICHE (0-100)", margin + 10f, y + 14f, pSecTitle)
+        c1.drawLine(margin + 10f, y + 18f, margin + halfW - 10f, y + 18f, pCardBorder)
+        val powerScore100 = primary?.let { QualityScorer.computeSoundPowerScore(it, report.strictnessLevel) } ?: 0
+        val scoresList = listOf(
+            Triple("Qualita Globale", report.totalScore, ColorGold),
+            Triple("Durata / Sustain", report.sustainBalanceScore, ColorWarmAmber),
+            Triple("Ricchezza Armonica", report.modalRichnessScore, ColorTeal),
+            Triple("Stabilita Intonativa", report.pitchStabilityScore, Color.rgb(76, 175, 80)),
+            Triple("Purezza Timbrica", report.timbralPurityScore, Color.rgb(124, 179, 66)),
+            Triple("Potenza Acustica", powerScore100, Color.rgb(229, 115, 115))
+        )
+        var sy = y + 32f
+        scoresList.forEach { (lbl, sc, col) ->
+            c1.drawText(lbl, margin + 10f, sy, pLabel)
+            c1.drawText("$sc/100", margin + halfW - 42f, sy, pVal)
+            val barX = margin + 10f
+            val barW = halfW - 20f
+            c1.drawRoundRect(RectF(barX, sy + 3f, barX + barW, sy + 8f), 2.5f, 2.5f, Paint().apply { color = ColorZebraRow })
+            c1.drawRoundRect(RectF(barX, sy + 3f, barX + barW * (sc.coerceIn(0, 100) / 100f), sy + 8f), 2.5f, 2.5f, Paint().apply { color = col })
+            sy += 19f
+        }
+
+        // Card Bioacustica
+        val rCardL = margin + halfW + 10f
+        drawCard(c1, rCardL, y, margin + contentW, y + midCardH)
+        c1.drawText("3. VALUTAZIONE BIOACUSTICA & SOMATICA", rCardL + 10f, y + 14f, pSecTitle)
+        c1.drawLine(rCardL + 10f, y + 18f, margin + contentW - 10f, y + 18f, pCardBorder)
+        val bioRows = listOf(
+            "Calore Timbrico" to "${bio.timbreWarmthScore}/100 (${bio.warmthCategory})",
+            "Vibrazione Somatica" to "${bio.somaticVibrationScore}/100 (${bio.vibrationTier})",
+            "Penetrazione Sonora" to "${bio.soundPenetrationScore}/100 (${bio.penetrationTier})",
+            "Focalizz. Modale" to "${bio.modalFocusScore}/100",
+            "Conduzione Ossea" to "${bio.boneConductionScore}/100",
+            "Profondita Sonora" to "${primary?.soundDepthIndex?.toInt() ?: 0}/100"
+        )
+        var by = y + 32f
+        bioRows.forEach { (k, v) ->
+            c1.drawText(k, rCardL + 10f, by, pLabel)
+            c1.drawText(v, rCardL + halfW - 10f - pVal.measureText(v), by, pVal)
+            by += 14f
+        }
+        c1.drawLine(rCardL + 10f, by, margin + contentW - 10f, by, pCardBorder)
+        c1.drawText("Uso ideale: ${bio.recommendedApplications.joinToString(", ").ifBlank { "Meditazione & Armonizzazione" }}", rCardL + 10f, by + 13f, pLabel)
+        c1.drawText(bio.warmthDescription.take(62), rCardL + 10f, by + 25f, pBody)
+
+        y += midCardH + 10f
+
+        // Sezione 4: Misure Strumentali Analitiche
+        val mCardH = 128f
+        drawCard(c1, margin, y, margin + contentW, y + mCardH)
+        c1.drawText("4. MISURE STRUMENTALI ANALITICHE & BILANCIAMENTO ENERGETICO", margin + 10f, y + 14f, pSecTitle)
+        c1.drawLine(margin + 10f, y + 18f, margin + contentW - 10f, y + 18f, pCardBorder)
+
+        val leftMetrics = listOf(
+            "Stabilita Intonativa" to (primary?.let { "±${fmt1(it.fundamentalStabilityCents)} cents" } ?: "--"),
+            "Consonanza Modale" to (primary?.let { "${it.modalConsonanceIndex.toInt()}/100" } ?: "--"),
+            "Durata ISO T20 / RT60" to (primary?.let { "${fmt1(it.sustainT20Sec)} s / ${fmt1(it.sustainRt60Sec)} s" } ?: "--"),
+            "Schroeder EDT" to (primary?.let { "${fmt1(it.schroederEdtSec)} s" } ?: "--"),
+            "Sustain Selettivo (F0/Arm.)" to (primary?.let { "${fmt2(it.selectiveSustainRatio)}x" } ?: "--"),
+            "Battimento (Wha-Wha)" to (primary?.let { "${fmt2(it.beatFrequencyHz)} Hz (${fmt0(it.beatModulationDepthPercent)}%)" } ?: "--"),
+            "Harmonic-to-Noise (HNR)" to (primary?.let { "${fmt1(it.harmonicToNoiseRatioDb)} dB" } ?: "--")
+        )
+        var my = y + 32f
+        leftMetrics.forEach { (k, v) ->
+            c1.drawText(k, margin + 10f, my, pLabel)
+            c1.drawText(v, margin + halfW - 14f - pVal.measureText(v), my, pVal)
+            my += 13.5f
+        }
+
+        // Bilanciamento Energetico Spettrale (destra)
+        val bb = primary?.bandBalance
+        val bands = listOf(
+            Triple("Sub / Corpo Grave (<180 Hz)", bb?.subWarmthPercent ?: 0.0, Color.rgb(184, 134, 11)),
+            Triple("Medio-Grave (180-800 Hz)", bb?.bodyMidPercent ?: 0.0, Color.rgb(245, 158, 11)),
+            Triple("Brillantezza (>800 Hz)", bb?.shimmerHighPercent ?: 0.0, ColorTeal)
+        )
+        var bby = y + 34f
+        c1.drawText("Distribuzione Energetica per Bande", rCardL + 10f, bby, pVal)
+        bby += 14f
+        bands.forEach { (lbl, pct, col) ->
+            c1.drawText(lbl, rCardL + 10f, bby, pLabel)
+            c1.drawText("${fmt1(pct)}%", margin + contentW - 10f - pVal.measureText("${fmt1(pct)}%"), bby, pVal)
+            val bx = rCardL + 10f
+            val bw = halfW - 20f
+            c1.drawRoundRect(RectF(bx, bby + 3f, bx + bw, bby + 9f), 3f, 3f, Paint().apply { color = ColorZebraRow })
+            c1.drawRoundRect(RectF(bx, bby + 3f, bx + bw * (pct.coerceIn(0.0, 100.0) / 100.0).toFloat(), bby + 9f), 3f, 3f, Paint().apply { color = col })
+            bby += 24f
+        }
+        c1.drawText("Centroide spettrale: ${primary?.let { fmt0(it.spectralCentroidHz) + " Hz" } ?: "--"}", rCardL + 10f, bby + 2f, pLabel)
+
+        y += mCardH + 10f
+
+        // Sezione 5: Grafico Spettro Frequenze (F0 / F1 / F2)
+        val gCardH = 148f
+        drawCard(c1, margin, y, margin + contentW, y + gCardH)
+        c1.drawText("5. PROFILO SPETTRALE E PICCHI MODALI (F0, F1, F2)", margin + 10f, y + 14f, pSecTitle)
+        c1.drawLine(margin + 10f, y + 18f, margin + contentW - 10f, y + 18f, pCardBorder)
+        val gl = margin + 20f
+        val gt = y + 26f
+        val gr = margin + contentW - 16f
+        val gb = y + gCardH - 22f
+        c1.drawLine(gl, gb, gr, gb, pCardBorder)
+        c1.drawLine(gl, gt, gl, gb, pCardBorder)
+        val partials = primary?.partials ?: emptyList()
+        if (partials.isNotEmpty()) {
+            val maxFreq = maxOf(partials.maxOf { it.frequencyHz }, 1000.0) * 1.08
+            partials.take(10).forEachIndexed { idx, part ->
+                val px = gl + ((part.frequencyHz / maxFreq) * (gr - gl)).toFloat()
+                val ampNorm = ((part.relativeDb + 45.0) / 45.0).coerceIn(0.08, 1.0).toFloat()
+                val py = gb - ampNorm * (gb - gt - 6f)
+                val barColor = when (idx) {
+                    0 -> ColorGold
+                    1 -> ColorTeal
+                    2 -> Color.rgb(76, 175, 80)
+                    else -> Color.rgb(120, 144, 156)
+                }
+                c1.drawLine(px, gb, px, py, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor; strokeWidth = 3.2f })
+                c1.drawCircle(px, py, 2.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor })
+                c1.drawText("P${part.index}", px - 5f, py - 4f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor; textSize = 6.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) })
+                c1.drawText("${fmt0(part.frequencyHz)}", px - 8f, gb + 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 6f })
+            }
+        } else {
+            c1.drawText("Dati spettrali non disponibili per questa analisi.", gl + 10f, (gt + gb) / 2f, pLabel)
+        }
+
+        // Footer Pagina 1
+        c1.drawText("TibetSound Lab • Pagina 1 di 2 • Report Tecnico-Acustico Completo", margin, pageH - 14f, pLabel)
+        doc.finishPage(page1)
+
+        // ==================== PAGINA 2 ====================
+        val page2Info = PdfDocument.PageInfo.Builder(pageW, pageH, 2).create()
+        val page2 = doc.startPage(page2Info)
+        val c2 = page2.canvas
+        c2.drawRect(0f, 0f, pageW.toFloat(), pageH.toFloat(), pBg)
+
+        c2.drawRect(0f, 0f, pageW.toFloat(), 44f, pHeader)
+        c2.drawRect(0f, 42f, pageW.toFloat(), 44.5f, pGold)
+        c2.drawText("TIBETSOUND LAB • ARMONICI, DECADIMENTO & GIUDIZIO GLOBALE", margin, 26f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 12f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+
+        var y2 = 56f
+
+        // Sezione 6: Tabella Analisi degli Armonici e Rapporti Modali
+        val tCardH = 220f
+        drawCard(c2, margin, y2, margin + contentW, y2 + tCardH)
+        c2.drawText("6. ANALISI DEGLI ARMONICI E RAPPORTI MODALI (P1–P10)", margin + 10f, y2 + 14f, pSecTitle)
+        c2.drawText("Riferimenti: F1/F0 ~2.6x-2.9x (campane antiche), scarto <= ±10 cents (centrato), Sustain Selettivo > 1.0x", margin + 10f, y2 + 25f, pLabel)
+        c2.drawLine(margin + 10f, y2 + 30f, margin + contentW - 10f, y2 + 30f, pCardBorder)
+
+        val txCols = listOf(margin + 12f, margin + 100f, margin + 165f, margin + 220f, margin + 320f, margin + 425f)
+        val headers = listOf("Parziale", "Freq. (Hz)", "Rapporto", "432 Hz (cents)", "440 Hz (cents)", "Livello (dB)")
+        headers.forEachIndexed { idx, h -> c2.drawText(h, txCols[idx], y2 + 42f, pVal) }
+        var ty = y2 + 56f
+        partials.take(10).forEachIndexed { idx, p ->
+            if (idx % 2 == 0) {
+                c2.drawRect(margin + 8f, ty - 9f, margin + contentW - 8f, ty + 5f, Paint().apply { color = ColorZebraRow })
+            }
+            c2.drawText("P${p.index} ${p.modalLabel}".take(16), txCols[0], ty, pBody)
+            c2.drawText(fmt2(p.frequencyHz), txCols[1], ty, pBody)
+            c2.drawText("${fmt2(p.ratioToFundamental)}x", txCols[2], ty, pBody)
+            c2.drawText("${p.noteName432} (${String.format(Locale.US, "%+.0f", p.centsDeviation432)}c)", txCols[3], ty, pBody)
+            c2.drawText("${p.noteName440} (${String.format(Locale.US, "%+.0f", p.centsDeviation440)}c)", txCols[4], ty, pBody)
+            c2.drawText("${String.format(Locale.US, "%+.1f", p.relativeDb)} dB", txCols[5], ty, pBody)
+            ty += 15.5f
+        }
+        y2 += tCardH + 12f
+
+        // Sezione 7: Curva di Decadimento (Sustain T20 / RT60) & Battimento
+        val dCardH = 160f
+        drawCard(c2, margin, y2, margin + contentW, y2 + dCardH)
+        c2.drawText("7. CURVA DI DECADIMENTO (SUSTAIN T20 / RT60) & STABILITA TONALE", margin + 10f, y2 + 14f, pSecTitle)
+        c2.drawLine(margin + 10f, y2 + 18f, margin + contentW - 10f, y2 + 18f, pCardBorder)
+        val dl = margin + 22f
+        val dt = y2 + 28f
+        val dr = margin + contentW - 18f
+        val db = y2 + dCardH - 24f
+        c2.drawLine(dl, db, dr, db, pCardBorder)
+        c2.drawLine(dl, dt, dl, db, pCardBorder)
+        val rt60 = maxOf(primary?.sustainRt60Sec ?: 15.0, 2.0)
+        val decayPath = Path()
+        val steps = 60
+        for (i in 0..steps) {
+            val frac = i.toFloat() / steps
+            val tSec = frac * rt60
+            val dbDrop = (60.0 * (tSec / rt60)).coerceIn(0.0, 60.0)
+            val px = dl + frac * (dr - dl)
+            val py = dt + ((dbDrop / 60.0) * (db - dt)).toFloat()
+            if (i == 0) decayPath.moveTo(px, py) else decayPath.lineTo(px, py)
+        }
+        c2.drawPath(decayPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTeal; style = Paint.Style.STROKE; strokeWidth = 2f })
+        c2.drawText("0 dB", dl - 19f, dt + 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 6f })
+        c2.drawText("-60 dB", dl - 21f, db, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 6f })
+        c2.drawText("0 s", dl, db + 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTextMuted; textSize = 6f })
+        c2.drawText("RT60: ${fmt1(rt60)} s", dr - 48f, db + 10f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ColorTeal; textSize = 6.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) })
+        y2 += dCardH + 12f
+
+        // Sezione 8: Commento Tecnico Professionale & Valutazione Globale
+        val cCardH = 190f
+        drawCard(c2, margin, y2, margin + contentW, y2 + cCardH)
+        c2.drawText("8. COMMENTO TECNICO PROFESSIONALE & VALUTAZIONE GLOBALE", margin + 10f, y2 + 14f, pSecTitle)
+        c2.drawLine(margin + 10f, y2 + 18f, margin + contentW - 10f, y2 + 18f, pCardBorder)
+        c2.drawText("Verdetto complessivo: ${report.totalScore}/100 — ${report.qualityTierItalian}", margin + 10f, y2 + 34f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ColorGold; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        val diagLines = wrapText(report.fullDiagnosisItalian, pBody, contentW - 20f)
+        var dy = y2 + 50f
+        diagLines.take(10).forEach { ln ->
+            c2.drawText(ln, margin + 10f, dy, pBody)
+            dy += 12f
+        }
+        c2.drawText("Firma Tecnica / Laboratorio: TibetSound Lab Acoustic Protocol", margin + 10f, y2 + cCardH - 12f, pLabel)
+
+        // Footer Pagina 2
+        c2.drawText("TibetSound Lab • Pagina 2 di 2 • Report Tecnico-Acustico Completo", margin, pageH - 14f, pLabel)
+        doc.finishPage(page2)
+
+        FileOutputStream(outputPdfFile).use { doc.writeTo(it) }
+        doc.close()
+        return outputPdfFile
+    }
+
 }
