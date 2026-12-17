@@ -3130,9 +3130,10 @@ private fun ModalsBreakdownCard(
     val sageColor = Color(0xFF81C784)
     val mutedGrid = Color(0xFF2A3642)
     val sortedPartials = partials.sortedBy { it.ratioToFundamental }
-    val f0 = sortedPartials.firstOrNull()
-    // Primo armonico primario effettivo (il modo subito dopo F0 con rapporto > 1.25x, es. P3 in ciano)
-    val f1 = sortedPartials.firstOrNull { it.ratioToFundamental in 1.25..4.5 }
+    val f0 = sortedPartials.firstOrNull { it.modalLabel.contains("F0", ignoreCase = true) || it.modalLabel.contains("Fondamentale", ignoreCase = true) }
+        ?: sortedPartials.firstOrNull()
+    val f1 = sortedPartials.firstOrNull { it.modalLabel.contains("F1", ignoreCase = true) || it.modalLabel.contains("Prime", ignoreCase = true) }
+        ?: sortedPartials.firstOrNull { it.ratioToFundamental in 1.25..4.5 }
         ?: sortedPartials.getOrNull(1)
 
     LuxCard(modifier = Modifier.fillMaxWidth()) {
