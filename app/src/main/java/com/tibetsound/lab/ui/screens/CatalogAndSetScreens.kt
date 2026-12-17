@@ -67,10 +67,10 @@ import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.sin
 
-private val CardDarkBg = Color(0xFF141B22)
-private val GoldAccent = Color(0xFFD4AF37)
-private val AmberLight = Color(0xFFFFD54F)
-private val CyanAccent = Color(0xFF4DD0E1)
+private val CardDarkBg = Color(0xFF111822)
+private val GoldAccent = Color(0xFFE8C166)
+private val AmberLight = Color(0xFFF3D58D)
+private val CyanAccent = Color(0xFF5CE1E6)
 private val CoralAccent = Color(0xFFFF8A65)
 private val DangerRed = Color(0xFFEF5350)
 
@@ -826,7 +826,7 @@ private fun FiveAxisRadarChart(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E141A))
+            .background(Color(0xFF0A0F14))
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -886,7 +886,7 @@ private fun FiveAxisRadarChart(
                     val lx = cx + (labelR * cos(angle)).toFloat()
                     val ly = cy + (labelR * sin(angle)).toFloat()
                     drawCircle(
-                        color = Color(0xFF1B252F),
+                        color = Color(0xFF17212E),
                         radius = 10.dp.toPx(),
                         center = Offset(lx, ly)
                     )
@@ -2585,7 +2585,7 @@ private fun BodyAndSpacePlacementDiagram(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E141A))
+            .background(Color(0xFF0A0F14))
             .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2900,7 +2900,7 @@ private fun BodyAndSpacePlacementDiagram(
             // Barra legenda orizzontale in basso (allineata e senza sovrapposizioni)
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = Color(0xFF151E28),
+                color = Color(0xFF131B26),
                 border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3008,7 +3008,7 @@ private fun PlacementCalloutBox(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(6.dp),
-        color = if (isSelected) Color(0xFF1C2936) else Color(0xFF151E28),
+        color = if (isSelected) Color(0xFF1C2936) else Color(0xFF131B26),
         border = BorderStroke(
             width = if (isSelected) 1.2.dp else 0.75.dp,
             color = accentColor.copy(alpha = if (isSelected) 0.92f else 0.50f)
@@ -3074,7 +3074,7 @@ private fun GroupFloorLayoutDiagram(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E141A))
+            .background(Color(0xFF0A0F14))
             .border(1.dp, CyanAccent.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -3289,7 +3289,7 @@ private fun GroupFloorLayoutDiagram(
             // Legenda in basso
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = Color(0xFF151E28),
+                color = Color(0xFF131B26),
                 border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3683,59 +3683,70 @@ private fun HarmonicSetConstellationView(
     val sorted = remember(bowls) {
         bowls.sortedBy { (it.percussionAnalysis ?: it.rimmingAnalysis)?.fundamentalHz ?: Double.MAX_VALUE }
     }
-    val nodeColors = listOf(
-        AmberLight,
-        CyanAccent,
-        CoralAccent,
-        Color(0xFF81C784),
-        Color(0xFFBA68C8),
-        GoldAccent,
-        Color(0xFF4FC3F7),
-        Color(0xFFFFB74D),
-        Color(0xFFA1887F),
-        Color(0xFFE57373),
-        Color(0xFF90CAF9),
-        Color(0xFFAED581)
-    )
+    val goldGlow = Color(0xFFE8C166)
+    val cyanGlow = Color(0xFF5CE1E6)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF0E141A))
-            .border(1.dp, GoldAccent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-            .padding(10.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFF1A2533),
+                        Color(0xFF101720),
+                        Color(0xFF0A0F14)
+                    )
+                )
+            )
+            .border(1.dp, goldGlow.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "COSTELLAZIONE STELLARE & INTERVALLI ARMONICI (ORD. F0)",
+            text = "MAPPA DELLA COSTELLAZIONE ARMONICA (${sorted.size} NODI)",
             style = MaterialTheme.typography.labelSmall,
-            color = GoldAccent,
+            color = goldGlow,
             fontWeight = FontWeight.Bold
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(232.dp),
+                .height(312.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val maxR = (minOf(size.width * 0.34f, size.height * 0.34f)).coerceAtMost(78.dp.toPx())
+                val maxR = (minOf(size.width * 0.31f, size.height * 0.32f)).coerceAtMost(96.dp.toPx())
 
-                // Cerchi celesti concentrici di riferimento
+                // Bagliore radiale centrale
+                drawCircle(
+                    brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                        colors = listOf(
+                            goldGlow.copy(alpha = 0.16f),
+                            cyanGlow.copy(alpha = 0.06f),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = maxR * 1.28f
+                    ),
+                    radius = maxR * 1.28f,
+                    center = Offset(cx, cy)
+                )
+
+                // Cerchi celesti concentrici sottili
                 for (ring in 1..3) {
                     drawCircle(
-                        color = GoldAccent.copy(alpha = if (ring == 3) 0.30f else 0.12f),
+                        color = if (ring == 3) goldGlow.copy(alpha = 0.38f) else cyanGlow.copy(alpha = 0.14f),
                         radius = maxR * (ring / 3f),
                         center = Offset(cx, cy),
-                        style = Stroke(width = if (ring == 3) 1.dp.toPx() else 0.7.dp.toPx())
+                        style = Stroke(width = if (ring == 3) 1.1.dp.toPx() else 0.7.dp.toPx())
                     )
                 }
 
-                // Stella / poligono completo a 360° (partendo dall'alto in senso orario)
+                // Posizioni stellari a 360° (partendo dall'alto in senso orario)
                 val points = sorted.mapIndexed { idx, _ ->
                     val angle = (-PI / 2.0) + (2.0 * PI * idx / sorted.size)
                     Offset(
@@ -3744,49 +3755,70 @@ private fun HarmonicSetConstellationView(
                     )
                 }
 
-                // Raggi dal nucleo centrale verso ogni stella/campana
-                points.forEachIndexed { idx, pt ->
-                    val col = nodeColors[idx % nodeColors.size]
+                // Raggi radiali dal nucleo verso ogni nodo
+                points.forEach { pt ->
                     drawLine(
-                        color = col.copy(alpha = 0.22f),
+                        color = goldGlow.copy(alpha = 0.14f),
                         start = Offset(cx, cy),
                         end = pt,
-                        strokeWidth = 0.9.dp.toPx()
+                        strokeWidth = 0.8.dp.toPx()
                     )
                 }
 
-                // Trama stellare interna (corde armoniche tra tutte le campane)
+                // Trama stellare interna con doppio tracciato (glow + core)
                 for (i in points.indices) {
                     for (j in (i + 1) until points.size) {
                         val isAdjacent = (j == i + 1) || (i == 0 && j == points.lastIndex)
+                        val fi = (sorted[i].percussionAnalysis ?: sorted[i].rimmingAnalysis)?.fundamentalHz ?: 0.0
+                        val fj = (sorted[j].percussionAnalysis ?: sorted[j].rimmingAnalysis)?.fundamentalHz ?: 0.0
+                        val ratio = if (fi > 0.0 && fj > 0.0) maxOf(fi, fj) / minOf(fi, fj) else 0.0
+                        val isOctave = abs(ratio - 2.0) <= 0.10 || abs(ratio - 4.0) <= 0.18
+                        val isFifth = abs(ratio - 1.5) <= 0.08 || abs(ratio - 3.0) <= 0.14
+
+                        val lineColor = when {
+                            isOctave -> cyanGlow
+                            isFifth -> goldGlow
+                            isAdjacent -> goldGlow.copy(alpha = 0.75f)
+                            else -> cyanGlow.copy(alpha = 0.25f)
+                        }
+                        val isStrong = isOctave || isFifth || isAdjacent
+                        if (isStrong) {
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.22f),
+                                start = points[i],
+                                end = points[j],
+                                strokeWidth = 4.2.dp.toPx()
+                            )
+                        }
                         drawLine(
-                            color = if (isAdjacent) GoldAccent.copy(alpha = 0.68f) else CyanAccent.copy(alpha = 0.22f),
+                            color = lineColor.copy(alpha = if (isStrong) 0.90f else 0.26f),
                             start = points[i],
                             end = points[j],
-                            strokeWidth = if (isAdjacent) 1.5.dp.toPx() else 0.85.dp.toPx()
+                            strokeWidth = if (isStrong) 1.5.dp.toPx() else 0.75.dp.toPx()
                         )
                     }
                 }
 
-                // Nucleo centrale luminoso
-                drawCircle(color = GoldAccent.copy(alpha = 0.22f), radius = 11.dp.toPx(), center = Offset(cx, cy))
-                drawCircle(color = GoldAccent, radius = 4.dp.toPx(), center = Offset(cx, cy))
+                // Nucleo centrale luminoso con etichetta
+                drawCircle(color = goldGlow.copy(alpha = 0.18f), radius = 18.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(color = goldGlow.copy(alpha = 0.42f), radius = 10.dp.toPx(), center = Offset(cx, cy))
+                drawCircle(color = goldGlow, radius = 4.2.dp.toPx(), center = Offset(cx, cy))
 
                 val codePaint = android.graphics.Paint().apply {
                     isAntiAlias = true
                     color = android.graphics.Color.WHITE
-                    textSize = 7.6.dp.toPx()
+                    textSize = 8.4.dp.toPx()
                     isFakeBoldText = true
                 }
                 val freqPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
-                    color = android.graphics.Color.parseColor("#FFD54F")
-                    textSize = 7.0.dp.toPx()
+                    color = android.graphics.Color.parseColor("#E8C166")
+                    textSize = 7.6.dp.toPx()
                 }
                 val numPaint = android.graphics.Paint().apply {
                     isAntiAlias = true
-                    color = android.graphics.Color.parseColor("#141B22")
-                    textSize = 8.5.dp.toPx()
+                    color = android.graphics.Color.parseColor("#0D131A")
+                    textSize = 9.0.dp.toPx()
                     textAlign = android.graphics.Paint.Align.CENTER
                     isFakeBoldText = true
                 }
@@ -3797,24 +3829,26 @@ private fun HarmonicSetConstellationView(
                     val cosA = cos(angle).toFloat()
                     val sinA = sin(angle).toFloat()
                     val pt = points[idx]
-                    val col = nodeColors[idx % nodeColors.size]
+                    val nodeAccent = if (idx % 2 == 0) goldGlow else cyanGlow
                     val ac = b.percussionAnalysis ?: b.rimmingAnalysis
                     val noteClean = ac?.let {
                         val raw = if (it.preferredReference == TuningReference.HZ_432) it.noteName432 else it.noteName440
                         raw.substringBefore(" ").trim()
                     } ?: ""
                     val hzTxt = ac?.let {
-                        if (noteClean.isNotBlank()) "${String.format(Locale.US, "%.0f", it.fundamentalHz)}Hz ($noteClean)"
-                        else "${String.format(Locale.US, "%.0f", it.fundamentalHz)}Hz"
+                        if (noteClean.isNotBlank()) "${String.format(Locale.US, "%.0f", it.fundamentalHz)} Hz ($noteClean)"
+                        else "${String.format(Locale.US, "%.0f", it.fundamentalHz)} Hz"
                     } ?: "--"
 
-                    // Alone stellare + nodo numerato
-                    drawCircle(color = col.copy(alpha = 0.28f), radius = 13.5.dp.toPx(), center = pt)
-                    drawCircle(color = col, radius = 8.5.dp.toPx(), center = pt)
+                    // Doppio alone luminoso + nodo stellare
+                    drawCircle(color = nodeAccent.copy(alpha = 0.16f), radius = 18.dp.toPx(), center = pt)
+                    drawCircle(color = nodeAccent.copy(alpha = 0.36f), radius = 12.5.dp.toPx(), center = pt)
+                    drawCircle(color = nodeAccent, radius = 8.8.dp.toPx(), center = pt)
+                    drawCircle(color = Color.White.copy(alpha = 0.70f), radius = 8.8.dp.toPx(), center = pt, style = Stroke(width = 0.8.dp.toPx()))
                     drawContext.canvas.nativeCanvas.drawText("${idx + 1}", pt.x, pt.y - numYOff, numPaint)
 
-                    // Posizionamento radiale esterno delle etichette (zero sovrapposizioni)
-                    val lblR = maxR + 16.dp.toPx()
+                    // Etichette radiali esterne nitide
+                    val lblR = maxR + 20.dp.toPx()
                     val lx = cx + lblR * cosA
                     val ly = cy + lblR * sinA
                     val align = when {
@@ -3829,9 +3863,40 @@ private fun HarmonicSetConstellationView(
                         sinA > 0.75f -> 6.dp.toPx()
                         else -> 0f
                     }
-                    drawContext.canvas.nativeCanvas.drawText(b.catalogCode, lx, ly + yAdjust - 1.dp.toPx(), codePaint)
-                    drawContext.canvas.nativeCanvas.drawText(hzTxt, lx, ly + yAdjust + 8.dp.toPx(), freqPaint)
+                    drawContext.canvas.nativeCanvas.drawText(b.catalogCode, lx, ly + yAdjust - 1.5.dp.toPx(), codePaint)
+                    drawContext.canvas.nativeCanvas.drawText(hzTxt, lx, ly + yAdjust + 8.5.dp.toPx(), freqPaint)
                 }
+            }
+        }
+
+        // Legenda compatta in basso
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = Color(0xFF141D28),
+            border = BorderStroke(0.7.dp, Color.White.copy(alpha = 0.16f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "● Oro: Quinte / Consonanza",
+                    fontSize = 8.2.sp,
+                    color = goldGlow,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Text(
+                    text = "● Ciano: Ottave / Armoniche",
+                    fontSize = 8.2.sp,
+                    color = cyanGlow,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

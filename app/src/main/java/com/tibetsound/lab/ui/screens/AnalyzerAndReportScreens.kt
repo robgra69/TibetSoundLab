@@ -43,11 +43,11 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.max
 
-private val ObsidianCardBg = Color(0xFF141B22)
-private val ObsidianInnerBg = Color(0xFF1B252F)
-private val BronzeGold = Color(0xFFD4AF37)
-private val WarmAmber = Color(0xFFFFD54F)
-private val TealCyan = Color(0xFF4DD0E1)
+private val ObsidianCardBg = Color(0xFF111822)
+private val ObsidianInnerBg = Color(0xFF17212E)
+private val BronzeGold = Color(0xFFE8C166)
+private val WarmAmber = Color(0xFFF3D58D)
+private val TealCyan = Color(0xFF5CE1E6)
 private val SageGreen = Color(0xFF81C784)
 private val CoralBeat = Color(0xFFFF8A65)
 private val LabelMuted = Color(0xFFB0BEC5)
@@ -602,7 +602,7 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.65f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.65f) else Color(0xFF1E2936)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -682,7 +682,7 @@ fun RealTimeChartsDashboard(
                         .fillMaxWidth()
                         .height(190.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0E141A))
+                        .background(Color(0xFF0A0F14))
                 ) {
                     SpectrumWithPeaksCanvas(
                         spectrumPoints = displaySpectrum,
@@ -741,7 +741,7 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF1E2936)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -772,7 +772,7 @@ fun RealTimeChartsDashboard(
                             Surface(
                                 onClick = { onCyclesChange(c) },
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (selected) WarmAmber else Color(0xFF263238)
+                                color = if (selected) WarmAmber else Color(0xFF1E2936)
                             ) {
                                 Text(
                                     text = c.toString() + "c",
@@ -792,7 +792,7 @@ fun RealTimeChartsDashboard(
                         .fillMaxWidth()
                         .height(130.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E141A))
+                        .background(Color(0xFF0A0F14))
                 )
 
                 Row(
@@ -814,7 +814,7 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF1E2936)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -854,7 +854,7 @@ fun RealTimeChartsDashboard(
                         .fillMaxWidth()
                         .height(125.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E141A))
+                        .background(Color(0xFF0A0F14))
                 )
 
                 Row(
@@ -876,7 +876,7 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF1E2936)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -921,7 +921,7 @@ fun RealTimeChartsDashboard(
                         .fillMaxWidth()
                         .height(130.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E141A))
+                        .background(Color(0xFF0A0F14))
                 )
 
                 Row(
@@ -943,7 +943,7 @@ fun RealTimeChartsDashboard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = ObsidianCardBg,
-            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF263238)),
+            border = BorderStroke(1.dp, if (isFrozen) BronzeGold.copy(alpha = 0.55f) else Color(0xFF1E2936)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -986,7 +986,7 @@ fun RealTimeChartsDashboard(
                         .fillMaxWidth()
                         .height(155.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF0E141A))
+                        .background(Color(0xFF0A0F14))
                 )
 
                 Row(
@@ -2043,7 +2043,7 @@ fun BioacousticEvaluationCard(
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF0F151C),
+        color = Color(0xFF0B1118),
         border = BorderStroke(1.5.dp, BronzeGold.copy(alpha = 0.65f)),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -2848,7 +2848,7 @@ private fun SummaryTenScaleRow(label: String, scoreOutOfTen: Double, barColor: C
                 .fillMaxWidth()
                 .height(7.dp)
                 .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFF263238))
+                .background(Color(0xFF1E2936))
         ) {
             Box(
                 modifier = Modifier

@@ -80,20 +80,20 @@ import java.io.FileOutputStream
 
 private val DarkBg = Color(0xFF0D1217)
 private val SurfaceDark = Color(0xFF141B22)
-private val GoldPrimary = Color(0xFFD4AF37)
-private val GoldLight = Color(0xFFFFD54F)
+private val GoldPrimary = Color(0xFFE8C166)
+private val GoldLight = Color(0xFFF3D58D)
 private val TextLight = Color(0xFFECEFF1)
 private val TextMuted = Color(0xFFB0BEC5)
 
 private val TibetSoundDarkColorScheme = darkColorScheme(
     primary = GoldPrimary,
     onPrimary = Color(0xFF1A1405),
-    primaryContainer = Color(0xFF2B230D),
+    primaryContainer = Color(0xFF241D0E),
     onPrimaryContainer = GoldLight,
-    secondary = Color(0xFF80CBC4),
-    onSecondary = Color(0xFF062522),
-    secondaryContainer = Color(0xFF123834),
-    onSecondaryContainer = Color(0xFFB2DFDB),
+    secondary = Color(0xFF5CE1E6),
+    onSecondary = Color(0xFF042225),
+    secondaryContainer = Color(0xFF0F2D33),
+    onSecondaryContainer = Color(0xFFA7F0F3),
     background = DarkBg,
     onBackground = TextLight,
     surface = DarkBg,
