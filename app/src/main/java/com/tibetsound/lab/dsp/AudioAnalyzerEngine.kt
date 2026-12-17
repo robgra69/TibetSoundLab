@@ -753,7 +753,7 @@ class AudioAnalyzerEngine {
         numPoints: Int,
         dynamicRangeDb: Double = 64.0
     ): List<Float> {
-        val minBin = maxOf(1, (35.0 / binHz).toInt())
+        val minBin = maxOf(1, (30.0 / binHz).toInt())
         val maxBin = minOf(mag.size - 1, (6500.0 / binHz).toInt())
         var maxMag = 1e-6
         for (b in minBin..maxBin) {

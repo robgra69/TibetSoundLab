@@ -1267,7 +1267,7 @@ private fun SpectrumWithPeaksCanvas(
         drawPath(
             path = strokePath,
             color = WarmAmber,
-            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
         val markers = listOf(
@@ -1280,11 +1280,11 @@ private fun SpectrumWithPeaksCanvas(
                 val normX = ((ln(freq) - viewLogMin) / (viewLogMax - viewLogMin)).toFloat().coerceIn(0f, 1f)
                 val x = normX * w
                 drawLine(
-                    color = col.copy(alpha = 0.85f),
+                    color = col.copy(alpha = 0.80f),
                     start = Offset(x, topMargin),
                     end = Offset(x, h),
-                    strokeWidth = 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                    strokeWidth = 0.9.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
                 )
             }
         }
